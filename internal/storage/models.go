@@ -53,28 +53,32 @@ type SSHTunnelInput struct {
 
 // ConnectionConfig holds non-secret connection parameters serialized to JSON.
 type ConnectionConfig struct {
-	Host     string `json:"host,omitempty"`
-	Port     int    `json:"port,omitempty"`
-	Username string `json:"username,omitempty"`
-	Database string `json:"database,omitempty"` // MySQL DB name or Redis DB index
-	FilePath string `json:"file_path,omitempty"`
-	SSLMode  string `json:"ssl_mode,omitempty"`
-	TLS        bool   `json:"tls,omitempty"`
-	Sentinel   bool   `json:"sentinel,omitempty"`
-	MasterName string `json:"master_name,omitempty"`
-	ReadOnly   bool   `json:"read_only,omitempty"`
-	Notes      string `json:"notes,omitempty"`
+	Host        string `json:"host,omitempty"`
+	Port        int    `json:"port,omitempty"`
+	Username    string `json:"username,omitempty"`
+	Database    string `json:"database,omitempty"` // MySQL DB name or Redis DB index
+	AuthType    string `json:"auth_type,omitempty"`    // password | key (for SSH)
+	DefaultPath string `json:"default_path,omitempty"` // Default SFTP directory (for SSH)
+	FilePath    string `json:"file_path,omitempty"`
+	SSLMode     string `json:"ssl_mode,omitempty"`
+	TLS         bool   `json:"tls,omitempty"`
+	Sentinel    bool   `json:"sentinel,omitempty"`
+	MasterName  string `json:"master_name,omitempty"`
+	ReadOnly    bool   `json:"read_only,omitempty"`
+	Notes       string `json:"notes,omitempty"`
 }
 
 type ConnectionSecret struct {
-	Password string `json:"password,omitempty"`
-	Token    string `json:"token,omitempty"`
+	Password   string `json:"password,omitempty"`
+	Token      string `json:"token,omitempty"`
+	PrivateKey string `json:"private_key,omitempty"`
+	Passphrase string `json:"passphrase,omitempty"`
 }
 
 type Connection struct {
 	ID        string           `json:"id"`
 	EnvID     string           `json:"env_id"`
-	Type      string           `json:"type"` // mysql | redis | es | ssh | kafka | rabbitmq
+	Type      string           `json:"type"` // mysql | redis | ssh
 	Name      string           `json:"name"`
 	TunnelID  string           `json:"tunnel_id,omitempty"`
 	Config    ConnectionConfig `json:"config"`
@@ -91,6 +95,8 @@ type ConnectionInput struct {
 	Config             ConnectionConfig `json:"config"`
 	Password           string           `json:"password"`
 	Token              string           `json:"token"`
+	PrivateKey         string           `json:"private_key"`
+	Passphrase         string           `json:"passphrase"`
 	SourceConnectionID string           `json:"source_connection_id,omitempty"`
 }
 

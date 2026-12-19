@@ -380,10 +380,12 @@ func (s *Store) CreateConnection(in ConnectionInput) (Connection, error) {
 		return Connection{}, err
 	}
 	var enc []byte
-	if in.Password != "" || in.Token != "" {
+	if in.Password != "" || in.Token != "" || in.PrivateKey != "" || in.Passphrase != "" {
 		enc, err = s.cipher.EncryptJSON(ConnectionSecret{
-			Password: in.Password,
-			Token:    in.Token,
+			Password:   in.Password,
+			Token:      in.Token,
+			PrivateKey: in.PrivateKey,
+			Passphrase: in.Passphrase,
 		})
 		if err != nil {
 			return Connection{}, err
@@ -423,8 +425,14 @@ func (s *Store) UpdateConnection(id string, in ConnectionInput) (Connection, err
 	if in.Token != "" {
 		sec.Token = in.Token
 	}
+	if in.PrivateKey != "" {
+		sec.PrivateKey = in.PrivateKey
+	}
+	if in.Passphrase != "" {
+		sec.Passphrase = in.Passphrase
+	}
 	var enc []byte
-	if sec.Password != "" || sec.Token != "" {
+	if sec.Password != "" || sec.Token != "" || sec.PrivateKey != "" || sec.Passphrase != "" {
 		enc, err = s.cipher.EncryptJSON(sec)
 		if err != nil {
 			return Connection{}, err

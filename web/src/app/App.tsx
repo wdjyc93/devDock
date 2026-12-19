@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Columns2,
+  Compass,
   Database,
   History,
   LayoutGrid,
@@ -27,6 +28,7 @@ import { ConnectionHub } from '@/modules/connections/ConnectionHub';
 import { ConnectionModal } from '@/modules/connections/ConnectionModal';
 import { SQLWorkspace } from '@/modules/sql/SQLWorkspace';
 import { RedisWorkspace } from '@/modules/redis/RedisWorkspace';
+import { SSHWorkspace } from '@/modules/ssh/SSHWorkspace';
 import { DevToolsWorkspace } from '@/modules/devtools/DevToolsWorkspace';
 import { TunnelsWorkspace } from '@/modules/tunnels/TunnelsWorkspace';
 import { AuditWorkspace } from '@/modules/audit/AuditWorkspace';
@@ -138,6 +140,8 @@ export const App: React.FC = () => {
         return <Database className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />;
       case 'redis':
         return <Zap className="h-3.5 w-3.5 text-[var(--danger)] shrink-0" />;
+      case 'ssh':
+        return <Terminal className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />;
       case 'devtools':
         return <Wrench className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />;
       case 'tunnels':
@@ -145,7 +149,7 @@ export const App: React.FC = () => {
       case 'audit':
         return <History className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />;
       case 'roadmap':
-        return <Terminal className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />;
+        return <Compass className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />;
       default:
         return <LayoutGrid className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />;
     }
@@ -179,6 +183,29 @@ export const App: React.FC = () => {
       }
       const connEnv = data.environments.find((e) => e.id === conn.env_id);
       return <RedisWorkspace key={conn.id} connection={conn} env={connEnv} />;
+    }
+    if (tab.kind === 'ssh') {
+      if (tab.tunnelId) {
+        const tun = data.tunnels.find((t) => t.id === tab.tunnelId);
+        if (!tun) {
+          return <div className="p-6 text-xs text-[var(--text-muted)]">该跳板机配置已不存在</div>;
+        }
+        return <SSHWorkspace key={tun.id} targetId={tun.id} title={tab.title} tunnel={tun} />;
+      }
+      const conn = data.connections.find((c) => c.id === tab.connectionId);
+      if (!conn) {
+        return <div className="p-6 text-xs text-[var(--text-muted)]">该 SSH 连接已不存在</div>;
+      }
+      const connEnv = data.environments.find((e) => e.id === conn.env_id);
+      return (
+        <SSHWorkspace
+          key={conn.id}
+          targetId={conn.id}
+          title={conn.name}
+          connection={conn}
+          env={connEnv}
+        />
+      );
     }
     if (tab.kind === 'devtools') {
       return (
@@ -234,7 +261,10 @@ export const App: React.FC = () => {
   const splitTab = splitTabId ? tabs.find((t) => t.id === splitTabId) : null;
   const showResourceSidebar =
     sidebarOpen &&
-    (activeTab.kind === 'hub' || activeTab.kind === 'sql' || activeTab.kind === 'redis');
+    (activeTab.kind === 'hub' ||
+      activeTab.kind === 'sql' ||
+      activeTab.kind === 'redis' ||
+      activeTab.kind === 'ssh');
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">

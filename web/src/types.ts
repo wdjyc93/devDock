@@ -54,6 +54,8 @@ export interface ConnectionConfig {
   port?: number;
   username?: string;
   database?: string;
+  auth_type?: 'password' | 'key';
+  default_path?: string;
   file_path?: string;
   ssl_mode?: string;
   tls?: boolean;
@@ -61,6 +63,21 @@ export interface ConnectionConfig {
   master_name?: string;
   read_only?: boolean;
   notes?: string;
+}
+
+export interface SFTPEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  is_symlink: boolean;
+  size: number;
+  mode: string;
+  mod_time: string;
+}
+
+export interface SFTPListResult {
+  path: string;
+  entries: SFTPEntry[];
 }
 
 export interface Connection {
@@ -193,7 +210,7 @@ export interface AuditLog {
   created_at: string;
 }
 
-export type PrimarySection = 'hub' | 'sql' | 'redis' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
+export type PrimarySection = 'hub' | 'sql' | 'redis' | 'ssh' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
 
 export interface UpdateCheckResult {
   current_version: string;
@@ -221,8 +238,9 @@ export interface UpdateStatus {
 export interface WorkspaceTab {
   id: string;
   title: string;
-  kind: 'hub' | 'sql' | 'redis' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
+  kind: 'hub' | 'sql' | 'redis' | 'ssh' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
   connectionId?: string;
+  tunnelId?: string;
   toolId?: string;
   initialPayload?: string;
 }

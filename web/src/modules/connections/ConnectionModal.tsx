@@ -14,6 +14,7 @@ interface ConnectionModalProps {
 const DEFAULT_PORTS: Record<string, number> = {
   mysql: 3306,
   redis: 6379,
+  ssh: 22,
 };
 
 export const ConnectionModal: React.FC<ConnectionModalProps> = ({
@@ -38,7 +39,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [port, setPort] = useState('3306');
   const [username, setUsername] = useState('root');
   const [password, setPassword] = useState('');
+  const [authType, setAuthType] = useState<'password' | 'key'>('password');
+  const [privateKey, setPrivateKey] = useState('');
+  const [passphrase, setPassphrase] = useState('');
   const [database, setDatabase] = useState('');
+  const [defaultPath, setDefaultPath] = useState('');
   const [sentinel, setSentinel] = useState(false);
   const [masterName, setMasterName] = useState('');
   const [tunnelId, setTunnelId] = useState('');
@@ -54,7 +59,8 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     const sourceId = editingConnectionId || cloningConnectionId;
     const existing = sourceId ? connections.find((c) => c.id === sourceId) : undefined;
     if (existing) {
-      const normalizedType: ConnectionType = existing.type === 'redis' ? 'redis' : 'mysql';
+      const normalizedType: ConnectionType =
+        existing.type === 'redis' ? 'redis' : existing.type === 'ssh' ? 'ssh' : 'mysql';
       setType(normalizedType);
       setEnvId(existing.env_id);
       setName(cloningConnectionId ? `${existing.name} (副本)` : existing.name);
@@ -62,7 +68,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       setPort(String(existing.config.port || DEFAULT_PORTS[normalizedType] || 3306));
       setUsername(existing.config.username || '');
       setPassword('');
+      setAuthType(existing.config.auth_type === 'key' ? 'key' : 'password');
+      setPrivateKey('');
+      setPassphrase('');
       setDatabase(existing.config.database || '');
+      setDefaultPath(existing.config.default_path || '');
       setSentinel(Boolean(existing.config.sentinel));
       setMasterName(existing.config.master_name || '');
       setTunnelId(existing.tunnel_id || '');
@@ -76,7 +86,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       setPort('3306');
       setUsername('root');
       setPassword('');
+      setAuthType('password');
+      setPrivateKey('');
+      setPassphrase('');
       setDatabase('');
+      setDefaultPath('');
       setSentinel(false);
       setMasterName('');
       setTunnelId('');
@@ -105,12 +119,16 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     name: name.trim() || `${type.toUpperCase()} (${host})`,
     tunnel_id: tunnelId,
     password,
+    private_key: type === 'ssh' ? privateKey : '',
+    passphrase: type === 'ssh' ? passphrase : '',
     source_connection_id: sourceHasSecret ? sourceIdForSecret : undefined,
     config: {
       host: host.trim(),
       port: Number(port) || DEFAULT_PORTS[type],
       username: username.trim(),
-      database: database.trim(),
+      database: type !== 'ssh' ? database.trim() : undefined,
+      auth_type: type === 'ssh' ? authType : undefined,
+      default_path: type === 'ssh' ? defaultPath.trim() : undefined,
       sentinel: type === 'redis' ? sentinel : undefined,
       master_name: type === 'redis' && sentinel ? masterName.trim() : undefined,
       read_only: readOnly,
@@ -183,11 +201,12 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
 
         <div className="max-h-[72vh] overflow-y-auto p-4 space-y-3">
           {/* Type selector */}
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             {(
               [
                 ['mysql', 'MySQL'],
                 ['redis', 'Redis'],
+                ['ssh', 'SSH 服务器'],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -196,7 +215,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 onClick={() => {
                   setType(k);
                   if (DEFAULT_PORTS[k]) setPort(String(DEFAULT_PORTS[k]));
-                  if (k === 'mysql' && username === '') setUsername('root');
+                  if ((k === 'mysql' || k === 'ssh') && username === '') setUsername('root');
                   if (k === 'redis' && username === 'root') setUsername('');
                 }}
                 className={`h-8 rounded-md border text-xs font-medium transition-colors ${
@@ -284,13 +303,54 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
               />
             </div>
+            {type === 'ssh' ? (
+              <div>
+                <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                  SSH 认证方式
+                </label>
+                <select
+                  value={authType}
+                  onChange={(e) => setAuthType(e.target.value as 'password' | 'key')}
+                  className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-xs outline-none focus:border-[var(--accent)]"
+                >
+                  <option value="password">账号密码</option>
+                  <option value="key">SSH 私钥</option>
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                  密码（AES-256 加密存储）
+                </label>
+                <input
+                  type="password"
+                  name="devdock-conn-pass"
+                  autoComplete="new-password"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={
+                    editingConnectionId
+                      ? '留空保持原密码'
+                      : cloningConnectionId && sourceHasSecret
+                        ? '留空复用原连接密码'
+                        : '无密码可留空'
+                  }
+                  className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            )}
+          </div>
+
+          {type === 'ssh' && authType === 'password' && (
             <div>
               <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
-                密码（AES-256 加密存储）
+                SSH 登录密码（AES-256 加密存储）
               </label>
               <input
                 type="password"
-                name="devdock-conn-pass"
+                name="devdock-ssh-pass"
                 autoComplete="new-password"
                 data-lpignore="true"
                 data-1p-ignore="true"
@@ -300,26 +360,77 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   editingConnectionId
                     ? '留空保持原密码'
                     : cloningConnectionId && sourceHasSecret
-                      ? '留空复用原连接密码'
-                      : '无密码可留空'
+                      ? '留空复用原连接凭据'
+                      : '请输入 SSH 密码'
                 }
                 className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
               />
             </div>
-          </div>
+          )}
+
+          {type === 'ssh' && authType === 'key' && (
+            <div className="space-y-2.5">
+              <div>
+                <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                  SSH 私钥内容（OpenSSH / PEM 格式，AES-256 加密存储）
+                </label>
+                <textarea
+                  rows={3}
+                  value={privateKey}
+                  onChange={(e) => setPrivateKey(e.target.value)}
+                  placeholder={
+                    editingConnectionId || (cloningConnectionId && sourceHasSecret)
+                      ? '留空保持原有私钥不变'
+                      : '-----BEGIN OPENSSH PRIVATE KEY-----'
+                  }
+                  className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2 font-mono-code text-[11px] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                  私钥密码口令 Passphrase（无口令可留空）
+                </label>
+                <input
+                  type="password"
+                  name="devdock-ssh-passphrase"
+                  autoComplete="new-password"
+                  value={passphrase}
+                  onChange={(e) => setPassphrase(e.target.value)}
+                  placeholder={
+                    editingConnectionId ? '留空保持原有口令' : '可选'
+                  }
+                  className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
-                {type === 'redis' ? '默认 DB 编号 (0-15)' : '默认数据库名 (可选)'}
-              </label>
-              <input
-                value={database}
-                onChange={(e) => setDatabase(e.target.value)}
-                placeholder={type === 'redis' ? '0' : '例如 app_db'}
-                className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
-              />
-            </div>
+            {type === 'ssh' ? (
+              <div>
+                <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                  默认 SFTP 目录 (可选)
+                </label>
+                <input
+                  value={defaultPath}
+                  onChange={(e) => setDefaultPath(e.target.value)}
+                  placeholder="留空自动定位用户主目录 ~"
+                  className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                  {type === 'redis' ? '默认 DB 编号 (0-15)' : '默认数据库名 (可选)'}
+                </label>
+                <input
+                  value={database}
+                  onChange={(e) => setDatabase(e.target.value)}
+                  placeholder={type === 'redis' ? '0' : '例如 app_db'}
+                  className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            )}
             <div>
               <label className="mb-1 flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
                 <Shield className="h-3 w-3 text-[var(--success)]" />

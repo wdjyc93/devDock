@@ -9,10 +9,10 @@ const UPCOMING = [
     desc: '索引/分片健康一览、Kibana DevTools 风格多段 DSL 编辑器、Mapping 字段补全与 JSON/表格切换视图，自动复用已有 SSH 跳板机隧道池。',
   },
   {
-    phase: 'Phase 2',
+    phase: '已上线 (v0.1.7)',
     name: 'SSH 终端（xterm.js）与 SFTP 文件管理',
     icon: Terminal,
-    desc: '基于 WebSocket 双向 PTY 流的原生级终端体验，支持多标签分屏、快捷命令片段、SFTP 拖拽传输与在线文本编辑。',
+    desc: '基于 WebSocket 双向 PTY 流的原生级终端体验，已支持快捷命令片段、SFTP 拖拽上传下载、目录管理、在线文本编辑与安全护栏。',
   },
   {
     phase: 'Phase 3',

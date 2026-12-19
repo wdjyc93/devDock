@@ -12,6 +12,7 @@ import {
   Plus,
   Search,
   Shield,
+  Terminal,
   Trash2,
   Zap,
 } from 'lucide-react';
@@ -143,13 +144,16 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
 
   const sqlConns = filtered.filter((c) => c.type === 'mysql');
   const redisConns = filtered.filter((c) => c.type === 'redis');
-  const otherConns = filtered.filter((c) => !['mysql', 'redis'].includes(c.type));
-  const showSQL = activeSection !== 'redis';
-  const showRedis = activeSection !== 'sql';
-  const showOther = activeSection !== 'sql' && activeSection !== 'redis';
+  const sshConns = filtered.filter((c) => c.type === 'ssh');
+  const otherConns = filtered.filter((c) => !['mysql', 'redis', 'ssh'].includes(c.type));
+  const showSQL = activeSection !== 'redis' && activeSection !== 'ssh';
+  const showRedis = activeSection !== 'sql' && activeSection !== 'ssh';
+  const showSSH = activeSection !== 'sql' && activeSection !== 'redis';
+  const showOther = activeSection !== 'sql' && activeSection !== 'redis' && activeSection !== 'ssh';
   const visibleCount =
     (showSQL ? sqlConns.length : 0) +
     (showRedis ? redisConns.length : 0) +
+    (showSSH ? sshConns.length : 0) +
     (showOther ? otherConns.length : 0);
 
   const openConnection = (conn: Connection, split = false) => {
@@ -171,6 +175,18 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
           id: `redis-${conn.id}`,
           title: conn.name,
           kind: 'redis',
+          connectionId: conn.id,
+        },
+        split
+      );
+      return;
+    }
+    if (conn.type === 'ssh') {
+      openTab(
+        {
+          id: `ssh-${conn.id}`,
+          title: conn.name,
+          kind: 'ssh',
           connectionId: conn.id,
         },
         split
@@ -218,7 +234,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
   const renderGroup = (
     title: string,
     items: Connection[],
-    iconType: 'sql' | 'redis' | 'other'
+    iconType: 'sql' | 'redis' | 'ssh' | 'other'
   ) => {
     if (items.length === 0) return null;
     return (
@@ -229,7 +245,12 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
         </div>
         <div className="space-y-0.5">
           {items.map((conn) => {
-            const tabId = iconType === 'redis' ? `redis-${conn.id}` : `sql-${conn.id}`;
+            const tabId =
+              iconType === 'redis'
+                ? `redis-${conn.id}`
+                : iconType === 'ssh'
+                  ? `ssh-${conn.id}`
+                  : `sql-${conn.id}`;
             const isActive = activeTabId === tabId;
             const tun = conn.tunnel_id ? tunnelMap.get(conn.tunnel_id) : undefined;
             return (
@@ -252,6 +273,8 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   {iconType === 'redis' ? (
                     <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--danger)]" strokeWidth={1.9} />
+                  ) : iconType === 'ssh' ? (
+                    <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" strokeWidth={1.85} />
                   ) : (
                     <Database className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.85} />
                   )}
@@ -348,7 +371,9 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                 ? ' MySQL '
                 : activeSection === 'redis'
                   ? ' Redis '
-                  : ''}
+                  : activeSection === 'ssh'
+                    ? ' SSH 服务器 '
+                    : ''}
               连接
             </p>
             <button
@@ -361,13 +386,16 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                 ? ' MySQL 数据库'
                 : activeSection === 'redis'
                   ? ' Redis 缓存'
-                  : '数据库或 Redis'}
+                  : activeSection === 'ssh'
+                    ? ' SSH 服务器'
+                    : '数据库 / Redis / SSH'}
             </button>
           </div>
         ) : (
           <>
             {showSQL && renderGroup('MySQL 数据库', sqlConns, 'sql')}
             {showRedis && renderGroup('Redis 缓存', redisConns, 'redis')}
+            {showSSH && renderGroup('SSH 服务器 / SFTP', sshConns, 'ssh')}
             {showOther && renderGroup('其他连接', otherConns, 'other')}
           </>
         )}

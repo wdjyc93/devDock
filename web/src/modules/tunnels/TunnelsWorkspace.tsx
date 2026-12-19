@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Activity, KeyRound, Plus, Shield, Trash2 } from 'lucide-react';
+import { Activity, KeyRound, Plus, Shield, Terminal, Trash2 } from 'lucide-react';
 import type { SSHTunnel, TunnelStatus } from '@/types';
 import { api } from '@/lib/api';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -15,7 +15,7 @@ export const TunnelsWorkspace: React.FC<TunnelsWorkspaceProps> = ({
   activeTunnels,
   onRefresh,
 }) => {
-  const { pushToast, confirmAction } = useWorkspaceStore();
+  const { pushToast, confirmAction, openTab } = useWorkspaceStore();
   const [name, setName] = useState('');
   const [host, setHost] = useState('');
   const [port, setPort] = useState('22');
@@ -142,6 +142,22 @@ export const TunnelsWorkspace: React.FC<TunnelsWorkspaceProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openTab({
+                              id: `ssh-${t.id}`,
+                              title: `${t.name} (SSH)`,
+                              kind: 'ssh',
+                              tunnelId: t.id,
+                            })
+                          }
+                          title="直接打开交互式 SSH 终端与 SFTP 文件管理"
+                          className="inline-flex h-7 items-center gap-1 rounded border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 text-xs text-[var(--accent)] hover:bg-[var(--accent)]/20"
+                        >
+                          <Terminal className="h-3.5 w-3.5" />
+                          终端 / SFTP
+                        </button>
                         <button
                           type="button"
                           disabled={testingId === t.id}

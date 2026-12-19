@@ -7,6 +7,7 @@ import {
   Plus,
   Search,
   Shield,
+  Terminal,
   Wrench,
   Zap,
 } from 'lucide-react';
@@ -27,7 +28,7 @@ interface CommandItem {
   title: string;
   subtitle?: string;
   badge?: string;
-  icon: 'sql' | 'redis' | 'tool' | 'env' | 'action';
+  icon: 'sql' | 'redis' | 'ssh' | 'tool' | 'env' | 'action';
   run: (split: boolean) => void;
 }
 
@@ -85,14 +86,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     // Connections across all environments
     connections.forEach((c) => {
       const env = envMap.get(c.env_id);
-      const isRedis = c.type === 'redis';
+      const kind = c.type === 'redis' ? 'redis' : c.type === 'ssh' ? 'ssh' : 'sql';
       list.push({
         id: `conn-${c.id}`,
         group: '数据源连接',
         title: c.name,
         subtitle: `${c.type.toUpperCase()} · ${c.config.host || '127.0.0.1'}`,
         badge: env?.name,
-        icon: isRedis ? 'redis' : 'sql',
+        icon: kind,
         run: (split) => {
           if (env) {
             setActiveProject(env.project_id);
@@ -100,9 +101,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           }
           openTab(
             {
-              id: `${isRedis ? 'redis' : 'sql'}-${c.id}`,
+              id: `${kind}-${c.id}`,
               title: c.name,
-              kind: isRedis ? 'redis' : 'sql',
+              kind,
               connectionId: c.id,
             },
             split
@@ -225,6 +226,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         return <Database className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />;
       case 'redis':
         return <Zap className="h-4 w-4 text-[var(--danger)]" strokeWidth={1.75} />;
+      case 'ssh':
+        return <Terminal className="h-4 w-4 text-[var(--success)]" strokeWidth={1.75} />;
       case 'tool':
         return <Wrench className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.75} />;
       case 'env':

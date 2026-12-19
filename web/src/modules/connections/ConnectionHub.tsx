@@ -8,6 +8,7 @@ import {
   Plus,
   Search,
   Shield,
+  Terminal,
   Trash2,
   Wrench,
   Zap,
@@ -31,7 +32,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
   activeEnv,
   onRefresh,
 }) => {
-  const [typeFilter, setTypeFilter] = useState<'all' | 'sql' | 'redis'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'sql' | 'redis' | 'ssh'>('all');
   const [scopeAllEnvs, setScopeAllEnvs] = useState(false);
   const [query, setQuery] = useState('');
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -87,6 +88,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
       if (!scopeAllEnvs && activeEnv && c.env_id !== activeEnv.id) return false;
       if (typeFilter === 'sql' && c.type !== 'mysql') return false;
       if (typeFilter === 'redis' && c.type !== 'redis') return false;
+      if (typeFilter === 'ssh' && c.type !== 'ssh') return false;
       if (query.trim()) {
         const q = query.trim().toLowerCase();
         return (
@@ -106,6 +108,10 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
     }
     if (c.type === 'mysql') {
       openTab({ id: `sql-${c.id}`, title: c.name, kind: 'sql', connectionId: c.id }, split);
+      return;
+    }
+    if (c.type === 'ssh') {
+      openTab({ id: `ssh-${c.id}`, title: c.name, kind: 'ssh', connectionId: c.id }, split);
       return;
     }
     openTab({ id: 'tab-roadmap', title: '扩展模块路线', kind: 'roadmap' }, split);
@@ -191,6 +197,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                 ['all', '全部数据源'],
                 ['sql', 'MySQL'],
                 ['redis', 'Redis'],
+                ['ssh', 'SSH / SFTP'],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -264,7 +271,11 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
               const tun = c.tunnel_id ? tunnelMap.get(c.tunnel_id) : undefined;
               const badge = testBadges[c.id];
               const isRedis = c.type === 'redis';
-              const endpoint = `${c.config.host || '127.0.0.1'}:${c.config.port || (isRedis ? 6379 : 3306)}`;
+              const isSSH = c.type === 'ssh';
+              const defaultPort = isRedis ? 6379 : isSSH ? 22 : 3306;
+              const endpoint = isSSH
+                ? `${c.config.username || 'root'}@${c.config.host || '127.0.0.1'}:${c.config.port || defaultPort}`
+                : `${c.config.host || '127.0.0.1'}:${c.config.port || defaultPort}`;
 
               return (
                 <div
@@ -284,10 +295,18 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                       className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${
                         isRedis
                           ? 'border-[var(--danger)]/25 bg-[var(--danger-soft)] text-[var(--danger)]'
-                          : 'border-[var(--accent)]/25 bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : isSSH
+                            ? 'border-[var(--success)]/25 bg-[var(--success-soft)] text-[var(--success)]'
+                            : 'border-[var(--accent)]/25 bg-[var(--accent-soft)] text-[var(--accent)]'
                       }`}
                     >
-                      {isRedis ? <Zap className="h-4 w-4" /> : <Database className="h-4 w-4" />}
+                      {isRedis ? (
+                        <Zap className="h-4 w-4" />
+                      ) : isSSH ? (
+                        <Terminal className="h-4 w-4" />
+                      ) : (
+                        <Database className="h-4 w-4" />
+                      )}
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">

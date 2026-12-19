@@ -11,6 +11,7 @@ import (
 
 	"devdock/internal/config"
 	redisdriver "devdock/internal/drivers/redis"
+	sshdriver "devdock/internal/drivers/ssh"
 	sqldriver "devdock/internal/drivers/sql"
 	"devdock/internal/guard"
 	"devdock/internal/storage"
@@ -23,16 +24,18 @@ type Server struct {
 	tunnels *tunnel.Pool
 	sqlMgr  *sqldriver.Manager
 	redis   *redisdriver.Manager
+	sshMgr  *sshdriver.Manager
 	uiFS    fs.FS
 }
 
-func NewServer(cfg config.Config, store *storage.Store, tunnels *tunnel.Pool, sqlMgr *sqldriver.Manager, redisMgr *redisdriver.Manager, uiFS fs.FS) *Server {
+func NewServer(cfg config.Config, store *storage.Store, tunnels *tunnel.Pool, sqlMgr *sqldriver.Manager, redisMgr *redisdriver.Manager, sshMgr *sshdriver.Manager, uiFS fs.FS) *Server {
 	return &Server{
 		cfg:     cfg,
 		store:   store,
 		tunnels: tunnels,
 		sqlMgr:  sqlMgr,
 		redis:   redisMgr,
+		sshMgr:  sshMgr,
 		uiFS:    uiFS,
 	}
 }
@@ -104,6 +107,17 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("DELETE /api/v1/redis/{id}/key", s.handleRedisDeleteKey)
 	apiMux.HandleFunc("POST /api/v1/redis/{id}/ttl", s.handleRedisUpdateTTL)
 	apiMux.HandleFunc("POST /api/v1/redis/{id}/command", s.handleRedisCommand)
+
+	// SSH Terminal (WebSocket PTY) & SFTP File Manager endpoints
+	apiMux.HandleFunc("GET /api/v1/ssh/{id}/terminal", s.handleSSHTerminal)
+	apiMux.HandleFunc("GET /api/v1/ssh/{id}/sftp/list", s.handleSFTPList)
+	apiMux.HandleFunc("GET /api/v1/ssh/{id}/sftp/file", s.handleSFTPReadFile)
+	apiMux.HandleFunc("PUT /api/v1/ssh/{id}/sftp/file", s.handleSFTPWriteFile)
+	apiMux.HandleFunc("POST /api/v1/ssh/{id}/sftp/mkdir", s.handleSFTPMkdir)
+	apiMux.HandleFunc("POST /api/v1/ssh/{id}/sftp/rename", s.handleSFTPRename)
+	apiMux.HandleFunc("DELETE /api/v1/ssh/{id}/sftp/entry", s.handleSFTPDelete)
+	apiMux.HandleFunc("POST /api/v1/ssh/{id}/sftp/upload", s.handleSFTPUpload)
+	apiMux.HandleFunc("GET /api/v1/ssh/{id}/sftp/download", s.handleSFTPDownload)
 
 	// Saved queries & Audit
 	apiMux.HandleFunc("GET /api/v1/queries", s.handleListQueries)
@@ -310,6 +324,7 @@ func (s *Server) handleDeleteEnv(w http.ResponseWriter, r *http.Request) {
 		for _, c := range conns {
 			s.sqlMgr.Evict(c.ID)
 			s.redis.Evict(c.ID)
+			s.sshMgr.Evict(c.ID)
 		}
 	}
 	if err := s.store.DeleteEnvironment(id); err != nil {
@@ -373,12 +388,14 @@ func (s *Server) handleUpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.tunnels.Evict(id)
+	s.sshMgr.Evict(id)
 	writeJSON(w, http.StatusOK, t)
 }
 
 func (s *Server) handleDeleteTunnel(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	s.tunnels.Evict(id)
+	s.sshMgr.Evict(id)
 	if err := s.store.DeleteTunnel(id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -456,14 +473,16 @@ func (s *Server) handleCreateConnection(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "env_id, type and name are required")
 		return
 	}
-	if in.Type != "mysql" && in.Type != "redis" {
-		writeError(w, http.StatusBadRequest, "only mysql and redis connections are supported")
+	if in.Type != "mysql" && in.Type != "redis" && in.Type != "ssh" {
+		writeError(w, http.StatusBadRequest, "only mysql, redis and ssh connections are supported")
 		return
 	}
-	if in.Password == "" && in.Token == "" && in.SourceConnectionID != "" {
+	if in.Password == "" && in.Token == "" && in.PrivateKey == "" && in.Passphrase == "" && in.SourceConnectionID != "" {
 		if _, srcSec, err := s.store.GetConnectionWithSecret(in.SourceConnectionID); err == nil {
 			in.Password = srcSec.Password
 			in.Token = srcSec.Token
+			in.PrivateKey = srcSec.PrivateKey
+			in.Passphrase = srcSec.Passphrase
 		}
 	}
 	c, err := s.store.CreateConnection(in)
@@ -481,8 +500,8 @@ func (s *Server) handleUpdateConnection(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid payload")
 		return
 	}
-	if in.Type != "" && in.Type != "mysql" && in.Type != "redis" {
-		writeError(w, http.StatusBadRequest, "only mysql and redis connections are supported")
+	if in.Type != "" && in.Type != "mysql" && in.Type != "redis" && in.Type != "ssh" {
+		writeError(w, http.StatusBadRequest, "only mysql, redis and ssh connections are supported")
 		return
 	}
 	c, err := s.store.UpdateConnection(id, in)
@@ -492,6 +511,7 @@ func (s *Server) handleUpdateConnection(w http.ResponseWriter, r *http.Request) 
 	}
 	s.sqlMgr.Evict(id)
 	s.redis.Evict(id)
+	s.sshMgr.Evict(id)
 	writeJSON(w, http.StatusOK, c)
 }
 
@@ -499,6 +519,7 @@ func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request) 
 	id := r.PathValue("id")
 	s.sqlMgr.Evict(id)
 	s.redis.Evict(id)
+	s.sshMgr.Evict(id)
 	if err := s.store.DeleteConnection(id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -529,10 +550,12 @@ func (s *Server) handleTestRawConnection(w http.ResponseWriter, r *http.Request)
 		Config:   in.Config,
 	}
 	sec := storage.ConnectionSecret{
-		Password: in.Password,
-		Token:    in.Token,
+		Password:   in.Password,
+		Token:      in.Token,
+		PrivateKey: in.PrivateKey,
+		Passphrase: in.Passphrase,
 	}
-	if sec.Password == "" && sec.Token == "" && in.SourceConnectionID != "" {
+	if sec.Password == "" && sec.Token == "" && sec.PrivateKey == "" && sec.Passphrase == "" && in.SourceConnectionID != "" {
 		if _, srcSec, err := s.store.GetConnectionWithSecret(in.SourceConnectionID); err == nil {
 			sec = srcSec
 		}
@@ -548,10 +571,12 @@ func (s *Server) runConnectionTest(w http.ResponseWriter, ctx context.Context, c
 		writeJSON(w, http.StatusOK, s.sqlMgr.Test(tctx, conn, sec))
 	case "redis":
 		writeJSON(w, http.StatusOK, s.redis.Test(tctx, conn, sec))
+	case "ssh":
+		writeJSON(w, http.StatusOK, s.sshMgr.Test(tctx, conn, sec))
 	default:
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      false,
-			"message": "当前仅支持 MySQL 与 Redis 连接，不支持类型：" + conn.Type,
+			"message": "当前仅支持 MySQL、Redis 与 SSH 连接，不支持类型：" + conn.Type,
 		})
 	}
 }

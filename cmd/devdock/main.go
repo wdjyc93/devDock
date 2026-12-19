@@ -15,6 +15,7 @@ import (
 	"devdock/internal/api"
 	"devdock/internal/config"
 	redisdriver "devdock/internal/drivers/redis"
+	sshdriver "devdock/internal/drivers/ssh"
 	sqldriver "devdock/internal/drivers/sql"
 	"devdock/internal/storage"
 	"devdock/internal/tunnel"
@@ -57,6 +58,9 @@ func main() {
 	redisMgr := redisdriver.NewManager(tunnelPool)
 	defer redisMgr.CloseAll()
 
+	sshMgr := sshdriver.NewManager(tunnelPool)
+	defer sshMgr.CloseAll()
+
 	var uiFS fs.FS
 	if !cfg.DevMode {
 		if sub, err := webui.DistFS(); err == nil {
@@ -64,7 +68,7 @@ func main() {
 		}
 	}
 
-	srv := api.NewServer(cfg, store, tunnelPool, sqlMgr, redisMgr, uiFS)
+	srv := api.NewServer(cfg, store, tunnelPool, sqlMgr, redisMgr, sshMgr, uiFS)
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
 	httpSrv := &http.Server{
 		Addr:              addr,

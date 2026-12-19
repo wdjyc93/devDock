@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Compass,
   Database,
   History,
   LayoutGrid,
@@ -27,13 +28,14 @@ const TOP_ITEMS: NavItem[] = [
   { id: 'hub', label: '连接中心', icon: LayoutGrid, tabTitle: '连接中心' },
   { id: 'sql', label: '数据库 (SQL)', icon: Database, tabTitle: '数据库工作区' },
   { id: 'redis', label: 'Redis 缓存', icon: Zap, tabTitle: 'Redis 工作区' },
+  { id: 'ssh', label: 'SSH 终端与 SFTP', icon: Terminal, tabTitle: 'SSH 终端' },
   { id: 'devtools', label: '开发小工具箱', icon: Wrench, tabTitle: '开发小工具箱' },
 ];
 
 const BOTTOM_ITEMS: NavItem[] = [
   { id: 'tunnels', label: '跳板机与钥匙串', icon: Shield, tabTitle: '跳板机与钥匙串' },
   { id: 'audit', label: '安全审计日志', icon: History, tabTitle: '安全审计日志' },
-  { id: 'roadmap', label: 'ES / SSH / HTTP / MQ', icon: Terminal, tabTitle: '扩展模块路线' },
+  { id: 'roadmap', label: 'ES / HTTP / MQ', icon: Compass, tabTitle: '扩展模块路线' },
 ];
 
 export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) => {
@@ -64,13 +66,13 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
       return;
     }
 
-    // For SQL / Redis icons: focus an existing matching tab first, otherwise open the first matching connection.
+    // For SQL / Redis / SSH icons: focus an existing matching tab first, otherwise open the first matching connection.
     const existingTab = [...tabs].reverse().find((t) => t.kind === item.id);
     if (existingTab) {
       setActiveTab(existingTab.id);
       return;
     }
-    const targetType = item.id === 'sql' ? 'mysql' : 'redis';
+    const targetType = item.id === 'sql' ? 'mysql' : item.id === 'redis' ? 'redis' : 'ssh';
     const firstConn = connections.find((c) => c.type === targetType);
     if (firstConn) {
       openTab({
@@ -81,10 +83,11 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
       });
       return;
     }
+    const typeLabel = item.id === 'sql' ? 'MySQL' : item.id === 'redis' ? 'Redis' : 'SSH 服务器';
     pushToast({
       kind: 'info',
-      title: `当前环境暂无 ${item.id === 'sql' ? 'MySQL' : 'Redis'} 连接`,
-      detail: '可在连接中心新建或切换顶栏环境',
+      title: `当前环境暂无 ${typeLabel} 连接`,
+      detail: '可在连接中心新建、切换顶栏环境，或从「跳板机与钥匙串」直接打开终端',
     });
     openTab({ id: 'tab-hub', title: '连接中心', kind: 'hub' });
   };

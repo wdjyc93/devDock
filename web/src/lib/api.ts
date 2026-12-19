@@ -16,6 +16,7 @@ import type {
   SQLTableInfo,
   SQLTableSchema,
   SSHTunnel,
+  SFTPListResult,
   SavedQuery,
   TunnelStatus,
   UpdateCheckResult,
@@ -267,4 +268,63 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // SSH & SFTP
+  sftpList: (targetId: string, dirPath = '') =>
+    request<SFTPListResult>(
+      `/api/v1/ssh/${encodeURIComponent(targetId)}/sftp/list?path=${encodeURIComponent(dirPath)}`
+    ),
+
+  sftpReadFile: (targetId: string, filePath: string) =>
+    request<{ path: string; size: number; content: string }>(
+      `/api/v1/ssh/${encodeURIComponent(targetId)}/sftp/file?path=${encodeURIComponent(filePath)}`
+    ),
+
+  sftpWriteFile: (targetId: string, filePath: string, content: string) =>
+    request<{ ok: boolean }>(`/api/v1/ssh/${encodeURIComponent(targetId)}/sftp/file`, {
+      method: 'PUT',
+      body: JSON.stringify({ path: filePath, content }),
+    }),
+
+  sftpMkdir: (targetId: string, dirPath: string) =>
+    request<{ ok: boolean }>(`/api/v1/ssh/${encodeURIComponent(targetId)}/sftp/mkdir`, {
+      method: 'POST',
+      body: JSON.stringify({ path: dirPath }),
+    }),
+
+  sftpRename: (targetId: string, oldPath: string, newPath: string) =>
+    request<{ ok: boolean }>(`/api/v1/ssh/${encodeURIComponent(targetId)}/sftp/rename`, {
+      method: 'POST',
+      body: JSON.stringify({ old_path: oldPath, new_path: newPath }),
+    }),
+
+  sftpDelete: (targetId: string, targetPath: string, isDir: boolean, confirmed = false) =>
+    request<{ ok: boolean }>(
+      `/api/v1/ssh/${encodeURIComponent(targetId)}/sftp/entry?path=${encodeURIComponent(targetPath)}&is_dir=${isDir}&confirmed=${confirmed}`,
+      { method: 'DELETE' }
+    ),
+
+  sftpUpload: async (
+    targetId: string,
+    dir: string,
+    file: File
+  ): Promise<{ ok: boolean; path: string; size: number }> => {
+    const form = new FormData();
+    form.append('dir', dir);
+    form.append('file', file);
+    const resp = await fetch(`/api/v1/ssh/${encodeURIComponent(targetId)}/sftp/upload`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form,
+    });
+    const text = await resp.text();
+    const data = text ? JSON.parse(text) : null;
+    if (!resp.ok) {
+      throw new ApiError(data?.error || `上传失败 (${resp.status})`, resp.status, data?.guard);
+    }
+    return data;
+  },
+
+  sftpDownloadUrl: (targetId: string, remotePath: string) =>
+    `/api/v1/ssh/${encodeURIComponent(targetId)}/sftp/download?path=${encodeURIComponent(remotePath)}`,
 };

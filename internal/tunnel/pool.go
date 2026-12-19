@@ -162,32 +162,52 @@ func (p *Pool) getOrConnect(ctx context.Context, tunnelID string, visited map[st
 	return client, nil
 }
 
-// Test verifies an SSH bastion configuration and returns latency and server version string.
-func (p *Pool) Test(ctx context.Context, t storage.SSHTunnel, sec storage.SSHTunnelSecret) (int64, string, error) {
-	start := time.Now()
-	sshCfg, err := buildSSHConfig(t, sec)
-	if err != nil {
-		return 0, "", err
+// GetClient returns a healthy multiplexed SSH client for a saved tunnel ID.
+func (p *Pool) GetClient(ctx context.Context, tunnelID string) (*ssh.Client, error) {
+	return p.getOrConnect(ctx, tunnelID, map[string]bool{})
+}
+
+// DialSSH establishes a direct or jump-host-proxied SSH client using the pool.
+func (p *Pool) DialSSH(ctx context.Context, jumpTunnelID, host string, port int, username, password, privateKey, passphrase string) (*ssh.Client, error) {
+	if port <= 0 {
+		port = 22
 	}
-	targetAddr := net.JoinHostPort(t.Host, fmt.Sprintf("%d", t.Port))
+	cfg, err := BuildSSHConfig(username, storage.SSHTunnelSecret{
+		Password:   password,
+		PrivateKey: privateKey,
+		Passphrase: passphrase,
+	})
+	if err != nil {
+		return nil, err
+	}
+	targetAddr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
 
 	var rawConn net.Conn
-	if t.JumpTunnelID != "" {
-		rawConn, err = p.DialContext(ctx, t.JumpTunnelID, "tcp", targetAddr)
+	if jumpTunnelID != "" {
+		rawConn, err = p.DialContext(ctx, jumpTunnelID, "tcp", targetAddr)
 	} else {
 		var d net.Dialer
-		d.Timeout = 8 * time.Second
+		d.Timeout = 10 * time.Second
 		rawConn, err = d.DialContext(ctx, "tcp", targetAddr)
 	}
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
-	c, chans, reqs, err := ssh.NewClientConn(rawConn, targetAddr, sshCfg)
+	c, chans, reqs, err := ssh.NewClientConn(rawConn, targetAddr, cfg)
 	if err != nil {
 		_ = rawConn.Close()
+		return nil, fmt.Errorf("ssh handshake: %w", err)
+	}
+	return ssh.NewClient(c, chans, reqs), nil
+}
+
+// Test verifies an SSH bastion configuration and returns latency and server version string.
+func (p *Pool) Test(ctx context.Context, t storage.SSHTunnel, sec storage.SSHTunnelSecret) (int64, string, error) {
+	start := time.Now()
+	client, err := p.DialSSH(ctx, t.JumpTunnelID, t.Host, t.Port, t.Username, sec.Password, sec.PrivateKey, sec.Passphrase)
+	if err != nil {
 		return 0, "", err
 	}
-	client := ssh.NewClient(c, chans, reqs)
 	serverVer := string(client.ServerVersion())
 	_ = client.Close()
 	return time.Since(start).Milliseconds(), serverVer, nil
@@ -230,6 +250,10 @@ func (p *Pool) CloseAll() {
 }
 
 func buildSSHConfig(t storage.SSHTunnel, sec storage.SSHTunnelSecret) (*ssh.ClientConfig, error) {
+	return BuildSSHConfig(t.Username, sec)
+}
+
+func BuildSSHConfig(username string, sec storage.SSHTunnelSecret) (*ssh.ClientConfig, error) {
 	var auths []ssh.AuthMethod
 	if sec.PrivateKey != "" {
 		var (
@@ -257,10 +281,10 @@ func buildSSHConfig(t storage.SSHTunnel, sec storage.SSHTunnelSecret) (*ssh.Clie
 		}))
 	}
 	if len(auths) == 0 {
-		return nil, errors.New("ssh tunnel requires password or private key")
+		return nil, errors.New("ssh requires password or private key")
 	}
 	return &ssh.ClientConfig{
-		User:            t.Username,
+		User:            username,
 		Auth:            auths,
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         10 * time.Second,
