@@ -18,6 +18,7 @@ import type {
   SSHTunnel,
   SavedQuery,
   TunnelStatus,
+  UpdateCheckResult,
 } from '@/types';
 
 export class ApiError extends Error {
@@ -249,4 +250,7 @@ export const api = {
 
   // Audit
   listAudit: (limit = 80) => request<AuditLog[]>(`/api/v1/audit?limit=${limit}`),
+
+  // Update
+  checkUpdate: () => request<UpdateCheckResult>('/api/v1/update/check'),
 };

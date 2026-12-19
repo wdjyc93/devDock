@@ -7,6 +7,11 @@ import (
 	"path/filepath"
 )
 
+const (
+	AppVersion = "0.1.1"
+	GitHubRepo = "wdjyc93/devDock"
+)
+
 type Config struct {
 	Host         string
 	Port         int

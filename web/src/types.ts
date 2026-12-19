@@ -195,6 +195,17 @@ export interface AuditLog {
 
 export type PrimarySection = 'hub' | 'sql' | 'redis' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
 
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_url: string;
+  download_url: string;
+  asset_name?: string;
+  notes?: string;
+  published_at?: string;
+}
+
 export interface WorkspaceTab {
   id: string;
   title: string;

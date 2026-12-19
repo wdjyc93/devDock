@@ -59,6 +59,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux := http.NewServeMux()
 	apiMux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	apiMux.HandleFunc("GET /api/v1/bootstrap", s.handleBootstrap)
+	apiMux.HandleFunc("GET /api/v1/update/check", s.handleCheckUpdate)
 
 	// Projects & Environments
 	apiMux.HandleFunc("POST /api/v1/projects", s.handleCreateProject)
@@ -184,7 +185,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
-		"version": "0.1.0-phase1",
+		"version": config.AppVersion,
 		"time":    time.Now().UTC(),
 	})
 }
@@ -211,7 +212,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":        "0.1.0-phase1",
+		"version":        config.AppVersion,
 		"data_dir":       s.store.DataDir(),
 		"projects":       projects,
 		"environments":   envs,
