@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestIsNewerVersion(t *testing.T) {
 	cases := []struct {
@@ -19,5 +22,37 @@ func TestIsNewerVersion(t *testing.T) {
 		if got := isNewerVersion(tc.latest, tc.current); got != tc.want {
 			t.Fatalf("isNewerVersion(%q, %q) = %v, want %v", tc.latest, tc.current, got, tc.want)
 		}
+	}
+}
+
+func TestExtractTagFromReleaseLocation(t *testing.T) {
+	if got := extractTagFromReleaseLocation("https://github.com/wdjyc93/devDock/releases/tag/v0.1.5"); got != "v0.1.5" {
+		t.Fatalf("got %q, want v0.1.5", got)
+	}
+	if got := extractTagFromReleaseLocation("https://github.com/wdjyc93/devDock/releases"); got != "" {
+		t.Fatalf("got %q, want empty", got)
+	}
+}
+
+func TestParseExpandedAssetsHTML(t *testing.T) {
+	sample := `
+	<a href="/wdjyc93/devDock/releases/download/v0.1.5/DevDock-macOS-arm64.dmg" rel="nofollow">dmg</a>
+	<a href="/wdjyc93/devDock/releases/download/v0.1.5/DevDock-macOS-arm64.dmg" rel="nofollow">dup</a>
+	<a href="/wdjyc93/devDock/releases/download/v0.1.5/devdock-windows-amd64.exe" rel="nofollow">exe</a>
+	`
+	assets := parseExpandedAssetsHTML(sample)
+	if len(assets) != 2 {
+		t.Fatalf("expected 2 unique assets, got %d", len(assets))
+	}
+	if assets[0].Name != "DevDock-macOS-arm64.dmg" || assets[1].Name != "devdock-windows-amd64.exe" {
+		t.Fatalf("unexpected assets: %+v", assets)
+	}
+}
+
+func TestExtractChangelogSection(t *testing.T) {
+	md := "# Changelog\n\n## v0.1.5 (2026-12-19)\n\n- 优化一\n- 优化二\n\n---\n\n## v0.1.4\n- 旧版本\n"
+	got := extractChangelogSection(md, "v0.1.5")
+	if !strings.Contains(got, "优化一") || strings.Contains(got, "旧版本") {
+		t.Fatalf("unexpected section: %q", got)
 	}
 }

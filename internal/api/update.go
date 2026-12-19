@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -42,16 +44,18 @@ type UpdateStatus struct {
 	Error      string `json:"error,omitempty"`
 }
 
+type githubReleaseAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size"`
+}
+
 type githubRelease struct {
-	TagName     string `json:"tag_name"`
-	HTMLURL     string `json:"html_url"`
-	Body        string `json:"body"`
-	PublishedAt string `json:"published_at"`
-	Assets      []struct {
-		Name               string `json:"name"`
-		BrowserDownloadURL string `json:"browser_download_url"`
-		Size               int64  `json:"size"`
-	} `json:"assets"`
+	TagName     string               `json:"tag_name"`
+	HTMLURL     string               `json:"html_url"`
+	Body        string               `json:"body"`
+	PublishedAt string               `json:"published_at"`
+	Assets      []githubReleaseAsset `json:"assets"`
 }
 
 var (
@@ -71,7 +75,180 @@ func setUpdateStatus(fn func(st *UpdateStatus)) {
 	fn(&updateStatus)
 }
 
+var releaseAssetHrefRe = regexp.MustCompile(`href="([^"]+/releases/download/[^"]+)"`)
+
 func fetchLatestRelease(ctx context.Context) (*githubRelease, int, error) {
+	rel, status, err := fetchLatestReleaseViaWeb(ctx)
+	if err == nil {
+		return rel, status, nil
+	}
+	if apiRel, apiStatus, apiErr := fetchLatestReleaseViaAPI(ctx); apiErr == nil {
+		return apiRel, apiStatus, nil
+	}
+	return nil, status, err
+}
+
+func fetchLatestReleaseViaWeb(ctx context.Context) (*githubRelease, int, error) {
+	latestURL := fmt.Sprintf("https://github.com/%s/releases/latest", config.GitHubRepo)
+	noRedirectClient := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, latestURL, nil)
+	if err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+	req.Header.Set("User-Agent", "DevDock/"+config.AppVersion)
+
+	resp, err := noRedirectClient.Do(req)
+	if err != nil {
+		return nil, http.StatusBadGateway, fmt.Errorf("无法连接 GitHub 检查更新：%w", err)
+	}
+	_ = resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, http.StatusNotFound, nil
+	}
+	loc := resp.Header.Get("Location")
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 && loc != "" {
+		tag := extractTagFromReleaseLocation(loc)
+		if tag == "" {
+			// No release published yet (redirects to /releases)
+			return nil, http.StatusOK, nil
+		}
+		rel := &githubRelease{
+			TagName: tag,
+			HTMLURL: fmt.Sprintf("https://github.com/%s/releases/tag/%s", config.GitHubRepo, tag),
+		}
+		rel.Assets = fetchExpandedReleaseAssets(ctx, tag)
+		rel.Body = fetchChangelogSection(ctx, tag)
+		return rel, http.StatusOK, nil
+	}
+
+	return nil, http.StatusBadGateway, fmt.Errorf("GitHub 返回异常状态 (%d)", resp.StatusCode)
+}
+
+func extractTagFromReleaseLocation(loc string) string {
+	idx := strings.Index(loc, "/releases/tag/")
+	if idx < 0 {
+		return ""
+	}
+	tag := strings.TrimSpace(loc[idx+len("/releases/tag/"):])
+	if q := strings.IndexAny(tag, "?#"); q >= 0 {
+		tag = tag[:q]
+	}
+	return strings.Trim(tag, "/")
+}
+
+func parseExpandedAssetsHTML(htmlBody string) []githubReleaseAsset {
+	matches := releaseAssetHrefRe.FindAllStringSubmatch(htmlBody, -1)
+	seen := make(map[string]struct{}, len(matches))
+	assets := make([]githubReleaseAsset, 0, len(matches))
+	for _, m := range matches {
+		href := strings.TrimSpace(m[1])
+		if href == "" {
+			continue
+		}
+		fullURL := href
+		if strings.HasPrefix(href, "/") {
+			fullURL = "https://github.com" + href
+		}
+		name := path.Base(href)
+		if name == "" || name == "." || name == "/" {
+			continue
+		}
+		if _, dup := seen[fullURL]; dup {
+			continue
+		}
+		seen[fullURL] = struct{}{}
+		assets = append(assets, githubReleaseAsset{
+			Name:               name,
+			BrowserDownloadURL: fullURL,
+		})
+	}
+	return assets
+}
+
+func fetchExpandedReleaseAssets(ctx context.Context, tag string) []githubReleaseAsset {
+	subCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	assetsURL := fmt.Sprintf("https://github.com/%s/releases/expanded_assets/%s", config.GitHubRepo, tag)
+	req, err := http.NewRequestWithContext(subCtx, http.MethodGet, assetsURL, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", "DevDock/"+config.AppVersion)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return nil
+	}
+	return parseExpandedAssetsHTML(string(raw))
+}
+
+func fetchChangelogSection(ctx context.Context, tag string) string {
+	subCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	rawURL := fmt.Sprintf("https://raw.githubusercontent.com/%s/main/CHANGELOG.md", config.GitHubRepo)
+	req, err := http.NewRequestWithContext(subCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", "DevDock/"+config.AppVersion)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return ""
+	}
+	return extractChangelogSection(string(raw), tag)
+}
+
+func extractChangelogSection(markdown, tag string) string {
+	ver := strings.TrimPrefix(strings.TrimSpace(tag), "v")
+	if ver == "" {
+		return ""
+	}
+	lines := strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n")
+	headerPrefix := "## v" + ver
+	inSection := false
+	var out []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "## ") {
+			if inSection {
+				break
+			}
+			if trimmed == headerPrefix || strings.HasPrefix(trimmed, headerPrefix+" ") || strings.HasPrefix(trimmed, headerPrefix+"(") {
+				inSection = true
+				continue
+			}
+		} else if inSection {
+			if trimmed == "---" {
+				break
+			}
+			out = append(out, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+func fetchLatestReleaseViaAPI(ctx context.Context) (*githubRelease, int, error) {
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", config.GitHubRepo)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
