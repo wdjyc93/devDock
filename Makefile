@@ -1,4 +1,4 @@
-.PHONY: dev dev-backend dev-frontend build mac-app clean test
+.PHONY: dev dev-backend dev-frontend build build-win mac-app clean test
 
 GO := $(shell PATH="/opt/homebrew/bin:/usr/local/go/bin:$$PATH" which go)
 
@@ -13,6 +13,13 @@ build:
 	rm -rf internal/webui/dist
 	cp -R web/dist internal/webui/dist
 	PATH="/opt/homebrew/bin:/usr/local/go/bin:$$PATH" $(GO) build -o bin/devdock ./cmd/devdock
+
+build-win:
+	cd web && pnpm build
+	rm -rf internal/webui/dist
+	cp -R web/dist internal/webui/dist
+	touch internal/webui/dist/.gitkeep
+	PATH="/opt/homebrew/bin:/usr/local/go/bin:$$PATH" GOOS=windows GOARCH=amd64 $(GO) build -o bin/devdock-windows-amd64.exe ./cmd/devdock
 
 mac-app:
 	chmod +x scripts/build-mac.sh
