@@ -19,6 +19,7 @@ import type {
   SavedQuery,
   TunnelStatus,
   UpdateCheckResult,
+  UpdateStatus,
 } from '@/types';
 
 export class ApiError extends Error {
@@ -253,4 +254,6 @@ export const api = {
 
   // Update
   checkUpdate: () => request<UpdateCheckResult>('/api/v1/update/check'),
+  applyUpdate: () => request<UpdateStatus>('/api/v1/update/apply', { method: 'POST' }),
+  updateStatus: () => request<UpdateStatus>('/api/v1/update/status'),
 };

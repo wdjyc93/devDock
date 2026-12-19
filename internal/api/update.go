@@ -3,11 +3,17 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"devdock/internal/config"
@@ -17,11 +23,23 @@ type UpdateCheckResult struct {
 	CurrentVersion string `json:"current_version"`
 	LatestVersion  string `json:"latest_version"`
 	HasUpdate      bool   `json:"has_update"`
+	CanSelfUpdate  bool   `json:"can_self_update"`
 	ReleaseURL     string `json:"release_url"`
 	DownloadURL    string `json:"download_url"`
 	AssetName      string `json:"asset_name,omitempty"`
 	Notes          string `json:"notes,omitempty"`
 	PublishedAt    string `json:"published_at,omitempty"`
+}
+
+type UpdateStatus struct {
+	State      string `json:"state"` // idle | downloading | installing | restarting | error
+	Version    string `json:"version,omitempty"`
+	AssetName  string `json:"asset_name,omitempty"`
+	Downloaded int64  `json:"downloaded"`
+	Total      int64  `json:"total"`
+	Percent    int    `json:"percent"`
+	Message    string `json:"message,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 type githubRelease struct {
@@ -32,30 +50,123 @@ type githubRelease struct {
 	Assets      []struct {
 		Name               string `json:"name"`
 		BrowserDownloadURL string `json:"browser_download_url"`
+		Size               int64  `json:"size"`
 	} `json:"assets"`
 }
 
-func (s *Server) handleCheckUpdate(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-	defer cancel()
+var (
+	updateMu     sync.Mutex
+	updateStatus = UpdateStatus{State: "idle"}
+)
 
+func getUpdateStatus() UpdateStatus {
+	updateMu.Lock()
+	defer updateMu.Unlock()
+	return updateStatus
+}
+
+func setUpdateStatus(fn func(st *UpdateStatus)) {
+	updateMu.Lock()
+	defer updateMu.Unlock()
+	fn(&updateStatus)
+}
+
+func fetchLatestRelease(ctx context.Context) (*githubRelease, int, error) {
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", config.GitHubRepo)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, http.StatusInternalServerError, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "DevDock/"+config.AppVersion)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "无法连接 GitHub 检查更新："+err.Error())
-		return
+		return nil, http.StatusBadGateway, fmt.Errorf("无法连接 GitHub 检查更新：%w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
+		return nil, http.StatusNotFound, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, http.StatusBadGateway, fmt.Errorf("GitHub API 返回异常状态 (%d)", resp.StatusCode)
+	}
+
+	var rel githubRelease
+	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+		return nil, http.StatusBadGateway, fmt.Errorf("解析版本信息失败：%w", err)
+	}
+	return &rel, http.StatusOK, nil
+}
+
+func selectReleaseAsset(rel *githubRelease) (downloadURL, assetName string, size int64) {
+	for _, a := range rel.Assets {
+		lower := strings.ToLower(a.Name)
+		switch runtime.GOOS {
+		case "darwin":
+			if strings.HasSuffix(lower, ".dmg") {
+				return a.BrowserDownloadURL, a.Name, a.Size
+			}
+		case "windows":
+			if strings.HasSuffix(lower, ".exe") {
+				return a.BrowserDownloadURL, a.Name, a.Size
+			}
+		}
+	}
+	return "", "", 0
+}
+
+// detectAppBundlePath returns the enclosing .app bundle path on macOS when running
+// inside DevDock.app/Contents/Resources/devdock; returns "" for standalone CLI binaries.
+func detectAppBundlePath() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	dir := filepath.Dir(exe)
+	for {
+		if strings.HasSuffix(dir, ".app") {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+func canSelfUpdate(assetName string) bool {
+	if assetName == "" {
+		return false
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		return detectAppBundlePath() != ""
+	case "windows":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) handleCheckUpdate(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+
+	rel, status, err := fetchLatestRelease(ctx)
+	if err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	if rel == nil {
 		writeJSON(w, http.StatusOK, UpdateCheckResult{
 			CurrentVersion: config.AppVersion,
 			LatestVersion:  config.AppVersion,
@@ -64,45 +175,377 @@ func (s *Server) handleCheckUpdate(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if resp.StatusCode != http.StatusOK {
-		writeError(w, http.StatusBadGateway, fmt.Sprintf("GitHub API 返回异常状态 (%d)", resp.StatusCode))
-		return
-	}
-
-	var rel githubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-		writeError(w, http.StatusBadGateway, "解析版本信息失败："+err.Error())
-		return
-	}
 
 	latest := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
+	dlURL, assetName, _ := selectReleaseAsset(rel)
+	if dlURL == "" {
+		dlURL = rel.HTMLURL
+	}
 	result := UpdateCheckResult{
 		CurrentVersion: config.AppVersion,
 		LatestVersion:  latest,
 		HasUpdate:      isNewerVersion(latest, config.AppVersion),
+		CanSelfUpdate:  canSelfUpdate(assetName),
 		ReleaseURL:     rel.HTMLURL,
-		DownloadURL:    rel.HTMLURL,
+		DownloadURL:    dlURL,
+		AssetName:      assetName,
 		Notes:          strings.TrimSpace(rel.Body),
 		PublishedAt:    rel.PublishedAt,
 	}
 
-	for _, a := range rel.Assets {
-		lower := strings.ToLower(a.Name)
-		switch runtime.GOOS {
-		case "darwin":
-			if strings.HasSuffix(lower, ".dmg") {
-				result.DownloadURL = a.BrowserDownloadURL
-				result.AssetName = a.Name
-			}
-		case "windows":
-			if strings.HasSuffix(lower, ".exe") {
-				result.DownloadURL = a.BrowserDownloadURL
-				result.AssetName = a.Name
-			}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) handleUpdateStatus(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, getUpdateStatus())
+}
+
+func (s *Server) handleApplyUpdate(w http.ResponseWriter, r *http.Request) {
+	cur := getUpdateStatus()
+	if cur.State == "downloading" || cur.State == "installing" || cur.State == "restarting" {
+		writeJSON(w, http.StatusOK, cur)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	rel, status, err := fetchLatestRelease(ctx)
+	if err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	if rel == nil {
+		writeError(w, http.StatusNotFound, "未找到可用的发布版本")
+		return
+	}
+
+	latest := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
+	if !isNewerVersion(latest, config.AppVersion) {
+		writeError(w, http.StatusConflict, "当前已是最新版本 v"+config.AppVersion)
+		return
+	}
+
+	dlURL, assetName, assetSize := selectReleaseAsset(rel)
+	if dlURL == "" || assetName == "" {
+		writeError(w, http.StatusBadRequest, "最新 Release 中未找到适用于当前系统的安装包")
+		return
+	}
+	if !canSelfUpdate(assetName) {
+		writeError(w, http.StatusBadRequest, "当前为命令行运行模式，不支持应用内自动替换，请手动下载更新")
+		return
+	}
+
+	if runtime.GOOS == "darwin" {
+		appPath := detectAppBundlePath()
+		if err := ensureDirWritable(filepath.Dir(appPath)); err != nil {
+			writeError(w, http.StatusForbidden, "当前安装目录不可写，请手动下载更新："+err.Error())
+			return
 		}
 	}
 
-	writeJSON(w, http.StatusOK, result)
+	setUpdateStatus(func(st *UpdateStatus) {
+		*st = UpdateStatus{
+			State:     "downloading",
+			Version:   latest,
+			AssetName: assetName,
+			Total:     assetSize,
+			Message:   "正在下载安装包...",
+		}
+	})
+
+	go s.downloadAndInstallUpdate(latest, dlURL, assetName, assetSize)
+	writeJSON(w, http.StatusAccepted, getUpdateStatus())
+}
+
+func ensureDirWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".devdock-write-test-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return nil
+}
+
+func (s *Server) downloadAndInstallUpdate(version, dlURL, assetName string, expectedSize int64) {
+	fail := func(msg string, err error) {
+		detail := msg
+		if err != nil {
+			detail = msg + "：" + err.Error()
+		}
+		setUpdateStatus(func(st *UpdateStatus) {
+			st.State = "error"
+			st.Error = detail
+			st.Message = detail
+		})
+	}
+
+	tmpDir, err := os.MkdirTemp("", "devdock-update-*")
+	if err != nil {
+		fail("创建临时目录失败", err)
+		return
+	}
+	assetPath := filepath.Join(tmpDir, assetName)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
+	if err != nil {
+		fail("创建下载请求失败", err)
+		return
+	}
+	req.Header.Set("User-Agent", "DevDock/"+config.AppVersion)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		fail("下载安装包失败", err)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		fail(fmt.Sprintf("下载返回异常状态 (%d)", resp.StatusCode), nil)
+		return
+	}
+
+	total := resp.ContentLength
+	if total <= 0 {
+		total = expectedSize
+	}
+
+	out, err := os.Create(assetPath)
+	if err != nil {
+		fail("创建临时文件失败", err)
+		return
+	}
+
+	buf := make([]byte, 64*1024)
+	var downloaded int64
+	lastUpdate := time.Time{}
+
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := out.Write(buf[:n]); werr != nil {
+				_ = out.Close()
+				fail("写入安装包失败", werr)
+				return
+			}
+			downloaded += int64(n)
+			if time.Since(lastUpdate) > 120*time.Millisecond || (total > 0 && downloaded >= total) {
+				lastUpdate = time.Now()
+				pct := 0
+				if total > 0 {
+					pct = int(downloaded * 100 / total)
+					if pct > 100 {
+						pct = 100
+					}
+				}
+				setUpdateStatus(func(st *UpdateStatus) {
+					st.Downloaded = downloaded
+					st.Total = total
+					st.Percent = pct
+					st.Message = fmt.Sprintf("正在下载 v%s (%d%%)...", version, pct)
+				})
+			}
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			_ = out.Close()
+			fail("下载中断", rerr)
+			return
+		}
+	}
+	if err := out.Close(); err != nil {
+		fail("保存安装包失败", err)
+		return
+	}
+
+	setUpdateStatus(func(st *UpdateStatus) {
+		st.State = "installing"
+		st.Downloaded = downloaded
+		st.Total = downloaded
+		st.Percent = 100
+		st.Message = "下载完成，正在准备替换并重启..."
+	})
+
+	logPath := filepath.Join(s.cfg.DataDir, "update.log")
+	switch runtime.GOOS {
+	case "darwin":
+		if err := launchMacUpdater(tmpDir, assetPath, detectAppBundlePath(), logPath); err != nil {
+			fail("启动更新程序失败", err)
+			return
+		}
+	case "windows":
+		if err := launchWindowsUpdater(tmpDir, assetPath, logPath); err != nil {
+			fail("启动更新程序失败", err)
+			return
+		}
+	default:
+		fail("当前平台不支持自动替换", nil)
+		return
+	}
+
+	setUpdateStatus(func(st *UpdateStatus) {
+		st.State = "restarting"
+		st.Percent = 100
+		st.Message = "正在替换并重启 DevDock..."
+	})
+
+	// Give the frontend a short window to poll the "restarting" status before exit.
+	if runtime.GOOS == "windows" {
+		time.Sleep(1200 * time.Millisecond)
+		os.Exit(0)
+	}
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+func launchMacUpdater(tmpDir, dmgPath, targetApp, logPath string) error {
+	parentPID := os.Getppid()
+	backendPID := os.Getpid()
+	mountPoint := filepath.Join(tmpDir, "mnt")
+	scriptPath := filepath.Join(tmpDir, "apply-update.sh")
+
+	script := fmt.Sprintf(`#!/usr/bin/env bash
+set -euo pipefail
+
+LOG=%s
+DMG=%s
+MNT=%s
+TARGET=%s
+TMPDIR=%s
+PARENT_PID=%d
+BACKEND_PID=%d
+
+exec >>"$LOG" 2>&1
+echo "=== DevDock update started at $(date) ==="
+echo "TARGET=$TARGET DMG=$DMG PARENT_PID=$PARENT_PID BACKEND_PID=$BACKEND_PID"
+
+# Give UI a moment to display the restarting state
+sleep 1
+
+# Gracefully quit the parent DevDock.app wrapper
+if [ "$PARENT_PID" -gt 1 ] && kill -0 "$PARENT_PID" 2>/dev/null; then
+  kill -TERM "$PARENT_PID" 2>/dev/null || true
+fi
+if [ "$BACKEND_PID" -gt 1 ] && kill -0 "$BACKEND_PID" 2>/dev/null; then
+  kill -TERM "$BACKEND_PID" 2>/dev/null || true
+fi
+
+for _ in $(seq 1 20); do
+  if ! kill -0 "$PARENT_PID" 2>/dev/null && ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+    break
+  fi
+  sleep 0.5
+done
+
+# Force kill if still alive
+kill -9 "$PARENT_PID" 2>/dev/null || true
+kill -9 "$BACKEND_PID" 2>/dev/null || true
+
+mkdir -p "$MNT"
+hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG"
+
+SRC_APP="$MNT/DevDock.app"
+if [ ! -d "$SRC_APP" ]; then
+  echo "ERROR: DevDock.app not found in mounted DMG"
+  hdiutil detach "$MNT" -force || true
+  exit 1
+fi
+
+STAGE_APP="${TARGET}.new"
+BACKUP_APP="${TARGET}.old"
+rm -rf "$STAGE_APP" "$BACKUP_APP"
+ditto "$SRC_APP" "$STAGE_APP"
+
+hdiutil detach "$MNT" -force || true
+
+xattr -cr "$STAGE_APP" || true
+codesign --force --deep --sign - "$STAGE_APP" || true
+
+if [ -d "$TARGET" ]; then
+  mv "$TARGET" "$BACKUP_APP"
+fi
+mv "$STAGE_APP" "$TARGET"
+rm -rf "$BACKUP_APP"
+
+echo "Update installed successfully, relaunching $TARGET"
+open -n "$TARGET"
+rm -rf "$TMPDIR" || true
+`,
+		shellQuote(logPath),
+		shellQuote(dmgPath),
+		shellQuote(mountPoint),
+		shellQuote(targetApp),
+		shellQuote(tmpDir),
+		parentPID,
+		backendPID,
+	)
+
+	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+		return err
+	}
+
+	cmd := exec.Command("nohup", "bash", scriptPath)
+	cmd.Stdin = nil
+	cmd.Stdout = nil
+	cmd.Stderr = nil
+	return cmd.Start()
+}
+
+func launchWindowsUpdater(tmpDir, newExePath, logPath string) error {
+	targetExe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	pid := os.Getpid()
+	scriptPath := filepath.Join(tmpDir, "apply-update.ps1")
+
+	psEscape := func(s string) string {
+		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	}
+
+	script := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$log = %s
+$pidToWait = %d
+$src = %s
+$dst = %s
+$tmpDir = %s
+
+Start-Transcript -Path $log -Append | Out-Null
+Write-Output "=== DevDock Windows update started $(Get-Date) ==="
+
+for ($i = 0; $i -lt 30; $i++) {
+  if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 500
+}
+
+Copy-Item -Path $src -Destination $dst -Force
+Start-Process -FilePath $dst
+Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+Stop-Transcript | Out-Null
+`,
+		psEscape(logPath),
+		pid,
+		psEscape(newExePath),
+		psEscape(targetExe),
+		psEscape(tmpDir),
+	)
+
+	if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
+		return err
+	}
+
+	cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath)
+	return cmd.Start()
 }
 
 func isNewerVersion(latest, current string) bool {

@@ -199,11 +199,23 @@ export interface UpdateCheckResult {
   current_version: string;
   latest_version: string;
   has_update: boolean;
+  can_self_update?: boolean;
   release_url: string;
   download_url: string;
   asset_name?: string;
   notes?: string;
   published_at?: string;
+}
+
+export interface UpdateStatus {
+  state: 'idle' | 'downloading' | 'installing' | 'restarting' | 'error';
+  version?: string;
+  asset_name?: string;
+  downloaded: number;
+  total: number;
+  percent: number;
+  message?: string;
+  error?: string;
 }
 
 export interface WorkspaceTab {

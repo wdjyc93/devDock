@@ -1,16 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   ArrowUpCircle,
   CheckCircle2,
   Download,
   ExternalLink,
+  Loader2,
   Lock,
   RefreshCw,
   Shield,
   Terminal,
   X,
 } from 'lucide-react';
-import type { Environment, TunnelStatus, UpdateCheckResult } from '@/types';
+import type { Environment, TunnelStatus, UpdateCheckResult, UpdateStatus } from '@/types';
 import { api } from '@/lib/api';
 import { useWorkspaceStore } from '@/stores/workspace';
 
@@ -21,6 +23,13 @@ interface StatusBarProps {
   version?: string;
 }
 
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
 export const StatusBar: React.FC<StatusBarProps> = ({
   activeEnv,
   activeTunnels,
@@ -29,8 +38,15 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 }) => {
   const { pushToast } = useWorkspaceStore();
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
+  const [startingUpdate, setStartingUpdate] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+
+  const isUpdating =
+    updateStatus?.state === 'downloading' ||
+    updateStatus?.state === 'installing' ||
+    updateStatus?.state === 'restarting';
 
   // Silent background check once on startup
   useEffect(() => {
@@ -51,6 +67,24 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     };
   }, []);
 
+  // Poll update progress while download/install is active
+  useEffect(() => {
+    if (!updateStatus || (updateStatus.state !== 'downloading' && updateStatus.state !== 'installing')) {
+      return;
+    }
+    const timer = setInterval(() => {
+      api
+        .updateStatus()
+        .then((st) => {
+          setUpdateStatus(st);
+        })
+        .catch(() => {
+          // backend may already be restarting
+        });
+    }, 300);
+    return () => clearInterval(timer);
+  }, [updateStatus?.state]);
+
   const handleManualCheck = async () => {
     if (updateInfo?.has_update) {
       setModalOpen(true);
@@ -65,6 +99,27 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       pushToast({ kind: 'error', title: '检查更新失败', detail: (e as Error).message });
     } finally {
       setChecking(false);
+    }
+  };
+
+  const handleApplyUpdate = async () => {
+    setStartingUpdate(true);
+    try {
+      const st = await api.applyUpdate();
+      setUpdateStatus(st);
+    } catch (e) {
+      const msg = (e as Error).message;
+      setUpdateStatus({
+        state: 'error',
+        downloaded: 0,
+        total: 0,
+        percent: 0,
+        error: msg,
+        message: msg,
+      });
+      pushToast({ kind: 'error', title: '启动自动更新失败', detail: msg });
+    } finally {
+      setStartingUpdate(false);
     }
   };
 
@@ -114,10 +169,18 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               type="button"
               onClick={() => setModalOpen(true)}
               className="inline-flex items-center gap-1 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono-code text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/25 transition-colors cursor-pointer"
-              title="点击查看更新详情并下载新版本"
+              title="点击查看更新详情并自动更新"
             >
-              <ArrowUpCircle className="h-3 w-3" />
-              发现新版本 v{updateInfo.latest_version}
+              {isUpdating ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <ArrowUpCircle className="h-3 w-3" />
+              )}
+              {isUpdating && updateStatus?.state === 'downloading'
+                ? `正在更新 ${updateStatus.percent}%`
+                : isUpdating
+                  ? '正在重启...'
+                  : `发现新版本 v${updateInfo.latest_version}`}
             </button>
           ) : (
             <button
@@ -151,8 +214,9 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               </div>
               <button
                 type="button"
+                disabled={updateStatus?.state === 'restarting'}
                 onClick={() => setModalOpen(false)}
-                className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-40"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -181,9 +245,50 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                   <div className="mb-1 text-[11px] font-medium text-[var(--text-muted)]">
                     更新说明
                   </div>
-                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 font-sans text-xs leading-relaxed text-[var(--text-secondary)]">
+                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 font-sans text-xs leading-relaxed text-[var(--text-secondary)]">
                     {updateInfo.notes}
                   </pre>
+                </div>
+              )}
+
+              {/* Download / install progress */}
+              {updateStatus && updateStatus.state !== 'idle' && updateStatus.state !== 'error' && (
+                <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                      {updateStatus.message || '正在更新...'}
+                    </span>
+                    {updateStatus.total > 0 && (
+                      <span className="font-mono-code text-[var(--text-muted)] tabular-nums">
+                        {formatBytes(updateStatus.downloaded)} / {formatBytes(updateStatus.total)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-canvas)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
+                      style={{ width: `${Math.min(100, Math.max(4, updateStatus.percent || 0))}%` }}
+                    />
+                  </div>
+                  {updateStatus.state === 'restarting' && (
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      客户端即将自动关闭并替换重启，请稍候几秒...
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Error banner */}
+              {updateStatus?.state === 'error' && (
+                <div className="flex items-start gap-2 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 p-2.5 text-[11px] text-[var(--danger)]">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <div className="space-y-0.5">
+                    <div className="font-medium">自动更新失败</div>
+                    <div className="text-[var(--text-secondary)]">
+                      {updateStatus.error || '请点击下方“手动下载”完成更新。'}
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -192,15 +297,22 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                   当前运行的已经是 GitHub Releases 上的最新版本，无需更新。
                 </p>
               )}
+
+              {updateInfo.has_update && !updateInfo.can_self_update && (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  当前为本地命令行/浏览器运行模式，不支持原地替换 `.app` / `.exe`，请点击下方按钮手动下载安装包。
+                </p>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2.5">
               <button
                 type="button"
+                disabled={updateStatus?.state === 'restarting'}
                 onClick={() => setModalOpen(false)}
-                className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
               >
-                关闭
+                {isUpdating ? '后台继续' : '关闭'}
               </button>
               {updateInfo.release_url && (
                 <a
@@ -213,17 +325,34 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                   查看 Release
                 </a>
               )}
-              {updateInfo.has_update && updateInfo.download_url && (
-                <a
-                  href={updateInfo.download_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+              {updateInfo.has_update && updateInfo.can_self_update && !isUpdating && (
+                <button
+                  type="button"
+                  disabled={startingUpdate}
+                  onClick={handleApplyUpdate}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60 cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  立即下载{updateInfo.asset_name ? ` (${updateInfo.asset_name})` : ''}
-                </a>
+                  {startingUpdate ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ArrowUpCircle className="h-3.5 w-3.5" />
+                  )}
+                  立即更新并重启
+                </button>
               )}
+              {updateInfo.has_update &&
+                updateInfo.download_url &&
+                (!updateInfo.can_self_update || updateStatus?.state === 'error') && (
+                  <a
+                    href={updateInfo.download_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    手动下载{updateInfo.asset_name ? ` (${updateInfo.asset_name})` : ''}
+                  </a>
+                )}
             </div>
           </div>
         </div>

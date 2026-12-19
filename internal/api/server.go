@@ -60,6 +60,8 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	apiMux.HandleFunc("GET /api/v1/bootstrap", s.handleBootstrap)
 	apiMux.HandleFunc("GET /api/v1/update/check", s.handleCheckUpdate)
+	apiMux.HandleFunc("POST /api/v1/update/apply", s.handleApplyUpdate)
+	apiMux.HandleFunc("GET /api/v1/update/status", s.handleUpdateStatus)
 
 	// Projects & Environments
 	apiMux.HandleFunc("POST /api/v1/projects", s.handleCreateProject)
