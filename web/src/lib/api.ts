@@ -256,4 +256,15 @@ export const api = {
   checkUpdate: () => request<UpdateCheckResult>('/api/v1/update/check'),
   applyUpdate: () => request<UpdateStatus>('/api/v1/update/apply', { method: 'POST' }),
   updateStatus: () => request<UpdateStatus>('/api/v1/update/status'),
+
+  // Export
+  prepareCSVExport: (payload: {
+    filename: string;
+    columns: string[];
+    rows: Record<string, unknown>[];
+  }) =>
+    request<{ filename: string; download_url: string }>('/api/v1/export/csv', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

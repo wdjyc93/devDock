@@ -84,13 +84,14 @@ type Connection struct {
 }
 
 type ConnectionInput struct {
-	EnvID    string           `json:"env_id"`
-	Type     string           `json:"type"`
-	Name     string           `json:"name"`
-	TunnelID string           `json:"tunnel_id"`
-	Config   ConnectionConfig `json:"config"`
-	Password string           `json:"password"`
-	Token    string           `json:"token"`
+	EnvID              string           `json:"env_id"`
+	Type               string           `json:"type"`
+	Name               string           `json:"name"`
+	TunnelID           string           `json:"tunnel_id"`
+	Config             ConnectionConfig `json:"config"`
+	Password           string           `json:"password"`
+	Token              string           `json:"token"`
+	SourceConnectionID string           `json:"source_connection_id,omitempty"`
 }
 
 type SavedQuery struct {

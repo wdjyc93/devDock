@@ -2,12 +2,9 @@ import React from 'react';
 import {
   Lock,
   LockOpen,
-  Moon,
   PanelLeft,
-  Plus,
   Search,
   Settings2,
-  Sun,
   Layers,
 } from 'lucide-react';
 import type { Environment, Project } from '@/types';
@@ -31,14 +28,11 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
   togglingReadOnly,
 }) => {
   const {
-    theme,
-    toggleTheme,
     activeProjectId,
     activeEnvId,
     setActiveEnv,
     toggleSidebar,
     setCommandPaletteOpen,
-    openNewConnectionModal,
   } = useWorkspaceStore();
 
   const isProd = activeEnv?.level === 'prod';
@@ -158,30 +152,8 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
         </kbd>
       </button>
 
-      {/* Right: Quick actions */}
-      <div className="flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => openNewConnectionModal(null)}
-          className="flex h-7 items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] transition-colors"
-        >
-          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-          <span>新建连接</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={toggleTheme}
-          title={theme === 'dark' ? '切换浅色主题' : '切换暗色主题'}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
-        >
-          {theme === 'dark' ? (
-            <Sun className="h-4 w-4" strokeWidth={1.75} />
-          ) : (
-            <Moon className="h-4 w-4" strokeWidth={1.75} />
-          )}
-        </button>
-      </div>
+      {/* Right spacer to keep command palette balanced */}
+      <div className="w-8 shrink-0" />
     </header>
   );
 };

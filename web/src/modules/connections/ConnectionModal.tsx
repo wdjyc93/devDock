@@ -25,6 +25,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const {
     newConnectionModalOpen,
     editingConnectionId,
+    cloningConnectionId,
     activeEnvId,
     closeNewConnectionModal,
     pushToast,
@@ -50,14 +51,13 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   useEffect(() => {
     if (!newConnectionModalOpen) return;
     setTestMsg(null);
-    const existing = editingConnectionId
-      ? connections.find((c) => c.id === editingConnectionId)
-      : undefined;
+    const sourceId = editingConnectionId || cloningConnectionId;
+    const existing = sourceId ? connections.find((c) => c.id === sourceId) : undefined;
     if (existing) {
       const normalizedType: ConnectionType = existing.type === 'redis' ? 'redis' : 'mysql';
       setType(normalizedType);
       setEnvId(existing.env_id);
-      setName(existing.name);
+      setName(cloningConnectionId ? `${existing.name} (副本)` : existing.name);
       setHost(existing.config.host || '127.0.0.1');
       setPort(String(existing.config.port || DEFAULT_PORTS[normalizedType] || 3306));
       setUsername(existing.config.username || '');
@@ -83,9 +83,21 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       setReadOnly(false);
       setNotes('');
     }
-  }, [newConnectionModalOpen, editingConnectionId, connections, activeEnvId, environments]);
+    }, [
+    newConnectionModalOpen,
+    editingConnectionId,
+    cloningConnectionId,
+    connections,
+    activeEnvId,
+    environments,
+  ]);
 
   if (!newConnectionModalOpen) return null;
+
+  const sourceIdForSecret = editingConnectionId || cloningConnectionId || undefined;
+  const sourceHasSecret = Boolean(
+    sourceIdForSecret && connections.find((c) => c.id === sourceIdForSecret)?.has_secret
+  );
 
   const buildPayload = () => ({
     env_id: envId,
@@ -93,6 +105,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     name: name.trim() || `${type.toUpperCase()} (${host})`,
     tunnel_id: tunnelId,
     password,
+    source_connection_id: sourceHasSecret ? sourceIdForSecret : undefined,
     config: {
       host: host.trim(),
       port: Number(port) || DEFAULT_PORTS[type],
@@ -153,7 +166,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
           <h2 className="text-sm font-semibold">
-            {editingConnectionId ? '编辑数据源连接' : '新建数据源连接'}
+            {editingConnectionId
+              ? '编辑数据源连接'
+              : cloningConnectionId
+                ? '复制数据源连接'
+                : '新建数据源连接'}
           </h2>
           <button
             type="button"
@@ -279,7 +296,13 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 data-1p-ignore="true"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={editingConnectionId ? '留空保持原密码' : '无密码可留空'}
+                placeholder={
+                  editingConnectionId
+                    ? '留空保持原密码'
+                    : cloningConnectionId && sourceHasSecret
+                      ? '留空复用原连接密码'
+                      : '无密码可留空'
+                }
                 className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
               />
             </div>

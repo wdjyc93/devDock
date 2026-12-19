@@ -93,6 +93,8 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/v1/sql/{id}/routines", s.handleSQLRoutines)
 	apiMux.HandleFunc("GET /api/v1/sql/{id}/schema", s.handleSQLSchema)
 	apiMux.HandleFunc("POST /api/v1/sql/{id}/execute", s.handleSQLExecute)
+	apiMux.HandleFunc("POST /api/v1/export/csv", s.handlePrepareCSVExport)
+	apiMux.HandleFunc("GET /api/v1/export/download/{id}", s.handleDownloadExport)
 
 	// Redis Driver endpoints
 	apiMux.HandleFunc("GET /api/v1/redis/{id}/info", s.handleRedisInfo)
@@ -458,6 +460,12 @@ func (s *Server) handleCreateConnection(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "only mysql and redis connections are supported")
 		return
 	}
+	if in.Password == "" && in.Token == "" && in.SourceConnectionID != "" {
+		if _, srcSec, err := s.store.GetConnectionWithSecret(in.SourceConnectionID); err == nil {
+			in.Password = srcSec.Password
+			in.Token = srcSec.Token
+		}
+	}
 	c, err := s.store.CreateConnection(in)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -523,6 +531,11 @@ func (s *Server) handleTestRawConnection(w http.ResponseWriter, r *http.Request)
 	sec := storage.ConnectionSecret{
 		Password: in.Password,
 		Token:    in.Token,
+	}
+	if sec.Password == "" && sec.Token == "" && in.SourceConnectionID != "" {
+		if _, srcSec, err := s.store.GetConnectionWithSecret(in.SourceConnectionID); err == nil {
+			sec = srcSec
+		}
 	}
 	s.runConnectionTest(w, r.Context(), conn, sec)
 }

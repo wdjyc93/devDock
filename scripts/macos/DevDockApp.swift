@@ -197,7 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         alert.runModal()
     }
 
-    // Open external http/https links in default browser
+    // Open external http/https links in default browser, and route download links to WKDownload
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if let url = navigationAction.request.url,
            let scheme = url.scheme?.lowercased(),
@@ -206,6 +206,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
            host != "127.0.0.1" && host != "localhost" {
             NSWorkspace.shared.open(url)
             decisionHandler(.cancel)
+            return
+        }
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if let httpResp = navigationResponse.response as? HTTPURLResponse {
+            let disposition = (httpResp.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased()
+            if disposition.contains("attachment") {
+                decisionHandler(.download)
+                return
+            }
+        }
+        if !navigationResponse.canShowMIMEType {
+            decisionHandler(.download)
             return
         }
         decisionHandler(.allow)

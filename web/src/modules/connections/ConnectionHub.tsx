@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  Columns2,
+  Copy,
   Database,
   Pencil,
   Plus,
@@ -34,9 +36,39 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
   const [query, setQuery] = useState('');
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testBadges, setTestBadges] = useState<Record<string, { ok: boolean; label: string }>>({});
+  const [ctxMenu, setCtxMenu] = useState<{ conn: Connection; x: number; y: number } | null>(null);
+  const ctxRef = useRef<HTMLDivElement | null>(null);
 
-  const { openTab, openNewConnectionModal, pushToast, sendToDevTool, confirmAction } =
-    useWorkspaceStore();
+  const {
+    openTab,
+    openNewConnectionModal,
+    openCloneConnectionModal,
+    pushToast,
+    sendToDevTool,
+    confirmAction,
+  } = useWorkspaceStore();
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const closeOnDown = (e: MouseEvent) => {
+      if (ctxRef.current && ctxRef.current.contains(e.target as Node)) return;
+      setCtxMenu(null);
+    };
+    const closeOnKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCtxMenu(null);
+    };
+    const close = () => setCtxMenu(null);
+    window.addEventListener('mousedown', closeOnDown);
+    window.addEventListener('keydown', closeOnKey);
+    window.addEventListener('resize', close);
+    window.addEventListener('blur', close);
+    return () => {
+      window.removeEventListener('mousedown', closeOnDown);
+      window.removeEventListener('keydown', closeOnKey);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('blur', close);
+    };
+  }, [ctxMenu]);
 
   const envMap = useMemo(() => {
     const m = new Map<string, Environment>();
@@ -238,6 +270,13 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                 <div
                   key={c.id}
                   onClick={() => handleOpen(c, false)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 188));
+                    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 210));
+                    setCtxMenu({ conn: c, x, y });
+                  }}
                   className="group flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--bg-hover)]/65 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -311,6 +350,14 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => openCloneConnectionModal(c.id)}
+                      title="复制连接（克隆）"
+                      className="flex h-7 w-7 items-center justify-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openNewConnectionModal(c.id)}
                       title="编辑连接"
                       className="flex h-7 w-7 items-center justify-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -360,6 +407,86 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
           </div>
         </div>
       </div>
+
+      {ctxMenu && (
+        <div
+          ref={ctxRef}
+          onContextMenu={(e) => e.preventDefault()}
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          className="fixed z-[70] w-44 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl select-none"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              handleOpen(ctxMenu.conn, false);
+              setCtxMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <Database className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <span>打开工作区</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              handleOpen(ctxMenu.conn, true);
+              setCtxMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <Columns2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <span>右侧分屏打开</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const target = ctxMenu.conn;
+              setCtxMenu(null);
+              handleTest(target);
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <Activity className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <span>测速连接</span>
+          </button>
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+          <button
+            type="button"
+            onClick={() => {
+              openCloneConnectionModal(ctxMenu.conn.id);
+              setCtxMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <Copy className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <span>复制连接</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              openNewConnectionModal(ctxMenu.conn.id);
+              setCtxMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <Pencil className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <span>编辑连接</span>
+          </button>
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+          <button
+            type="button"
+            onClick={() => {
+              const target = ctxMenu.conn;
+              setCtxMenu(null);
+              handleDelete(target);
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>删除连接</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

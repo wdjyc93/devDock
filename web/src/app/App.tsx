@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Columns2,
@@ -36,6 +36,12 @@ export const App: React.FC = () => {
   const queryClient = useQueryClient();
   const [togglingRO, setTogglingRO] = useState(false);
   const [envManagerOpen, setEnvManagerOpen] = useState(false);
+  const [tabContextMenu, setTabContextMenu] = useState<{
+    tabId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const tabMenuRef = useRef<HTMLDivElement | null>(null);
 
   const {
     activeProjectId,
@@ -48,9 +54,37 @@ export const App: React.FC = () => {
     setActiveEnv,
     setActiveTab,
     closeTab,
+    closeOtherTabs,
+    closeRightTabs,
+    closeAllTabs,
     setSplitTab,
     pushToast,
   } = useWorkspaceStore();
+
+  useEffect(() => {
+    if (!tabContextMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (tabMenuRef.current && tabMenuRef.current.contains(e.target as Node)) {
+        return;
+      }
+      setTabContextMenu(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTabContextMenu(null);
+    };
+    const handleDismiss = () => setTabContextMenu(null);
+
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleDismiss);
+    window.addEventListener('blur', handleDismiss);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleDismiss);
+      window.removeEventListener('blur', handleDismiss);
+    };
+  }, [tabContextMenu]);
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['bootstrap'],
@@ -221,35 +255,85 @@ export const App: React.FC = () => {
             connections={envConnections}
             tunnels={data.tunnels}
             activeEnvName={activeEnv?.name || '全部'}
+            onRefresh={() => refetch()}
           />
         )}
 
         {/* Main multi-tab + split-pane workspace */}
         <main className="flex flex-1 min-w-0 flex-col overflow-hidden">
           {/* Tab strip */}
-          <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-1 select-none">
+          <div
+            onContextMenu={(e) => e.preventDefault()}
+            className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-1 select-none"
+          >
             <div className="flex flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar">
               {tabs.map((tab) => {
                 const isMain = tab.id === activeTab.id;
                 const isSplit = tab.id === splitTab?.id;
+                const canCloseThisTab = tabs.length > 1 || tab.id !== 'tab-hub';
+                const tabConn = tab.connectionId
+                  ? data.connections.find((c) => c.id === tab.connectionId)
+                  : undefined;
+                const tabEnv = tabConn
+                  ? data.environments.find((e) => e.id === tabConn.env_id)
+                  : undefined;
+                const isProdTab = tabEnv?.level === 'prod';
+                const isCrossEnvTab = Boolean(tabEnv && activeEnvId && tabEnv.id !== activeEnvId);
                 return (
                   <div
                     key={tab.id}
+                    title={tabEnv ? `${tab.title} · 所属环境：${tabEnv.name}` : tab.title}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`group flex h-7 max-w-48 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs cursor-pointer transition-colors ${
+                    onAuxClick={(e) => {
+                      if (e.button === 1 && canCloseThisTab) {
+                        e.preventDefault();
+                        closeTab(tab.id);
+                      }
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const menuWidth = 168;
+                      const menuHeight = 148;
+                      const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
+                      const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuHeight - 8));
+                      setTabContextMenu({ tabId: tab.id, x, y });
+                    }}
+                    className={`group flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs cursor-pointer transition-colors ${
                       isMain
-                        ? 'bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium shadow-xs'
+                        ? isProdTab
+                          ? 'bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium ring-1 ring-[var(--danger)]/45 shadow-xs'
+                          : 'bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium shadow-xs'
                         : isSplit
                           ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
                           : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {renderTabIcon(tab.kind)}
-                    <span className="truncate">{tab.title}</span>
-                    {isSplit && (
-                      <span className="rounded bg-[var(--accent)]/20 px-1 text-[9px]">右屏</span>
+                    {tabEnv && (
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: tabEnv.color }}
+                        title={`环境：${tabEnv.name}`}
+                      />
                     )}
-                    {tabs.length > 1 && (
+                    <span className="truncate">{tab.title}</span>
+                    {isProdTab ? (
+                      <span className="shrink-0 rounded bg-[var(--danger-soft)] px-1 py-0.5 text-[9px] font-medium text-[var(--danger)]">
+                        生产
+                      </span>
+                    ) : (
+                      isCrossEnvTab &&
+                      tabEnv && (
+                        <span className="shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-1 py-0.5 text-[9px] text-[var(--text-muted)] max-w-14 truncate">
+                          {tabEnv.name.split(/\s+/)[0]}
+                        </span>
+                      )
+                    )}
+                    {isSplit && (
+                      <span className="shrink-0 rounded bg-[var(--accent)]/20 px-1 text-[9px]">右屏</span>
+                    )}
+                    {canCloseThisTab && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -338,6 +422,73 @@ export const App: React.FC = () => {
       <ToastHost />
       <ConfirmDialog />
       <SettingsModal dataDir={data.data_dir} version={data.version} />
+
+      {/* Tab right-click context menu */}
+      {tabContextMenu &&
+        (() => {
+          const ctxIdx = tabs.findIndex((t) => t.id === tabContextMenu.tabId);
+          if (ctxIdx === -1) return null;
+          const ctxTab = tabs[ctxIdx];
+          const canCloseCurrent = tabs.length > 1 || ctxTab.id !== 'tab-hub';
+          const canCloseOthers = tabs.length > 1;
+          const canCloseRight = ctxIdx < tabs.length - 1;
+          const canCloseAll = !(tabs.length === 1 && tabs[0].id === 'tab-hub');
+
+          return (
+            <div
+              ref={tabMenuRef}
+              onContextMenu={(e) => e.preventDefault()}
+              style={{ left: tabContextMenu.x, top: tabContextMenu.y }}
+              className="fixed z-[70] w-40 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl select-none"
+            >
+              <button
+                type="button"
+                disabled={!canCloseCurrent}
+                onClick={() => {
+                  closeTab(ctxTab.id);
+                  setTabContextMenu(null);
+                }}
+                className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              >
+                <span>关闭当前窗口</span>
+              </button>
+              <button
+                type="button"
+                disabled={!canCloseOthers}
+                onClick={() => {
+                  closeOtherTabs(ctxTab.id);
+                  setTabContextMenu(null);
+                }}
+                className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              >
+                <span>关闭其他窗口</span>
+              </button>
+              <button
+                type="button"
+                disabled={!canCloseRight}
+                onClick={() => {
+                  closeRightTabs(ctxTab.id);
+                  setTabContextMenu(null);
+                }}
+                className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              >
+                <span>关闭右侧窗口</span>
+              </button>
+              <div className="my-1 border-t border-[var(--border-subtle)]" />
+              <button
+                type="button"
+                disabled={!canCloseAll}
+                onClick={() => {
+                  closeAllTabs();
+                  setTabContextMenu(null);
+                }}
+                className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              >
+                <span>关闭所有窗口</span>
+              </button>
+            </div>
+          );
+        })()}
     </div>
   );
 };

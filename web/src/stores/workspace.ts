@@ -118,6 +118,7 @@ interface WorkspaceState {
   commandPaletteOpen: boolean;
   newConnectionModalOpen: boolean;
   editingConnectionId: string | null;
+  cloningConnectionId: string | null;
   settingsModalOpen: boolean;
   updateCheckTrigger: number;
 
@@ -142,10 +143,14 @@ interface WorkspaceState {
   toggleSidebar: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
   openNewConnectionModal: (editId?: string | null) => void;
+  openCloneConnectionModal: (sourceId: string) => void;
   closeNewConnectionModal: () => void;
 
   openTab: (tab: WorkspaceTab, openInSplit?: boolean) => void;
   closeTab: (id: string) => void;
+  closeOtherTabs: (id: string) => void;
+  closeRightTabs: (id: string) => void;
+  closeAllTabs: () => void;
   setActiveTab: (id: string) => void;
   setSplitTab: (id: string | null) => void;
   sendToDevTool: (toolId: string, payload: string, split?: boolean) => void;
@@ -172,6 +177,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   commandPaletteOpen: false,
   newConnectionModalOpen: false,
   editingConnectionId: null,
+  cloningConnectionId: null,
   settingsModalOpen: false,
   updateCheckTrigger: 0,
 
@@ -219,9 +225,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   openNewConnectionModal: (editId = null) =>
-    set({ newConnectionModalOpen: true, editingConnectionId: editId }),
+    set({ newConnectionModalOpen: true, editingConnectionId: editId, cloningConnectionId: null }),
+  openCloneConnectionModal: (sourceId) =>
+    set({ newConnectionModalOpen: true, editingConnectionId: null, cloningConnectionId: sourceId }),
   closeNewConnectionModal: () =>
-    set({ newConnectionModalOpen: false, editingConnectionId: null }),
+    set({ newConnectionModalOpen: false, editingConnectionId: null, cloningConnectionId: null }),
 
   openTab: (tab, openInSplit = false) =>
     set((state) => {
@@ -259,6 +267,46 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         activeSection: activeObj ? activeObj.kind : 'hub',
       };
     }),
+
+  closeOtherTabs: (id) =>
+    set((state) => {
+      const target = state.tabs.find((t) => t.id === id);
+      if (!target) return state;
+      return {
+        tabs: [target],
+        activeTabId: target.id,
+        splitTabId: null,
+        activeSection: target.kind,
+      };
+    }),
+
+  closeRightTabs: (id) =>
+    set((state) => {
+      const idx = state.tabs.findIndex((t) => t.id === id);
+      if (idx === -1 || idx >= state.tabs.length - 1) return state;
+      const nextTabs = state.tabs.slice(0, idx + 1);
+      const keepIds = new Set(nextTabs.map((t) => t.id));
+      const nextActive = keepIds.has(state.activeTabId) ? state.activeTabId : id;
+      const nextSplit =
+        state.splitTabId && keepIds.has(state.splitTabId) && state.splitTabId !== nextActive
+          ? state.splitTabId
+          : null;
+      const activeObj = nextTabs.find((t) => t.id === nextActive);
+      return {
+        tabs: nextTabs,
+        activeTabId: nextActive,
+        splitTabId: nextSplit,
+        activeSection: activeObj ? activeObj.kind : 'hub',
+      };
+    }),
+
+  closeAllTabs: () =>
+    set(() => ({
+      tabs: [DEFAULT_HUB_TAB],
+      activeTabId: DEFAULT_HUB_TAB.id,
+      splitTabId: null,
+      activeSection: 'hub',
+    })),
 
   setActiveTab: (id) =>
     set((state) => {
