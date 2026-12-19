@@ -1,6 +1,93 @@
 import { create } from 'zustand';
 import type { PrimarySection, WorkspaceTab } from '@/types';
 
+const SETTINGS_STORAGE_KEY = 'devdock.settings.v1';
+
+export interface AppSettings {
+  theme: 'dark' | 'light';
+  uiFontSize: number;
+  editorFontSize: number;
+  editorFontFamily: string;
+  sqlDefaultLimit: number;
+  sqlLineNumbers: boolean;
+  sqlWordWrap: boolean;
+  autoCheckUpdate: boolean;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  theme: 'dark',
+  uiFontSize: 13,
+  editorFontSize: 13,
+  editorFontFamily: 'JetBrains Mono, SF Mono, Menlo, Monaco, Consolas, monospace',
+  sqlDefaultLimit: 100,
+  sqlLineNumbers: true,
+  sqlWordWrap: true,
+  autoCheckUpdate: true,
+};
+
+function loadSavedSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      theme: parsed.theme === 'light' ? 'light' : 'dark',
+      uiFontSize:
+        typeof parsed.uiFontSize === 'number' && parsed.uiFontSize >= 12 && parsed.uiFontSize <= 16
+          ? parsed.uiFontSize
+          : DEFAULT_SETTINGS.uiFontSize,
+      editorFontSize:
+        typeof parsed.editorFontSize === 'number' &&
+        parsed.editorFontSize >= 11 &&
+        parsed.editorFontSize <= 22
+          ? parsed.editorFontSize
+          : DEFAULT_SETTINGS.editorFontSize,
+      editorFontFamily:
+        typeof parsed.editorFontFamily === 'string' && parsed.editorFontFamily.trim()
+          ? parsed.editorFontFamily.trim()
+          : DEFAULT_SETTINGS.editorFontFamily,
+      sqlDefaultLimit:
+        typeof parsed.sqlDefaultLimit === 'number' &&
+        [100, 500, 1000, 2000, 5000, 10000].includes(parsed.sqlDefaultLimit)
+          ? parsed.sqlDefaultLimit
+          : DEFAULT_SETTINGS.sqlDefaultLimit,
+      sqlLineNumbers:
+        typeof parsed.sqlLineNumbers === 'boolean'
+          ? parsed.sqlLineNumbers
+          : DEFAULT_SETTINGS.sqlLineNumbers,
+      sqlWordWrap:
+        typeof parsed.sqlWordWrap === 'boolean'
+          ? parsed.sqlWordWrap
+          : DEFAULT_SETTINGS.sqlWordWrap,
+      autoCheckUpdate:
+        typeof parsed.autoCheckUpdate === 'boolean'
+          ? parsed.autoCheckUpdate
+          : DEFAULT_SETTINGS.autoCheckUpdate,
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+function saveSettings(settings: AppSettings) {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore
+  }
+}
+
+export function applyVisualSettings(settings: AppSettings) {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.classList.toggle('dark', settings.theme === 'dark');
+  root.style.setProperty('--ui-font-size', `${settings.uiFontSize}px`);
+  root.style.setProperty('--font-mono', settings.editorFontFamily);
+}
+
+const initialSettings = loadSavedSettings();
+applyVisualSettings(initialSettings);
+
 interface ToastItem {
   id: string;
   kind: 'info' | 'success' | 'warning' | 'error';
@@ -23,6 +110,7 @@ interface ConfirmState extends ConfirmOptions {
 
 interface WorkspaceState {
   theme: 'dark' | 'light';
+  settings: AppSettings;
   activeProjectId: string;
   activeEnvId: string;
   activeSection: PrimarySection;
@@ -30,6 +118,8 @@ interface WorkspaceState {
   commandPaletteOpen: boolean;
   newConnectionModalOpen: boolean;
   editingConnectionId: string | null;
+  settingsModalOpen: boolean;
+  updateCheckTrigger: number;
 
   tabs: WorkspaceTab[];
   activeTabId: string;
@@ -40,6 +130,12 @@ interface WorkspaceState {
 
   setTheme: (theme: 'dark' | 'light') => void;
   toggleTheme: () => void;
+  updateSettings: (patch: Partial<AppSettings>) => void;
+  resetSettings: () => void;
+  openSettingsModal: () => void;
+  closeSettingsModal: () => void;
+  triggerUpdateCheck: () => void;
+
   setActiveProject: (projectId: string) => void;
   setActiveEnv: (envId: string) => void;
   setActiveSection: (section: PrimarySection) => void;
@@ -67,7 +163,8 @@ const DEFAULT_HUB_TAB: WorkspaceTab = {
 };
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
-  theme: 'dark',
+  theme: initialSettings.theme,
+  settings: initialSettings,
   activeProjectId: '',
   activeEnvId: '',
   activeSection: 'hub',
@@ -75,6 +172,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   commandPaletteOpen: false,
   newConnectionModalOpen: false,
   editingConnectionId: null,
+  settingsModalOpen: false,
+  updateCheckTrigger: 0,
 
   tabs: [DEFAULT_HUB_TAB],
   activeTabId: DEFAULT_HUB_TAB.id,
@@ -83,15 +182,36 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   confirmState: null,
 
   setTheme: (theme) => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    set({ theme });
+    const nextSettings = { ...get().settings, theme };
+    applyVisualSettings(nextSettings);
+    saveSettings(nextSettings);
+    set({ theme, settings: nextSettings });
   },
 
   toggleTheme: () => {
-    const next = get().theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.classList.toggle('dark', next === 'dark');
-    set({ theme: next });
+    const next: 'dark' | 'light' = get().theme === 'dark' ? 'light' : 'dark';
+    const nextSettings: AppSettings = { ...get().settings, theme: next };
+    applyVisualSettings(nextSettings);
+    saveSettings(nextSettings);
+    set({ theme: next, settings: nextSettings });
   },
+
+  updateSettings: (patch) => {
+    const nextSettings = { ...get().settings, ...patch };
+    applyVisualSettings(nextSettings);
+    saveSettings(nextSettings);
+    set({ theme: nextSettings.theme, settings: nextSettings });
+  },
+
+  resetSettings: () => {
+    applyVisualSettings(DEFAULT_SETTINGS);
+    saveSettings(DEFAULT_SETTINGS);
+    set({ theme: DEFAULT_SETTINGS.theme, settings: DEFAULT_SETTINGS });
+  },
+
+  openSettingsModal: () => set({ settingsModalOpen: true }),
+  closeSettingsModal: () => set({ settingsModalOpen: false }),
+  triggerUpdateCheck: () => set((s) => ({ updateCheckTrigger: s.updateCheckTrigger + 1 })),
 
   setActiveProject: (projectId) => set({ activeProjectId: projectId }),
   setActiveEnv: (envId) => set({ activeEnvId: envId }),
@@ -126,85 +246,68 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   closeTab: (id) =>
     set((state) => {
-      const nextTabs = state.tabs.filter((t) => t.id !== id);
-      if (nextTabs.length === 0) {
-        return {
-          tabs: [DEFAULT_HUB_TAB],
-          activeTabId: DEFAULT_HUB_TAB.id,
-          splitTabId: null,
-          activeSection: 'hub',
-        };
-      }
+      const remaining = state.tabs.filter((t) => t.id !== id);
+      const nextTabs = remaining.length > 0 ? remaining : [DEFAULT_HUB_TAB];
       const nextActive =
         state.activeTabId === id ? nextTabs[nextTabs.length - 1].id : state.activeTabId;
-      const nextSplit =
-        state.splitTabId === id || state.splitTabId === nextActive ? null : state.splitTabId;
+      const nextSplit = state.splitTabId === id ? null : state.splitTabId;
+      const activeObj = nextTabs.find((t) => t.id === nextActive);
       return {
         tabs: nextTabs,
         activeTabId: nextActive,
-        splitTabId: nextSplit,
+        splitTabId: nextSplit === nextActive ? null : nextSplit,
+        activeSection: activeObj ? activeObj.kind : 'hub',
       };
     }),
 
   setActiveTab: (id) =>
     set((state) => {
-      const found = state.tabs.find((t) => t.id === id);
-      const nextSplit = state.splitTabId === id ? null : state.splitTabId;
+      const tab = state.tabs.find((t) => t.id === id);
       return {
         activeTabId: id,
-        splitTabId: nextSplit,
-        activeSection: found ? found.kind : state.activeSection,
+        activeSection: tab ? tab.kind : state.activeSection,
       };
     }),
 
   setSplitTab: (id) =>
     set((state) => ({
-      splitTabId: id === state.activeTabId ? null : id,
+      splitTabId: id && id !== state.activeTabId ? id : null,
     })),
 
   sendToDevTool: (toolId, payload, split = true) => {
-    const tabId = `tab-devtools-${toolId}`;
-    const titleMap: Record<string, string> = {
-      json: 'JSON 格式化',
-      jwt: 'JWT 解析',
-      timestamp: '时间戳转换',
-      diff: '文本 Diff',
-      base64: 'Base64 / URL',
+    const tab: WorkspaceTab = {
+      id: 'tab-devtools',
+      title: '开发小工具箱',
+      kind: 'devtools',
+      toolId,
+      initialPayload: payload,
     };
-    get().openTab(
-      {
-        id: tabId,
-        title: titleMap[toolId] || '开发小工具箱',
-        kind: 'devtools',
-        toolId,
-        initialPayload: payload,
-      },
-      split
-    );
+    get().openTab(tab, split);
   },
 
   pushToast: (toast) => {
-    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     set((s) => ({ toasts: [...s.toasts.slice(-3), { ...toast, id }] }));
     setTimeout(() => {
-      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
-    }, 4200);
+      get().dismissToast(id);
+    }, 3600);
   },
 
-  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  dismissToast: (id) =>
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
   confirmAction: (options) =>
     new Promise<boolean>((resolve) => {
-      const prev = get().confirmState;
-      if (prev) prev.resolve(false);
+      const existing = get().confirmState;
+      if (existing) existing.resolve(false);
       set({ confirmState: { ...options, resolve } });
     }),
 
   resolveConfirm: (ok) => {
-    const current = get().confirmState;
-    if (current) {
+    const cur = get().confirmState;
+    if (cur) {
       set({ confirmState: null });
-      current.resolve(ok);
+      cur.resolve(ok);
     }
   },
 }));

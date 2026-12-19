@@ -23,6 +23,7 @@
   --success-soft: rgba(5, 150, 105, 0.12);
   --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, monospace;
+  --ui-font-size: 13px;
 }
 
 .dark {
@@ -58,7 +59,7 @@ html, body, #root {
   padding: 0;
   overflow: hidden;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   line-height: 1.45;
   background: var(--bg-canvas);
   color: var(--text-primary);

@@ -1,0 +1,431 @@
+import React, { useState } from 'react';
+import {
+  ArrowUpCircle,
+  Code2,
+  Copy,
+  Info,
+  Moon,
+  Palette,
+  RotateCcw,
+  Sun,
+  X,
+} from 'lucide-react';
+import { DEFAULT_SETTINGS, useWorkspaceStore } from '@/stores/workspace';
+
+interface SettingsModalProps {
+  dataDir?: string;
+  version?: string;
+}
+
+type SettingsTab = 'appearance' | 'sql' | 'about';
+
+const UI_FONT_SIZES = [12, 13, 14, 15, 16];
+const SQL_LIMIT_OPTIONS = [100, 500, 1000, 2000, 5000, 10000];
+const FONT_PRESETS = [
+  {
+    label: 'JetBrains Mono',
+    value: 'JetBrains Mono, SF Mono, Menlo, Monaco, Consolas, monospace',
+  },
+  {
+    label: 'SF Mono',
+    value: 'SF Mono, Menlo, Monaco, Consolas, monospace',
+  },
+  {
+    label: 'Fira Code',
+    value: 'Fira Code, JetBrains Mono, Menlo, Consolas, monospace',
+  },
+  {
+    label: 'Menlo',
+    value: 'Menlo, Monaco, Consolas, monospace',
+  },
+  {
+    label: '系统等宽',
+    value: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+  },
+];
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }) => {
+  const {
+    settings,
+    settingsModalOpen,
+    closeSettingsModal,
+    updateSettings,
+    resetSettings,
+    triggerUpdateCheck,
+    pushToast,
+    confirmAction,
+  } = useWorkspaceStore();
+
+  const [activeTab, setActiveTab] = useState<SettingsTab>('appearance');
+
+  if (!settingsModalOpen) return null;
+
+  const displayVersion = `v${(version || '0.1.3').replace(/^v/, '')}`;
+
+  const handleReset = async () => {
+    const ok = await confirmAction({
+      title: '恢复默认设置',
+      description: '确定将主题、字体大小、编辑器排版等设置恢复为默认值吗？',
+      confirmText: '恢复默认',
+      danger: false,
+    });
+    if (!ok) return;
+    resetSettings();
+    pushToast({ kind: 'success', title: '已恢复默认设置' });
+  };
+
+  const handleCopyDataDir = () => {
+    if (!dataDir) return;
+    navigator.clipboard?.writeText(dataDir).then(
+      () => pushToast({ kind: 'success', title: '已复制数据目录路径' }),
+      () => pushToast({ kind: 'error', title: '复制失败' })
+    );
+  };
+
+  const navItems: { id: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'appearance', label: '外观与字体', icon: Palette },
+    { id: 'sql', label: 'SQL 编辑器', icon: Code2 },
+    { id: 'about', label: '关于与更新', icon: Info },
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <div className="flex h-[520px] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3 shrink-0">
+          <h2 className="text-sm font-semibold text-[var(--text-primary)]">偏好设置</h2>
+          <button
+            type="button"
+            onClick={closeSettingsModal}
+            className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex flex-1 min-h-0 overflow-hidden">
+          {/* Left nav */}
+          <nav className="w-40 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2 space-y-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-xs transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right content */}
+          <div className="flex-1 overflow-y-auto p-5 text-xs">
+            {activeTab === 'appearance' && (
+              <div className="space-y-6">
+                {/* Theme */}
+                <div>
+                  <div className="mb-1 text-xs font-medium text-[var(--text-primary)]">主题模式</div>
+                  <div className="mb-2.5 text-[11px] text-[var(--text-muted)]">
+                    立即切换界面与代码编辑器配色，并自动记忆。
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => updateSettings({ theme: 'dark' })}
+                      className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs transition-colors cursor-pointer ${
+                        settings.theme === 'dark'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <Moon className="h-3.5 w-3.5" />
+                      深色模式
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateSettings({ theme: 'light' })}
+                      className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs transition-colors cursor-pointer ${
+                        settings.theme === 'light'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <Sun className="h-3.5 w-3.5" />
+                      浅色模式
+                    </button>
+                  </div>
+                </div>
+
+                {/* UI Font Size */}
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="text-xs font-medium text-[var(--text-primary)]">界面字体大小</span>
+                    <span className="font-mono-code text-[11px] text-[var(--accent)]">
+                      {settings.uiFontSize}px
+                    </span>
+                  </div>
+                  <div className="mb-2.5 text-[11px] text-[var(--text-muted)]">
+                    调节基础界面字号（默认 {DEFAULT_SETTINGS.uiFontSize}px）。
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {UI_FONT_SIZES.map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => updateSettings({ uiFontSize: sz })}
+                        className={`flex-1 rounded-md border py-1.5 font-mono-code text-xs transition-colors cursor-pointer ${
+                          settings.uiFontSize === sz
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Editor Font Size */}
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="text-xs font-medium text-[var(--text-primary)]">
+                      代码编辑器字体大小
+                    </span>
+                    <span className="font-mono-code text-[11px] text-[var(--accent)]">
+                      {settings.editorFontSize}px
+                    </span>
+                  </div>
+                  <div className="mb-2 text-[11px] text-[var(--text-muted)]">
+                    独立作用于 SQL 编辑器（11px ~ 22px）。
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="font-mono-code text-[11px] text-[var(--text-muted)]">11</span>
+                    <input
+                      type="range"
+                      min={11}
+                      max={22}
+                      step={1}
+                      value={settings.editorFontSize}
+                      onChange={(e) => updateSettings({ editorFontSize: Number(e.target.value) })}
+                      className="flex-1 accent-[var(--accent)] cursor-pointer"
+                    />
+                    <span className="font-mono-code text-[11px] text-[var(--text-muted)]">22</span>
+                  </div>
+                </div>
+
+                {/* Editor Font Family */}
+                <div>
+                  <div className="mb-1 text-xs font-medium text-[var(--text-primary)]">
+                    等宽字体（Font Family）
+                  </div>
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {FONT_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => updateSettings({ editorFontFamily: preset.value })}
+                        className={`rounded-md border px-2 py-1 text-[11px] transition-colors cursor-pointer ${
+                          settings.editorFontFamily === preset.value
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={settings.editorFontFamily}
+                    onChange={(e) => updateSettings({ editorFontFamily: e.target.value })}
+                    placeholder="自定义字体列表，以逗号分隔"
+                    className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono-code text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  />
+                  {/* Live preview */}
+                  <div
+                    className="mt-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[var(--text-primary)]"
+                    style={{
+                      fontFamily: settings.editorFontFamily,
+                      fontSize: `${settings.editorFontSize}px`,
+                    }}
+                  >
+                    SELECT id, name FROM users WHERE status = 1 LIMIT 100;
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'sql' && (
+              <div className="space-y-5">
+                <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      默认查询行数上限
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      新建 SQL 工作区标签页时默认使用的 `LIMIT` 上限。
+                    </div>
+                  </div>
+                  <select
+                    value={settings.sqlDefaultLimit}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      updateSettings({ sqlDefaultLimit: next });
+                      try {
+                        localStorage.setItem('devdock.sql.maxRows', String(next));
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono-code text-xs text-[var(--text-primary)] outline-none cursor-pointer"
+                  >
+                    {SQL_LIMIT_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt} className="bg-[var(--bg-panel)]">
+                        {opt} 行
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-primary)]">显示行号</div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      在 SQL 编辑器左侧显示代码行号。
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.sqlLineNumbers}
+                    onChange={(e) => updateSettings({ sqlLineNumbers: e.target.checked })}
+                    className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-primary)]">自动换行</div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      超长 SQL 语句在编辑器窗口边缘自动折行显示。
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.sqlWordWrap}
+                    onChange={(e) => updateSettings({ sqlWordWrap: e.target.checked })}
+                    className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+                  />
+                </label>
+              </div>
+            )}
+
+            {activeTab === 'about' && (
+              <div className="space-y-4">
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-sm font-semibold text-[var(--text-primary)]">DevDock</div>
+                      <div className="mt-0.5 font-mono-code text-[11px] text-[var(--text-muted)]">
+                        当前版本：{displayVersion}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeSettingsModal();
+                        triggerUpdateCheck();
+                      }}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
+                    >
+                      <ArrowUpCircle className="h-3.5 w-3.5" />
+                      检查更新
+                    </button>
+                  </div>
+                </div>
+
+                <label className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      启动时自动检查更新
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      静默检测 GitHub Releases 新版本并在底部状态栏提示。
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.autoCheckUpdate}
+                    onChange={(e) => updateSettings({ autoCheckUpdate: e.target.checked })}
+                    className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+                  />
+                </label>
+
+                {dataDir && (
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">
+                    <div className="mb-1 text-xs font-medium text-[var(--text-primary)]">
+                      本地数据目录（Vault）
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 truncate rounded bg-[var(--bg-canvas)] px-2 py-1 font-mono-code text-[11px] text-[var(--text-secondary)]">
+                        {dataDir}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={handleCopyDataDir}
+                        className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" />
+                        复制
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  开源仓库：
+                  <a
+                    href="https://github.com/wdjyc93/devDock"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="ml-1 text-[var(--accent)] hover:underline"
+                  >
+                    https://github.com/wdjyc93/devDock
+                  </a>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleReset}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            恢复默认
+          </button>
+          <button
+            type="button"
+            onClick={closeSettingsModal}
+            className="h-8 rounded-md bg-[var(--accent)] px-4 text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
+          >
+            完成
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

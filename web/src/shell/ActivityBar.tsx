@@ -3,6 +3,7 @@ import {
   Database,
   History,
   LayoutGrid,
+  Settings,
   Shield,
   Terminal,
   Wrench,
@@ -36,8 +37,15 @@ const BOTTOM_ITEMS: NavItem[] = [
 ];
 
 export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) => {
-  const { activeSection, setActiveSection, openTab, setActiveTab, tabs, pushToast } =
-    useWorkspaceStore();
+  const {
+    activeSection,
+    setActiveSection,
+    openTab,
+    setActiveTab,
+    tabs,
+    pushToast,
+    openSettingsModal,
+  } = useWorkspaceStore();
 
   const handleSelect = (item: NavItem) => {
     setActiveSection(item.id);
@@ -107,6 +115,15 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
       <div className="flex flex-col items-center gap-1.5">{TOP_ITEMS.map(renderBtn)}</div>
       <div className="flex flex-col items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2">
         {BOTTOM_ITEMS.map(renderBtn)}
+        <button
+          type="button"
+          title="偏好设置"
+          aria-label="偏好设置"
+          onClick={openSettingsModal}
+          className="relative flex h-9 w-9 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
+          <Settings className="h-[18px] w-[18px]" strokeWidth={1.75} />
+        </button>
       </div>
     </aside>
   );

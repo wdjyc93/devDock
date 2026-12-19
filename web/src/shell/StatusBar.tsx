@@ -36,7 +36,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   dataDir,
   version,
 }) => {
-  const { pushToast } = useWorkspaceStore();
+  const { pushToast, settings, updateCheckTrigger } = useWorkspaceStore();
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
@@ -48,8 +48,9 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     updateStatus?.state === 'installing' ||
     updateStatus?.state === 'restarting';
 
-  // Silent background check once on startup
+  // Silent background check once on startup (when enabled in settings)
   useEffect(() => {
+    if (!settings.autoCheckUpdate) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       api
@@ -65,7 +66,14 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, []);
+  }, [settings.autoCheckUpdate]);
+
+  // Allow Settings modal to trigger a manual update check
+  useEffect(() => {
+    if (updateCheckTrigger === 0) return;
+    void handleManualCheck();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [updateCheckTrigger]);
 
   // Poll update progress while download/install is active
   useEffect(() => {

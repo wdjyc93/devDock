@@ -22,6 +22,7 @@ import { CommandPalette } from '@/shell/CommandPalette';
 import { StatusBar } from '@/shell/StatusBar';
 import { ToastHost } from '@/shell/ToastHost';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { SettingsModal } from '@/components/SettingsModal';
 import { ConnectionHub } from '@/modules/connections/ConnectionHub';
 import { ConnectionModal } from '@/modules/connections/ConnectionModal';
 import { SQLWorkspace } from '@/modules/sql/SQLWorkspace';
@@ -336,6 +337,7 @@ export const App: React.FC = () => {
 
       <ToastHost />
       <ConfirmDialog />
+      <SettingsModal dataDir={data.data_dir} version={data.version} />
     </div>
   );
 };

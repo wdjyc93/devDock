@@ -144,7 +144,7 @@ interface SQLWorkspaceProps {
 }
 
 export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) => {
-  const { theme, pushToast, sendToDevTool, confirmAction } = useWorkspaceStore();
+  const { theme, settings, pushToast, sendToDevTool, confirmAction } = useWorkspaceStore();
 
   const [databases, setDatabases] = useState<string[]>([]);
   const [activeDB, setActiveDB] = useState<string>(() =>
@@ -1267,8 +1267,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             }}
             options={{
               minimap: { enabled: false },
-              fontSize: 13,
-              fontFamily: 'JetBrains Mono, SF Mono, Menlo, monospace',
+              fontSize: settings.editorFontSize,
+              fontFamily: settings.editorFontFamily,
+              lineNumbers: settings.sqlLineNumbers ? 'on' : 'off',
+              wordWrap: settings.sqlWordWrap ? 'on' : 'off',
               lineNumbersMinChars: 3,
               scrollBeyondLastLine: false,
               padding: { top: 8, bottom: 8 },
