@@ -1,4 +1,4 @@
-.PHONY: dev dev-backend dev-frontend build clean test
+.PHONY: dev dev-backend dev-frontend build mac-app clean test
 
 GO := $(shell PATH="/opt/homebrew/bin:/usr/local/go/bin:$$PATH" which go)
 
@@ -13,6 +13,10 @@ build:
 	rm -rf internal/webui/dist
 	cp -R web/dist internal/webui/dist
 	PATH="/opt/homebrew/bin:/usr/local/go/bin:$$PATH" $(GO) build -o bin/devdock ./cmd/devdock
+
+mac-app:
+	chmod +x scripts/build-mac.sh
+	./scripts/build-mac.sh
 
 test:
 	PATH="/opt/homebrew/bin:/usr/local/go/bin:$$PATH" $(GO) test ./...
