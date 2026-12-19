@@ -1,0 +1,113 @@
+import React from 'react';
+import {
+  Database,
+  History,
+  LayoutGrid,
+  Shield,
+  Terminal,
+  Wrench,
+  Zap,
+} from 'lucide-react';
+import type { Connection, PrimarySection } from '@/types';
+import { useWorkspaceStore } from '@/stores/workspace';
+
+interface ActivityBarProps {
+  connections?: Connection[];
+}
+
+interface NavItem {
+  id: PrimarySection;
+  label: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  tabTitle: string;
+}
+
+const TOP_ITEMS: NavItem[] = [
+  { id: 'hub', label: '连接中心', icon: LayoutGrid, tabTitle: '连接中心' },
+  { id: 'sql', label: '数据库 (SQL)', icon: Database, tabTitle: '数据库工作区' },
+  { id: 'redis', label: 'Redis 缓存', icon: Zap, tabTitle: 'Redis 工作区' },
+  { id: 'devtools', label: '开发小工具箱', icon: Wrench, tabTitle: '开发小工具箱' },
+];
+
+const BOTTOM_ITEMS: NavItem[] = [
+  { id: 'tunnels', label: '跳板机与钥匙串', icon: Shield, tabTitle: '跳板机与钥匙串' },
+  { id: 'audit', label: '安全审计日志', icon: History, tabTitle: '安全审计日志' },
+  { id: 'roadmap', label: 'ES / SSH / HTTP / MQ', icon: Terminal, tabTitle: '扩展模块路线' },
+];
+
+export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) => {
+  const { activeSection, setActiveSection, openTab, setActiveTab, tabs, pushToast } =
+    useWorkspaceStore();
+
+  const handleSelect = (item: NavItem) => {
+    setActiveSection(item.id);
+    if (
+      item.id === 'hub' ||
+      item.id === 'devtools' ||
+      item.id === 'tunnels' ||
+      item.id === 'audit' ||
+      item.id === 'roadmap'
+    ) {
+      openTab({
+        id: `tab-${item.id}`,
+        title: item.tabTitle,
+        kind: item.id,
+      });
+      return;
+    }
+
+    // For SQL / Redis icons: focus an existing matching tab first, otherwise open the first matching connection.
+    const existingTab = [...tabs].reverse().find((t) => t.kind === item.id);
+    if (existingTab) {
+      setActiveTab(existingTab.id);
+      return;
+    }
+    const targetType = item.id === 'sql' ? 'mysql' : 'redis';
+    const firstConn = connections.find((c) => c.type === targetType);
+    if (firstConn) {
+      openTab({
+        id: `${item.id}-${firstConn.id}`,
+        title: firstConn.name,
+        kind: item.id,
+        connectionId: firstConn.id,
+      });
+      return;
+    }
+    pushToast({
+      kind: 'info',
+      title: `当前环境暂无 ${item.id === 'sql' ? 'MySQL' : 'Redis'} 连接`,
+      detail: '可在连接中心新建或切换顶栏环境',
+    });
+    openTab({ id: 'tab-hub', title: '连接中心', kind: 'hub' });
+  };
+
+  const renderBtn = (item: NavItem) => {
+    const Icon = item.icon;
+    const active = activeSection === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        title={item.label}
+        aria-label={item.label}
+        onClick={() => handleSelect(item)}
+        className={`relative flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
+          active
+            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+            : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+        }`}
+      >
+        <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2 : 1.75} />
+      </button>
+    );
+  };
+
+  return (
+    <aside className="flex w-12 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] py-2 select-none">
+      <div className="flex flex-col items-center gap-1.5">{TOP_ITEMS.map(renderBtn)}</div>
+      <div className="flex flex-col items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2">
+        {BOTTOM_ITEMS.map(renderBtn)}
+      </div>
+    </aside>
+  );
+};

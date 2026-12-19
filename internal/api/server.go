@@ -1,0 +1,1006 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"devdock/internal/config"
+	redisdriver "devdock/internal/drivers/redis"
+	sqldriver "devdock/internal/drivers/sql"
+	"devdock/internal/guard"
+	"devdock/internal/storage"
+	"devdock/internal/tunnel"
+)
+
+type Server struct {
+	cfg     config.Config
+	store   *storage.Store
+	tunnels *tunnel.Pool
+	sqlMgr  *sqldriver.Manager
+	redis   *redisdriver.Manager
+	uiFS    fs.FS
+}
+
+func NewServer(cfg config.Config, store *storage.Store, tunnels *tunnel.Pool, sqlMgr *sqldriver.Manager, redisMgr *redisdriver.Manager, uiFS fs.FS) *Server {
+	return &Server{
+		cfg:     cfg,
+		store:   store,
+		tunnels: tunnels,
+		sqlMgr:  sqlMgr,
+		redis:   redisMgr,
+		uiFS:    uiFS,
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Auth handshake for non-dev mode: exchanges one-time URL token for HttpOnly cookie.
+	mux.HandleFunc("GET /auth", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("token") == s.cfg.SessionToken {
+			http.SetCookie(w, &http.Cookie{
+				Name:     "devdock_token",
+				Value:    s.cfg.SessionToken,
+				Path:     "/",
+				HttpOnly: true,
+				SameSite: http.SameSiteStrictMode,
+			})
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+		http.Error(w, "invalid session token", http.StatusUnauthorized)
+	})
+
+	apiMux := http.NewServeMux()
+	apiMux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	apiMux.HandleFunc("GET /api/v1/bootstrap", s.handleBootstrap)
+
+	// Projects & Environments
+	apiMux.HandleFunc("POST /api/v1/projects", s.handleCreateProject)
+	apiMux.HandleFunc("POST /api/v1/environments", s.handleCreateEnv)
+	apiMux.HandleFunc("PUT /api/v1/environments/{id}", s.handleUpdateEnv)
+	apiMux.HandleFunc("DELETE /api/v1/environments/{id}", s.handleDeleteEnv)
+	apiMux.HandleFunc("PATCH /api/v1/environments/{id}/readonly", s.handleToggleEnvReadOnly)
+
+	// SSH Tunnels
+	apiMux.HandleFunc("GET /api/v1/tunnels", s.handleListTunnels)
+	apiMux.HandleFunc("POST /api/v1/tunnels", s.handleCreateTunnel)
+	apiMux.HandleFunc("PUT /api/v1/tunnels/{id}", s.handleUpdateTunnel)
+	apiMux.HandleFunc("DELETE /api/v1/tunnels/{id}", s.handleDeleteTunnel)
+	apiMux.HandleFunc("POST /api/v1/tunnels/test", s.handleTestTunnel)
+	apiMux.HandleFunc("GET /api/v1/tunnels/status", s.handleTunnelStatus)
+
+	// Connections
+	apiMux.HandleFunc("GET /api/v1/connections", s.handleListConnections)
+	apiMux.HandleFunc("POST /api/v1/connections", s.handleCreateConnection)
+	apiMux.HandleFunc("PUT /api/v1/connections/{id}", s.handleUpdateConnection)
+	apiMux.HandleFunc("DELETE /api/v1/connections/{id}", s.handleDeleteConnection)
+	apiMux.HandleFunc("POST /api/v1/connections/{id}/test", s.handleTestSavedConnection)
+	apiMux.HandleFunc("POST /api/v1/connections/test", s.handleTestRawConnection)
+
+	// SQL Driver endpoints
+	apiMux.HandleFunc("GET /api/v1/sql/{id}/databases", s.handleSQLDatabases)
+	apiMux.HandleFunc("GET /api/v1/sql/{id}/tables", s.handleSQLTables)
+	apiMux.HandleFunc("GET /api/v1/sql/{id}/columns", s.handleSQLColumns)
+	apiMux.HandleFunc("GET /api/v1/sql/{id}/routines", s.handleSQLRoutines)
+	apiMux.HandleFunc("GET /api/v1/sql/{id}/schema", s.handleSQLSchema)
+	apiMux.HandleFunc("POST /api/v1/sql/{id}/execute", s.handleSQLExecute)
+
+	// Redis Driver endpoints
+	apiMux.HandleFunc("GET /api/v1/redis/{id}/info", s.handleRedisInfo)
+	apiMux.HandleFunc("GET /api/v1/redis/{id}/keys", s.handleRedisScanKeys)
+	apiMux.HandleFunc("GET /api/v1/redis/{id}/key", s.handleRedisGetKey)
+	apiMux.HandleFunc("POST /api/v1/redis/{id}/key", s.handleRedisSetKey)
+	apiMux.HandleFunc("DELETE /api/v1/redis/{id}/key", s.handleRedisDeleteKey)
+	apiMux.HandleFunc("POST /api/v1/redis/{id}/ttl", s.handleRedisUpdateTTL)
+	apiMux.HandleFunc("POST /api/v1/redis/{id}/command", s.handleRedisCommand)
+
+	// Saved queries & Audit
+	apiMux.HandleFunc("GET /api/v1/queries", s.handleListQueries)
+	apiMux.HandleFunc("POST /api/v1/queries", s.handleSaveQuery)
+	apiMux.HandleFunc("PUT /api/v1/queries/{id}", s.handleUpdateQuery)
+	apiMux.HandleFunc("DELETE /api/v1/queries/{id}", s.handleDeleteQuery)
+	apiMux.HandleFunc("GET /api/v1/audit", s.handleListAudit)
+
+	mux.Handle("/api/", s.securityMiddleware(apiMux))
+
+	if s.uiFS != nil {
+		fileServer := http.FileServer(http.FS(s.uiFS))
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			path := strings.TrimPrefix(r.URL.Path, "/")
+			if path == "" {
+				path = "index.html"
+			}
+			if _, err := fs.Stat(s.uiFS, path); err != nil {
+				r2 := r.Clone(r.Context())
+				r2.URL.Path = "/"
+				fileServer.ServeHTTP(w, r2)
+				return
+			}
+			fileServer.ServeHTTP(w, r)
+		})
+	}
+
+	return mux
+}
+
+func (s *Server) securityMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" {
+			if !isLocalOrigin(origin) {
+				writeError(w, http.StatusForbidden, "origin not allowed")
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-DevDock-Token")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		// In production single-binary mode, require session token via header or HttpOnly cookie.
+		if !s.cfg.DevMode && s.cfg.SessionToken != "" && r.URL.Path != "/api/v1/health" {
+			headerTok := r.Header.Get("X-DevDock-Token")
+			cookieTok := ""
+			if c, err := r.Cookie("devdock_token"); err == nil {
+				cookieTok = c.Value
+			}
+			if headerTok != s.cfg.SessionToken && cookieTok != s.cfg.SessionToken {
+				writeError(w, http.StatusUnauthorized, "unauthorized: missing session token")
+				return
+			}
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isLocalOrigin(origin string) bool {
+	return strings.HasPrefix(origin, "http://127.0.0.1:") ||
+		strings.HasPrefix(origin, "http://localhost:") ||
+		origin == "http://127.0.0.1" ||
+		origin == "http://localhost"
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]any{"error": msg})
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"version": "0.1.0-phase1",
+		"time":    time.Now().UTC(),
+	})
+}
+
+func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
+	projects, err := s.store.ListProjects()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	envs, err := s.store.ListEnvironments("")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	conns, err := s.store.ListConnections("")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	tunnels, err := s.store.ListTunnels()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":        "0.1.0-phase1",
+		"data_dir":       s.store.DataDir(),
+		"projects":       projects,
+		"environments":   envs,
+		"connections":    conns,
+		"tunnels":        tunnels,
+		"active_tunnels": s.tunnels.Status(),
+	})
+}
+
+func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
+		writeError(w, http.StatusBadRequest, "project name is required")
+		return
+	}
+	p, err := s.store.CreateProject(strings.TrimSpace(body.Name), strings.TrimSpace(body.Description))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, p)
+}
+
+func (s *Server) handleCreateEnv(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ProjectID       string `json:"project_id"`
+		Name            string `json:"name"`
+		Level           string `json:"level"`
+		Color           string `json:"color"`
+		ReadOnlyDefault bool   `json:"read_only_default"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ProjectID == "" || body.Name == "" {
+		writeError(w, http.StatusBadRequest, "project_id and name are required")
+		return
+	}
+	if body.Level == "" {
+		body.Level = "dev"
+	}
+	if body.Color == "" {
+		body.Color = "#10b981"
+	}
+	e, err := s.store.CreateEnvironment(body.ProjectID, body.Name, body.Level, body.Color, body.ReadOnlyDefault)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, e)
+}
+
+func (s *Server) handleUpdateEnv(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Name            string `json:"name"`
+		Level           string `json:"level"`
+		Color           string `json:"color"`
+		ReadOnlyDefault bool   `json:"read_only_default"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
+		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	if body.Level == "" {
+		body.Level = "dev"
+	}
+	if body.Color == "" {
+		body.Color = "#10b981"
+	}
+	e, err := s.store.UpdateEnvironment(id, strings.TrimSpace(body.Name), body.Level, body.Color, body.ReadOnlyDefault)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
+func (s *Server) handleDeleteEnv(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	cnt, err := s.store.CountEnvironments()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if cnt <= 1 {
+		writeError(w, http.StatusBadRequest, "至少需要保留一个分组")
+		return
+	}
+	if conns, err := s.store.ListConnections(id); err == nil {
+		for _, c := range conns {
+			s.sqlMgr.Evict(c.ID)
+			s.redis.Evict(c.ID)
+		}
+	}
+	if err := s.store.DeleteEnvironment(id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleToggleEnvReadOnly(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		ReadOnly bool `json:"read_only"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	if err := s.store.UpdateEnvironmentReadOnly(id, body.ReadOnly); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "read_only": body.ReadOnly})
+}
+
+// --- Tunnels ---
+
+func (s *Server) handleListTunnels(w http.ResponseWriter, r *http.Request) {
+	list, err := s.store.ListTunnels()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateTunnel(w http.ResponseWriter, r *http.Request) {
+	var in storage.SSHTunnelInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Host == "" || in.Username == "" {
+		writeError(w, http.StatusBadRequest, "name, host, username are required")
+		return
+	}
+	t, err := s.store.CreateTunnel(in)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, t)
+}
+
+func (s *Server) handleUpdateTunnel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var in storage.SSHTunnelInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	t, err := s.store.UpdateTunnel(id, in)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.tunnels.Evict(id)
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (s *Server) handleDeleteTunnel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.tunnels.Evict(id)
+	if err := s.store.DeleteTunnel(id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleTestTunnel(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID string `json:"id"`
+		storage.SSHTunnelInput
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	var (
+		t   storage.SSHTunnel
+		sec storage.SSHTunnelSecret
+		err error
+	)
+	if in.ID != "" {
+		t, sec, err = s.store.GetTunnelWithSecret(in.ID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+	} else {
+		port := in.Port
+		if port <= 0 {
+			port = 22
+		}
+		t = storage.SSHTunnel{
+			Name:         in.Name,
+			Host:         in.Host,
+			Port:         port,
+			Username:     in.Username,
+			AuthType:     in.AuthType,
+			JumpTunnelID: in.JumpTunnelID,
+		}
+		sec = storage.SSHTunnelSecret{
+			Password:   in.Password,
+			PrivateKey: in.PrivateKey,
+			Passphrase: in.Passphrase,
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	lat, ver, err := s.tunnels.Test(ctx, t, sec)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "latency_ms": lat, "version": ver})
+}
+
+func (s *Server) handleTunnelStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.tunnels.Status())
+}
+
+// --- Connections ---
+
+func (s *Server) handleListConnections(w http.ResponseWriter, r *http.Request) {
+	list, err := s.store.ListConnections(r.URL.Query().Get("env_id"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateConnection(w http.ResponseWriter, r *http.Request) {
+	var in storage.ConnectionInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Type == "" || in.EnvID == "" {
+		writeError(w, http.StatusBadRequest, "env_id, type and name are required")
+		return
+	}
+	if in.Type != "mysql" && in.Type != "redis" {
+		writeError(w, http.StatusBadRequest, "only mysql and redis connections are supported")
+		return
+	}
+	c, err := s.store.CreateConnection(in)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) handleUpdateConnection(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var in storage.ConnectionInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	if in.Type != "" && in.Type != "mysql" && in.Type != "redis" {
+		writeError(w, http.StatusBadRequest, "only mysql and redis connections are supported")
+		return
+	}
+	c, err := s.store.UpdateConnection(id, in)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.sqlMgr.Evict(id)
+	s.redis.Evict(id)
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.sqlMgr.Evict(id)
+	s.redis.Evict(id)
+	if err := s.store.DeleteConnection(id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleTestSavedConnection(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	conn, sec, err := s.store.GetConnectionWithSecret(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	s.runConnectionTest(w, r.Context(), conn, sec)
+}
+
+func (s *Server) handleTestRawConnection(w http.ResponseWriter, r *http.Request) {
+	var in storage.ConnectionInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	conn := storage.Connection{
+		Type:     in.Type,
+		Name:     in.Name,
+		TunnelID: in.TunnelID,
+		Config:   in.Config,
+	}
+	sec := storage.ConnectionSecret{
+		Password: in.Password,
+		Token:    in.Token,
+	}
+	s.runConnectionTest(w, r.Context(), conn, sec)
+}
+
+func (s *Server) runConnectionTest(w http.ResponseWriter, ctx context.Context, conn storage.Connection, sec storage.ConnectionSecret) {
+	tctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	switch conn.Type {
+	case "mysql":
+		writeJSON(w, http.StatusOK, s.sqlMgr.Test(tctx, conn, sec))
+	case "redis":
+		writeJSON(w, http.StatusOK, s.redis.Test(tctx, conn, sec))
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      false,
+			"message": "当前仅支持 MySQL 与 Redis 连接，不支持类型：" + conn.Type,
+		})
+	}
+}
+
+// --- SQL Endpoints ---
+
+func (s *Server) handleSQLDatabases(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	dbs, err := s.sqlMgr.ListDatabases(r.Context(), conn, sec)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"databases": dbs})
+}
+
+func (s *Server) handleSQLTables(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	db := r.URL.Query().Get("database")
+	tables, err := s.sqlMgr.ListTables(r.Context(), conn, sec, db)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tables": tables})
+}
+
+func (s *Server) handleSQLColumns(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	db := r.URL.Query().Get("database")
+	columns, err := s.sqlMgr.ListColumns(r.Context(), conn, sec, db)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"columns": columns})
+}
+
+func (s *Server) handleSQLRoutines(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	db := r.URL.Query().Get("database")
+	routines, err := s.sqlMgr.ListRoutines(r.Context(), conn, sec, db)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"routines": routines})
+}
+
+func (s *Server) handleSQLSchema(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	db := r.URL.Query().Get("database")
+	table := r.URL.Query().Get("table")
+	if table == "" {
+		writeError(w, http.StatusBadRequest, "table parameter is required")
+		return
+	}
+	schema, err := s.sqlMgr.GetTableSchema(r.Context(), conn, sec, db, table)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, schema)
+}
+
+func (s *Server) handleSQLExecute(w http.ResponseWriter, r *http.Request) {
+	connID := r.PathValue("id")
+	conn, sec, err := s.store.GetConnectionWithSecret(connID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	env, _ := s.store.GetEnvironment(conn.EnvID)
+
+	var body struct {
+		Database  string `json:"database"`
+		SQL       string `json:"sql"`
+		Confirmed bool   `json:"confirmed"`
+		Limit     int    `json:"limit"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	readOnly := env.ReadOnlyDefault || conn.Config.ReadOnly
+	stmts := sqldriver.SplitSQLStatements(body.SQL)
+	if len(stmts) == 0 {
+		stmts = []string{body.SQL}
+	}
+	decision := guard.Decision{Action: guard.ActionAllow, Risk: "safe", ReadOnly: true}
+	for _, stmt := range stmts {
+		d := guard.CheckSQL(env.Level, readOnly, stmt)
+		if d.Action == guard.ActionBlock {
+			decision = d
+			break
+		}
+		if d.Action == guard.ActionRequireConfirm {
+			if decision.Action != guard.ActionRequireConfirm || d.Risk == "dangerous" {
+				decision = d
+			}
+		}
+	}
+	if len(stmts) > 1 && decision.Action == guard.ActionRequireConfirm {
+		decision.Reason = "批量 SQL（共 " + strconv.Itoa(len(stmts)) + " 条语句）：" + decision.Reason
+	}
+	if decision.Action == guard.ActionBlock {
+		s.store.AppendAudit(storage.AuditLog{
+			EnvID:        conn.EnvID,
+			ConnectionID: conn.ID,
+			Module:       "sql",
+			Action:       "execute",
+			Summary:      truncate(body.SQL, 160),
+			Status:       "blocked",
+		})
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": decision.Reason, "guard": decision})
+		return
+	}
+	if decision.Action == guard.ActionRequireConfirm && !body.Confirmed {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": decision.Reason, "guard": decision})
+		return
+	}
+
+	res, err := s.sqlMgr.Execute(r.Context(), conn, sec, body.Database, body.SQL, body.Limit)
+	if err != nil {
+		s.store.AppendAudit(storage.AuditLog{
+			EnvID:        conn.EnvID,
+			ConnectionID: conn.ID,
+			Module:       "sql",
+			Action:       "execute",
+			Summary:      truncate(body.SQL, 160),
+			Status:       "error",
+		})
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	s.store.AppendAudit(storage.AuditLog{
+		EnvID:        conn.EnvID,
+		ConnectionID: conn.ID,
+		Module:       "sql",
+		Action:       "execute",
+		Summary:      truncate(body.SQL, 160),
+		Status:       "ok",
+		DurationMs:   res.DurationMs,
+	})
+	writeJSON(w, http.StatusOK, res)
+}
+
+// --- Redis Endpoints ---
+
+func (s *Server) handleRedisInfo(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	db, _ := strconv.Atoi(r.URL.Query().Get("db"))
+	info, err := s.redis.Info(r.Context(), conn, sec, db)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleRedisScanKeys(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	db, _ := strconv.Atoi(r.URL.Query().Get("db"))
+	pattern := r.URL.Query().Get("pattern")
+	cursor, _ := strconv.ParseUint(r.URL.Query().Get("cursor"), 10, 64)
+	count, _ := strconv.ParseInt(r.URL.Query().Get("count"), 10, 64)
+
+	res, err := s.redis.ScanKeys(r.Context(), conn, sec, db, pattern, cursor, count)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleRedisGetKey(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	db, _ := strconv.Atoi(r.URL.Query().Get("db"))
+	key := r.URL.Query().Get("key")
+	detail, err := s.redis.GetKey(r.Context(), conn, sec, db, key)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleRedisSetKey(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	env, _ := s.store.GetEnvironment(conn.EnvID)
+
+	var body struct {
+		DB        int  `json:"db"`
+		Confirmed bool `json:"confirmed"`
+		redisdriver.SetKeyInput
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+
+	readOnly := env.ReadOnlyDefault || conn.Config.ReadOnly
+	decision := guard.CheckRedis(env.Level, readOnly, "SET")
+	if decision.Action == guard.ActionBlock {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": decision.Reason, "guard": decision})
+		return
+	}
+	if decision.Action == guard.ActionRequireConfirm && !body.Confirmed {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": decision.Reason, "guard": decision})
+		return
+	}
+
+	if err := s.redis.SetKey(r.Context(), conn, sec, body.DB, body.SetKeyInput); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.AppendAudit(storage.AuditLog{
+		EnvID:        conn.EnvID,
+		ConnectionID: conn.ID,
+		Module:       "redis",
+		Action:       "set",
+		Summary:      body.Type + " " + body.Key,
+		Status:       "ok",
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleRedisDeleteKey(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	env, _ := s.store.GetEnvironment(conn.EnvID)
+	db, _ := strconv.Atoi(r.URL.Query().Get("db"))
+	key := r.URL.Query().Get("key")
+	confirmed := r.URL.Query().Get("confirmed") == "true"
+
+	readOnly := env.ReadOnlyDefault || conn.Config.ReadOnly
+	decision := guard.CheckRedis(env.Level, readOnly, "DEL")
+	if decision.Action == guard.ActionBlock {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": decision.Reason, "guard": decision})
+		return
+	}
+	if decision.Action == guard.ActionRequireConfirm && !confirmed {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": decision.Reason, "guard": decision})
+		return
+	}
+
+	if err := s.redis.DeleteKey(r.Context(), conn, sec, db, key); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleRedisUpdateTTL(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	env, _ := s.store.GetEnvironment(conn.EnvID)
+
+	var body struct {
+		DB        int    `json:"db"`
+		Key       string `json:"key"`
+		TTL       int64  `json:"ttl"`
+		Confirmed bool   `json:"confirmed"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	readOnly := env.ReadOnlyDefault || conn.Config.ReadOnly
+	decision := guard.CheckRedis(env.Level, readOnly, "EXPIRE")
+	if decision.Action == guard.ActionBlock {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": decision.Reason, "guard": decision})
+		return
+	}
+	if decision.Action == guard.ActionRequireConfirm && !body.Confirmed {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": decision.Reason, "guard": decision})
+		return
+	}
+
+	if err := s.redis.UpdateTTL(r.Context(), conn, sec, body.DB, body.Key, body.TTL); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleRedisCommand(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	env, _ := s.store.GetEnvironment(conn.EnvID)
+
+	var body struct {
+		DB        int    `json:"db"`
+		Command   string `json:"command"`
+		Confirmed bool   `json:"confirmed"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+
+	args := redisdriver.ParseCommand(body.Command)
+	if len(args) == 0 {
+		writeError(w, http.StatusBadRequest, "empty command")
+		return
+	}
+	readOnly := env.ReadOnlyDefault || conn.Config.ReadOnly
+	decision := guard.CheckRedis(env.Level, readOnly, args[0])
+	if decision.Action == guard.ActionBlock {
+		s.store.AppendAudit(storage.AuditLog{
+			EnvID:        conn.EnvID,
+			ConnectionID: conn.ID,
+			Module:       "redis",
+			Action:       strings.ToUpper(args[0]),
+			Summary:      truncate(body.Command, 160),
+			Status:       "blocked",
+		})
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": decision.Reason, "guard": decision})
+		return
+	}
+	if decision.Action == guard.ActionRequireConfirm && !body.Confirmed {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": decision.Reason, "guard": decision})
+		return
+	}
+
+	out, dur, err := s.redis.ExecCommand(r.Context(), conn, sec, body.DB, args)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.AppendAudit(storage.AuditLog{
+		EnvID:        conn.EnvID,
+		ConnectionID: conn.ID,
+		Module:       "redis",
+		Action:       strings.ToUpper(args[0]),
+		Summary:      truncate(body.Command, 160),
+		Status:       "ok",
+		DurationMs:   dur,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"output":      out,
+		"duration_ms": dur,
+	})
+}
+
+// --- Queries & Audit ---
+
+func (s *Server) handleListQueries(w http.ResponseWriter, r *http.Request) {
+	connID := r.URL.Query().Get("connection_id")
+	list, err := s.store.ListSavedQueries(connID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleSaveQuery(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ConnectionID string `json:"connection_id"`
+		Title        string `json:"title"`
+		Kind         string `json:"kind"`
+		Content      string `json:"content"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ConnectionID == "" || body.Title == "" {
+		writeError(w, http.StatusBadRequest, "connection_id and title are required")
+		return
+	}
+	q, err := s.store.SaveQuery(body.ConnectionID, body.Title, body.Kind, body.Content)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, q)
+}
+
+func (s *Server) handleUpdateQuery(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Title   string `json:"title"`
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Title) == "" {
+		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
+	q, err := s.store.UpdateSavedQuery(id, strings.TrimSpace(body.Title), body.Content)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, q)
+}
+
+func (s *Server) handleDeleteQuery(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.store.DeleteSavedQuery(id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, err := s.store.ListAuditLogs(limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func truncate(s string, max int) string {
+	s = strings.TrimSpace(s)
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max]) + "..."
+}

@@ -1,0 +1,554 @@
+package storage
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+func newID(prefix string) string {
+	buf := make([]byte, 6)
+	_, _ = rand.Read(buf)
+	return fmt.Sprintf("%s_%s", prefix, hex.EncodeToString(buf))
+}
+
+// --- Projects & Environments ---
+
+func (s *Store) ListProjects() ([]Project, error) {
+	rows, err := s.db.Query(`SELECT id, name, description, created_at FROM projects ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Project
+	for rows.Next() {
+		var p Project
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	if out == nil {
+		out = []Project{}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CreateProject(name, description string) (Project, error) {
+	now := time.Now().UTC()
+	p := Project{
+		ID:          newID("proj"),
+		Name:        name,
+		Description: description,
+		CreatedAt:   now,
+	}
+	if _, err := s.db.Exec(
+		`INSERT INTO projects (id, name, description, created_at) VALUES (?, ?, ?, ?)`,
+		p.ID, p.Name, p.Description, p.CreatedAt,
+	); err != nil {
+		return Project{}, err
+	}
+	// Seed standard environments for a new project.
+	defaults := []struct {
+		name, level, color string
+		ro                 bool
+	}{
+		{"Local", "local", "#64748b", false},
+		{"Dev", "dev", "#10b981", false},
+		{"Prod", "prod", "#ef4444", true},
+	}
+	for _, d := range defaults {
+		_, _ = s.CreateEnvironment(p.ID, d.name, d.level, d.color, d.ro)
+	}
+	return p, nil
+}
+
+func (s *Store) ListEnvironments(projectID string) ([]Environment, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if projectID != "" {
+		rows, err = s.db.Query(`SELECT id, project_id, name, level, color, read_only_default, variables_encrypted, created_at FROM environments WHERE project_id = ? ORDER BY created_at ASC`, projectID)
+	} else {
+		rows, err = s.db.Query(`SELECT id, project_id, name, level, color, read_only_default, variables_encrypted, created_at FROM environments ORDER BY created_at ASC`)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Environment
+	for rows.Next() {
+		var e Environment
+		var ro int
+		var encVars []byte
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.Name, &e.Level, &e.Color, &ro, &encVars, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		e.ReadOnlyDefault = ro == 1
+		e.Variables = map[string]string{}
+		if len(encVars) > 0 {
+			_ = s.cipher.DecryptJSON(encVars, &e.Variables)
+		}
+		out = append(out, e)
+	}
+	if out == nil {
+		out = []Environment{}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetEnvironment(id string) (Environment, error) {
+	var e Environment
+	var ro int
+	var encVars []byte
+	err := s.db.QueryRow(
+		`SELECT id, project_id, name, level, color, read_only_default, variables_encrypted, created_at FROM environments WHERE id = ?`,
+		id,
+	).Scan(&e.ID, &e.ProjectID, &e.Name, &e.Level, &e.Color, &ro, &encVars, &e.CreatedAt)
+	if err != nil {
+		return Environment{}, err
+	}
+	e.ReadOnlyDefault = ro == 1
+	e.Variables = map[string]string{}
+	if len(encVars) > 0 {
+		_ = s.cipher.DecryptJSON(encVars, &e.Variables)
+	}
+	return e, nil
+}
+
+func (s *Store) CreateEnvironment(projectID, name, level, color string, readOnly bool) (Environment, error) {
+	now := time.Now().UTC()
+	e := Environment{
+		ID:              newID("env"),
+		ProjectID:       projectID,
+		Name:            name,
+		Level:           level,
+		Color:           color,
+		ReadOnlyDefault: readOnly,
+		Variables:       map[string]string{},
+		CreatedAt:       now,
+	}
+	ro := 0
+	if readOnly {
+		ro = 1
+	}
+	_, err := s.db.Exec(
+		`INSERT INTO environments (id, project_id, name, level, color, read_only_default, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		e.ID, e.ProjectID, e.Name, e.Level, e.Color, ro, e.CreatedAt,
+	)
+	return e, err
+}
+
+func (s *Store) UpdateEnvironmentReadOnly(id string, readOnly bool) error {
+	ro := 0
+	if readOnly {
+		ro = 1
+	}
+	_, err := s.db.Exec(`UPDATE environments SET read_only_default = ? WHERE id = ?`, ro, id)
+	return err
+}
+
+func (s *Store) UpdateEnvironment(id, name, level, color string, readOnly bool) (Environment, error) {
+	ro := 0
+	if readOnly {
+		ro = 1
+	}
+	if _, err := s.db.Exec(
+		`UPDATE environments SET name = ?, level = ?, color = ?, read_only_default = ? WHERE id = ?`,
+		name, level, color, ro, id,
+	); err != nil {
+		return Environment{}, err
+	}
+	return s.GetEnvironment(id)
+}
+
+func (s *Store) CountEnvironments() (int, error) {
+	var count int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM environments`).Scan(&count)
+	return count, err
+}
+
+func (s *Store) DeleteEnvironment(id string) error {
+	_, err := s.db.Exec(`DELETE FROM environments WHERE id = ?`, id)
+	return err
+}
+
+// --- SSH Tunnels ---
+
+func (s *Store) ListTunnels() ([]SSHTunnel, error) {
+	rows, err := s.db.Query(`SELECT id, name, host, port, username, auth_type, jump_tunnel_id, encrypted_secret, created_at, updated_at FROM ssh_tunnels ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []SSHTunnel
+	for rows.Next() {
+		var t SSHTunnel
+		var enc []byte
+		if err := rows.Scan(&t.ID, &t.Name, &t.Host, &t.Port, &t.Username, &t.AuthType, &t.JumpTunnelID, &enc, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		t.HasSecret = len(enc) > 0
+		out = append(out, t)
+	}
+	if out == nil {
+		out = []SSHTunnel{}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetTunnelWithSecret(id string) (SSHTunnel, SSHTunnelSecret, error) {
+	var t SSHTunnel
+	var enc []byte
+	err := s.db.QueryRow(
+		`SELECT id, name, host, port, username, auth_type, jump_tunnel_id, encrypted_secret, created_at, updated_at FROM ssh_tunnels WHERE id = ?`,
+		id,
+	).Scan(&t.ID, &t.Name, &t.Host, &t.Port, &t.Username, &t.AuthType, &t.JumpTunnelID, &enc, &t.CreatedAt, &t.UpdatedAt)
+	if err != nil {
+		return SSHTunnel{}, SSHTunnelSecret{}, err
+	}
+	t.HasSecret = len(enc) > 0
+	var sec SSHTunnelSecret
+	if len(enc) > 0 {
+		if err := s.cipher.DecryptJSON(enc, &sec); err != nil {
+			return SSHTunnel{}, SSHTunnelSecret{}, fmt.Errorf("decrypt tunnel secret: %w", err)
+		}
+	}
+	return t, sec, nil
+}
+
+func (s *Store) CreateTunnel(in SSHTunnelInput) (SSHTunnel, error) {
+	if in.Port <= 0 {
+		in.Port = 22
+	}
+	if in.AuthType == "" {
+		in.AuthType = "password"
+	}
+	now := time.Now().UTC()
+	var enc []byte
+	if in.Password != "" || in.PrivateKey != "" || in.Passphrase != "" {
+		var err error
+		enc, err = s.cipher.EncryptJSON(SSHTunnelSecret{
+			Password:   in.Password,
+			PrivateKey: in.PrivateKey,
+			Passphrase: in.Passphrase,
+		})
+		if err != nil {
+			return SSHTunnel{}, err
+		}
+	}
+	t := SSHTunnel{
+		ID:           newID("tun"),
+		Name:         in.Name,
+		Host:         in.Host,
+		Port:         in.Port,
+		Username:     in.Username,
+		AuthType:     in.AuthType,
+		JumpTunnelID: in.JumpTunnelID,
+		HasSecret:    len(enc) > 0,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	_, err := s.db.Exec(
+		`INSERT INTO ssh_tunnels (id, name, host, port, username, auth_type, jump_tunnel_id, encrypted_secret, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.ID, t.Name, t.Host, t.Port, t.Username, t.AuthType, t.JumpTunnelID, enc, t.CreatedAt, t.UpdatedAt,
+	)
+	return t, err
+}
+
+func (s *Store) UpdateTunnel(id string, in SSHTunnelInput) (SSHTunnel, error) {
+	existing, oldSec, err := s.GetTunnelWithSecret(id)
+	if err != nil {
+		return SSHTunnel{}, err
+	}
+	if in.Port <= 0 {
+		in.Port = 22
+	}
+	sec := oldSec
+	if in.Password != "" {
+		sec.Password = in.Password
+	}
+	if in.PrivateKey != "" {
+		sec.PrivateKey = in.PrivateKey
+	}
+	if in.Passphrase != "" {
+		sec.Passphrase = in.Passphrase
+	}
+	var enc []byte
+	if sec.Password != "" || sec.PrivateKey != "" || sec.Passphrase != "" {
+		enc, err = s.cipher.EncryptJSON(sec)
+		if err != nil {
+			return SSHTunnel{}, err
+		}
+	}
+	now := time.Now().UTC()
+	_, err = s.db.Exec(
+		`UPDATE ssh_tunnels SET name=?, host=?, port=?, username=?, auth_type=?, jump_tunnel_id=?, encrypted_secret=?, updated_at=? WHERE id=?`,
+		in.Name, in.Host, in.Port, in.Username, in.AuthType, in.JumpTunnelID, enc, now, id,
+	)
+	if err != nil {
+		return SSHTunnel{}, err
+	}
+	existing.Name = in.Name
+	existing.Host = in.Host
+	existing.Port = in.Port
+	existing.Username = in.Username
+	existing.AuthType = in.AuthType
+	existing.JumpTunnelID = in.JumpTunnelID
+	existing.HasSecret = len(enc) > 0
+	existing.UpdatedAt = now
+	return existing, nil
+}
+
+func (s *Store) DeleteTunnel(id string) error {
+	_, err := s.db.Exec(`DELETE FROM ssh_tunnels WHERE id = ?`, id)
+	return err
+}
+
+// --- Connections ---
+
+func (s *Store) ListConnections(envID string) ([]Connection, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if envID != "" {
+		rows, err = s.db.Query(`SELECT id, env_id, type, name, tunnel_id, config_json, encrypted_secret, created_at, updated_at FROM connections WHERE env_id = ? ORDER BY created_at ASC`, envID)
+	} else {
+		rows, err = s.db.Query(`SELECT id, env_id, type, name, tunnel_id, config_json, encrypted_secret, created_at, updated_at FROM connections ORDER BY created_at ASC`)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Connection
+	for rows.Next() {
+		var c Connection
+		var cfgRaw string
+		var enc []byte
+		if err := rows.Scan(&c.ID, &c.EnvID, &c.Type, &c.Name, &c.TunnelID, &cfgRaw, &enc, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(cfgRaw), &c.Config)
+		c.HasSecret = len(enc) > 0
+		out = append(out, c)
+	}
+	if out == nil {
+		out = []Connection{}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetConnectionWithSecret(id string) (Connection, ConnectionSecret, error) {
+	var c Connection
+	var cfgRaw string
+	var enc []byte
+	err := s.db.QueryRow(
+		`SELECT id, env_id, type, name, tunnel_id, config_json, encrypted_secret, created_at, updated_at FROM connections WHERE id = ?`,
+		id,
+	).Scan(&c.ID, &c.EnvID, &c.Type, &c.Name, &c.TunnelID, &cfgRaw, &enc, &c.CreatedAt, &c.UpdatedAt)
+	if err != nil {
+		return Connection{}, ConnectionSecret{}, err
+	}
+	_ = json.Unmarshal([]byte(cfgRaw), &c.Config)
+	c.HasSecret = len(enc) > 0
+	var sec ConnectionSecret
+	if len(enc) > 0 {
+		if err := s.cipher.DecryptJSON(enc, &sec); err != nil {
+			return Connection{}, ConnectionSecret{}, fmt.Errorf("decrypt connection secret: %w", err)
+		}
+	}
+	return c, sec, nil
+}
+
+func (s *Store) CreateConnection(in ConnectionInput) (Connection, error) {
+	if in.EnvID == "" {
+		return Connection{}, errors.New("env_id is required")
+	}
+	now := time.Now().UTC()
+	cfgBytes, err := json.Marshal(in.Config)
+	if err != nil {
+		return Connection{}, err
+	}
+	var enc []byte
+	if in.Password != "" || in.Token != "" {
+		enc, err = s.cipher.EncryptJSON(ConnectionSecret{
+			Password: in.Password,
+			Token:    in.Token,
+		})
+		if err != nil {
+			return Connection{}, err
+		}
+	}
+	c := Connection{
+		ID:        newID("conn"),
+		EnvID:     in.EnvID,
+		Type:      in.Type,
+		Name:      in.Name,
+		TunnelID:  in.TunnelID,
+		Config:    in.Config,
+		HasSecret: len(enc) > 0,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	_, err = s.db.Exec(
+		`INSERT INTO connections (id, env_id, type, name, tunnel_id, config_json, encrypted_secret, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.EnvID, c.Type, c.Name, c.TunnelID, string(cfgBytes), enc, c.CreatedAt, c.UpdatedAt,
+	)
+	return c, err
+}
+
+func (s *Store) UpdateConnection(id string, in ConnectionInput) (Connection, error) {
+	existing, oldSec, err := s.GetConnectionWithSecret(id)
+	if err != nil {
+		return Connection{}, err
+	}
+	cfgBytes, err := json.Marshal(in.Config)
+	if err != nil {
+		return Connection{}, err
+	}
+	sec := oldSec
+	if in.Password != "" {
+		sec.Password = in.Password
+	}
+	if in.Token != "" {
+		sec.Token = in.Token
+	}
+	var enc []byte
+	if sec.Password != "" || sec.Token != "" {
+		enc, err = s.cipher.EncryptJSON(sec)
+		if err != nil {
+			return Connection{}, err
+		}
+	}
+	now := time.Now().UTC()
+	envID := in.EnvID
+	if envID == "" {
+		envID = existing.EnvID
+	}
+	_, err = s.db.Exec(
+		`UPDATE connections SET env_id=?, type=?, name=?, tunnel_id=?, config_json=?, encrypted_secret=?, updated_at=? WHERE id=?`,
+		envID, in.Type, in.Name, in.TunnelID, string(cfgBytes), enc, now, id,
+	)
+	if err != nil {
+		return Connection{}, err
+	}
+	existing.EnvID = envID
+	existing.Type = in.Type
+	existing.Name = in.Name
+	existing.TunnelID = in.TunnelID
+	existing.Config = in.Config
+	existing.HasSecret = len(enc) > 0
+	existing.UpdatedAt = now
+	return existing, nil
+}
+
+func (s *Store) DeleteConnection(id string) error {
+	_, err := s.db.Exec(`DELETE FROM connections WHERE id = ?`, id)
+	return err
+}
+
+// --- Saved Queries & Audit Logs ---
+
+func (s *Store) ListSavedQueries(connectionID string) ([]SavedQuery, error) {
+	rows, err := s.db.Query(`SELECT id, connection_id, title, kind, content, updated_at FROM saved_queries WHERE connection_id = ? ORDER BY updated_at DESC`, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SavedQuery
+	for rows.Next() {
+		var q SavedQuery
+		if err := rows.Scan(&q.ID, &q.ConnectionID, &q.Title, &q.Kind, &q.Content, &q.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, q)
+	}
+	if out == nil {
+		out = []SavedQuery{}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SaveQuery(connectionID, title, kind, content string) (SavedQuery, error) {
+	now := time.Now().UTC()
+	q := SavedQuery{
+		ID:           newID("qry"),
+		ConnectionID: connectionID,
+		Title:        title,
+		Kind:         kind,
+		Content:      content,
+		UpdatedAt:    now,
+	}
+	_, err := s.db.Exec(
+		`INSERT INTO saved_queries (id, connection_id, title, kind, content, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		q.ID, q.ConnectionID, q.Title, q.Kind, q.Content, q.UpdatedAt,
+	)
+	return q, err
+}
+
+func (s *Store) UpdateSavedQuery(id, title, content string) (SavedQuery, error) {
+	now := time.Now().UTC()
+	if _, err := s.db.Exec(
+		`UPDATE saved_queries SET title = ?, content = ?, updated_at = ? WHERE id = ?`,
+		title, content, now, id,
+	); err != nil {
+		return SavedQuery{}, err
+	}
+	var q SavedQuery
+	err := s.db.QueryRow(
+		`SELECT id, connection_id, title, kind, content, updated_at FROM saved_queries WHERE id = ?`,
+		id,
+	).Scan(&q.ID, &q.ConnectionID, &q.Title, &q.Kind, &q.Content, &q.UpdatedAt)
+	return q, err
+}
+
+func (s *Store) DeleteSavedQuery(id string) error {
+	_, err := s.db.Exec(`DELETE FROM saved_queries WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) AppendAudit(entry AuditLog) {
+	if entry.ID == "" {
+		entry.ID = newID("aud")
+	}
+	if entry.CreatedAt.IsZero() {
+		entry.CreatedAt = time.Now().UTC()
+	}
+	_, _ = s.db.Exec(
+		`INSERT INTO audit_logs (id, env_id, connection_id, module, action, summary, status, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		entry.ID, entry.EnvID, entry.ConnectionID, entry.Module, entry.Action, entry.Summary, entry.Status, entry.DurationMs, entry.CreatedAt,
+	)
+}
+
+func (s *Store) ListAuditLogs(limit int) ([]AuditLog, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`SELECT id, env_id, connection_id, module, action, summary, status, duration_ms, created_at FROM audit_logs ORDER BY created_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AuditLog
+	for rows.Next() {
+		var a AuditLog
+		if err := rows.Scan(&a.ID, &a.EnvID, &a.ConnectionID, &a.Module, &a.Action, &a.Summary, &a.Status, &a.DurationMs, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	if out == nil {
+		out = []AuditLog{}
+	}
+	return out, rows.Err()
+}

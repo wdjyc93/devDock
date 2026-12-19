@@ -1,0 +1,26 @@
+# Build artifacts
+bin/
+web/dist/
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+
+# Dependencies
+web/node_modules/
+
+# TypeScript incremental cache
+*.tsbuildinfo
+
+# Local data & secrets
+.devdock/
+*.db
+*.db-wal
+*.db-shm
+master.key
+.env
+.env.*
+
+# OS / Editor / Logs
+.DS_Store
+*.log
+.idea/
+.vscode/

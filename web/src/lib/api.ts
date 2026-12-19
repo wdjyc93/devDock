@@ -1,0 +1,252 @@
+import type {
+  AuditLog,
+  BootstrapPayload,
+  Connection,
+  ConnectionConfig,
+  ConnectionType,
+  Environment,
+  GuardDecision,
+  Project,
+  RedisInfoSummary,
+  RedisKeyDetail,
+  RedisScanResult,
+  SQLColumnInfo,
+  SQLExecResult,
+  SQLRoutineInfo,
+  SQLTableInfo,
+  SQLTableSchema,
+  SSHTunnel,
+  SavedQuery,
+  TunnelStatus,
+} from '@/types';
+
+export class ApiError extends Error {
+  status: number;
+  guard?: GuardDecision;
+
+  constructor(message: string, status: number, guard?: GuardDecision) {
+    super(message);
+    this.status = status;
+    this.guard = guard;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+    ...init,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(data.error || `请求失败 (${res.status})`, res.status, data.guard);
+  }
+  return data as T;
+}
+
+export const api = {
+  bootstrap: () => request<BootstrapPayload>('/api/v1/bootstrap'),
+
+  createProject: (name: string, description = '') =>
+    request<Project>('/api/v1/projects', {
+      method: 'POST',
+      body: JSON.stringify({ name, description }),
+    }),
+
+  createEnvironment: (payload: {
+    project_id: string;
+    name: string;
+    level: string;
+    color: string;
+    read_only_default: boolean;
+  }) =>
+    request<Environment>('/api/v1/environments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateEnvironment: (
+    envId: string,
+    payload: {
+      name: string;
+      level: string;
+      color: string;
+      read_only_default: boolean;
+    }
+  ) =>
+    request<Environment>(`/api/v1/environments/${envId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteEnvironment: (envId: string) =>
+    request<{ ok: boolean }>(`/api/v1/environments/${envId}`, {
+      method: 'DELETE',
+    }),
+
+  toggleEnvReadOnly: (envId: string, readOnly: boolean) =>
+    request<{ ok: boolean; read_only: boolean }>(`/api/v1/environments/${envId}/readonly`, {
+      method: 'PATCH',
+      body: JSON.stringify({ read_only: readOnly }),
+    }),
+
+  // Tunnels
+  listTunnels: () => request<SSHTunnel[]>('/api/v1/tunnels'),
+  tunnelStatus: () => request<TunnelStatus[]>('/api/v1/tunnels/status'),
+  createTunnel: (payload: Record<string, unknown>) =>
+    request<SSHTunnel>('/api/v1/tunnels', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteTunnel: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/tunnels/${id}`, { method: 'DELETE' }),
+  testTunnel: (payload: Record<string, unknown>) =>
+    request<{ ok: boolean; latency_ms?: number; version?: string; message?: string }>(
+      '/api/v1/tunnels/test',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  // Connections
+  createConnection: (payload: {
+    env_id: string;
+    type: ConnectionType;
+    name: string;
+    tunnel_id?: string;
+    config: ConnectionConfig;
+    password?: string;
+    token?: string;
+  }) =>
+    request<Connection>('/api/v1/connections', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateConnection: (
+    id: string,
+    payload: {
+      env_id: string;
+      type: ConnectionType;
+      name: string;
+      tunnel_id?: string;
+      config: ConnectionConfig;
+      password?: string;
+      token?: string;
+    }
+  ) =>
+    request<Connection>(`/api/v1/connections/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteConnection: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/connections/${id}`, { method: 'DELETE' }),
+
+  testSavedConnection: (id: string) =>
+    request<{ ok: boolean; latency_ms?: number; version?: string; message?: string }>(
+      `/api/v1/connections/${id}/test`,
+      { method: 'POST' }
+    ),
+
+  testRawConnection: (payload: Record<string, unknown>) =>
+    request<{ ok: boolean; latency_ms?: number; version?: string; message?: string }>(
+      '/api/v1/connections/test',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  // SQL
+  sqlDatabases: (connId: string) =>
+    request<{ databases: string[] }>(`/api/v1/sql/${connId}/databases`),
+
+  sqlTables: (connId: string, database = '') =>
+    request<{ tables: SQLTableInfo[] }>(
+      `/api/v1/sql/${connId}/tables?database=${encodeURIComponent(database)}`
+    ),
+
+  sqlColumns: (connId: string, database = '') =>
+    request<{ columns: Record<string, SQLColumnInfo[]> }>(
+      `/api/v1/sql/${connId}/columns?database=${encodeURIComponent(database)}`
+    ),
+
+  sqlRoutines: (connId: string, database = '') =>
+    request<{ routines: SQLRoutineInfo[] }>(
+      `/api/v1/sql/${connId}/routines?database=${encodeURIComponent(database)}`
+    ),
+
+  // Saved Queries
+  listQueries: (connId: string) =>
+    request<SavedQuery[]>(`/api/v1/queries?connection_id=${encodeURIComponent(connId)}`),
+
+  saveQuery: (payload: { connection_id: string; title: string; kind: string; content: string }) =>
+    request<SavedQuery>('/api/v1/queries', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateQuery: (id: string, payload: { title: string; content: string }) =>
+    request<SavedQuery>(`/api/v1/queries/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteQuery: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/queries/${id}`, { method: 'DELETE' }),
+
+  sqlSchema: (connId: string, database: string, table: string) =>
+    request<SQLTableSchema>(
+      `/api/v1/sql/${connId}/schema?database=${encodeURIComponent(database)}&table=${encodeURIComponent(table)}`
+    ),
+
+  sqlExecute: (
+    connId: string,
+    payload: { database?: string; sql: string; confirmed?: boolean; limit?: number }
+  ) =>
+    request<SQLExecResult>(`/api/v1/sql/${connId}/execute`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Redis
+  redisInfo: (connId: string, db = 0) =>
+    request<RedisInfoSummary>(`/api/v1/redis/${connId}/info?db=${db}`),
+
+  redisScanKeys: (connId: string, db = 0, pattern = '*', cursor = 0, count = 200) =>
+    request<RedisScanResult>(
+      `/api/v1/redis/${connId}/keys?db=${db}&pattern=${encodeURIComponent(pattern)}&cursor=${cursor}&count=${count}`
+    ),
+
+  redisGetKey: (connId: string, db: number, key: string) =>
+    request<RedisKeyDetail>(
+      `/api/v1/redis/${connId}/key?db=${db}&key=${encodeURIComponent(key)}`
+    ),
+
+  redisSetKey: (connId: string, payload: Record<string, unknown>) =>
+    request<{ ok: boolean }>(`/api/v1/redis/${connId}/key`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  redisDeleteKey: (connId: string, db: number, key: string, confirmed = false) =>
+    request<{ ok: boolean }>(
+      `/api/v1/redis/${connId}/key?db=${db}&key=${encodeURIComponent(key)}&confirmed=${confirmed}`,
+      { method: 'DELETE' }
+    ),
+
+  redisUpdateTTL: (connId: string, payload: { db: number; key: string; ttl: number; confirmed?: boolean }) =>
+    request<{ ok: boolean }>(`/api/v1/redis/${connId}/ttl`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  redisCommand: (connId: string, payload: { db: number; command: string; confirmed?: boolean }) =>
+    request<{ output: string; duration_ms: number }>(`/api/v1/redis/${connId}/command`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Audit
+  listAudit: (limit = 80) => request<AuditLog[]>(`/api/v1/audit?limit=${limit}`),
+};

@@ -1,0 +1,115 @@
+package storage
+
+import "time"
+
+type Project struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type Environment struct {
+	ID              string            `json:"id"`
+	ProjectID       string            `json:"project_id"`
+	Name            string            `json:"name"`
+	Level           string            `json:"level"` // local | dev | test | staging | prod
+	Color           string            `json:"color"`
+	ReadOnlyDefault bool              `json:"read_only_default"`
+	Variables       map[string]string `json:"variables"`
+	CreatedAt       time.Time         `json:"created_at"`
+}
+
+type SSHTunnel struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Host         string    `json:"host"`
+	Port         int       `json:"port"`
+	Username     string    `json:"username"`
+	AuthType     string    `json:"auth_type"` // password | key
+	JumpTunnelID string    `json:"jump_tunnel_id,omitempty"`
+	HasSecret    bool      `json:"has_secret"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type SSHTunnelSecret struct {
+	Password   string `json:"password,omitempty"`
+	PrivateKey string `json:"private_key,omitempty"`
+	Passphrase string `json:"passphrase,omitempty"`
+}
+
+type SSHTunnelInput struct {
+	Name         string `json:"name"`
+	Host         string `json:"host"`
+	Port         int    `json:"port"`
+	Username     string `json:"username"`
+	AuthType     string `json:"auth_type"`
+	JumpTunnelID string `json:"jump_tunnel_id"`
+	Password     string `json:"password"`
+	PrivateKey   string `json:"private_key"`
+	Passphrase   string `json:"passphrase"`
+}
+
+// ConnectionConfig holds non-secret connection parameters serialized to JSON.
+type ConnectionConfig struct {
+	Host     string `json:"host,omitempty"`
+	Port     int    `json:"port,omitempty"`
+	Username string `json:"username,omitempty"`
+	Database string `json:"database,omitempty"` // MySQL DB name or Redis DB index
+	FilePath string `json:"file_path,omitempty"`
+	SSLMode  string `json:"ssl_mode,omitempty"`
+	TLS        bool   `json:"tls,omitempty"`
+	Sentinel   bool   `json:"sentinel,omitempty"`
+	MasterName string `json:"master_name,omitempty"`
+	ReadOnly   bool   `json:"read_only,omitempty"`
+	Notes      string `json:"notes,omitempty"`
+}
+
+type ConnectionSecret struct {
+	Password string `json:"password,omitempty"`
+	Token    string `json:"token,omitempty"`
+}
+
+type Connection struct {
+	ID        string           `json:"id"`
+	EnvID     string           `json:"env_id"`
+	Type      string           `json:"type"` // mysql | redis | es | ssh | kafka | rabbitmq
+	Name      string           `json:"name"`
+	TunnelID  string           `json:"tunnel_id,omitempty"`
+	Config    ConnectionConfig `json:"config"`
+	HasSecret bool             `json:"has_secret"`
+	CreatedAt time.Time        `json:"created_at"`
+	UpdatedAt time.Time        `json:"updated_at"`
+}
+
+type ConnectionInput struct {
+	EnvID    string           `json:"env_id"`
+	Type     string           `json:"type"`
+	Name     string           `json:"name"`
+	TunnelID string           `json:"tunnel_id"`
+	Config   ConnectionConfig `json:"config"`
+	Password string           `json:"password"`
+	Token    string           `json:"token"`
+}
+
+type SavedQuery struct {
+	ID           string    `json:"id"`
+	ConnectionID string    `json:"connection_id"`
+	Title        string    `json:"title"`
+	Kind         string    `json:"kind"` // sql | redis | es_dsl | snippet
+	Content      string    `json:"content"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type AuditLog struct {
+	ID           string    `json:"id"`
+	EnvID        string    `json:"env_id"`
+	ConnectionID string    `json:"connection_id"`
+	Module       string    `json:"module"`
+	Action       string    `json:"action"`
+	Summary      string    `json:"summary"`
+	Status       string    `json:"status"` // ok | blocked | error
+	DurationMs   int64     `json:"duration_ms"`
+	CreatedAt    time.Time `json:"created_at"`
+}

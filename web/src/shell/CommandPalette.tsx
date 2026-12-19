@@ -1,0 +1,331 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Database,
+  History,
+  Lock,
+  Moon,
+  Plus,
+  Search,
+  Shield,
+  Wrench,
+  Zap,
+} from 'lucide-react';
+import type { Connection, Environment } from '@/types';
+import { useWorkspaceStore } from '@/stores/workspace';
+import { DEVTOOLS_CATALOG } from '@/modules/devtools/catalog';
+
+interface CommandPaletteProps {
+  connections: Connection[];
+  environments: Environment[];
+  activeEnv?: Environment;
+  onToggleReadOnly: (env: Environment) => void;
+}
+
+interface CommandItem {
+  id: string;
+  group: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  icon: 'sql' | 'redis' | 'tool' | 'env' | 'action';
+  run: (split: boolean) => void;
+}
+
+export const CommandPalette: React.FC<CommandPaletteProps> = ({
+  connections,
+  environments,
+  activeEnv,
+  onToggleReadOnly,
+}) => {
+  const {
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    openTab,
+    setActiveEnv,
+    setActiveProject,
+    toggleTheme,
+    openNewConnectionModal,
+    sendToDevTool,
+  } = useWorkspaceStore();
+
+  const [query, setQuery] = useState('');
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen(!commandPaletteOpen);
+      } else if (e.key === 'Escape' && commandPaletteOpen) {
+        setCommandPaletteOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [commandPaletteOpen, setCommandPaletteOpen]);
+
+  useEffect(() => {
+    if (commandPaletteOpen) {
+      setQuery('');
+      setSelectedIdx(0);
+      setTimeout(() => inputRef.current?.focus(), 10);
+    }
+  }, [commandPaletteOpen]);
+
+  const envMap = useMemo(() => {
+    const m = new Map<string, Environment>();
+    environments.forEach((e) => m.set(e.id, e));
+    return m;
+  }, [environments]);
+
+  const items = useMemo<CommandItem[]>(() => {
+    const list: CommandItem[] = [];
+
+    // Connections across all environments
+    connections.forEach((c) => {
+      const env = envMap.get(c.env_id);
+      const isRedis = c.type === 'redis';
+      list.push({
+        id: `conn-${c.id}`,
+        group: '数据源连接',
+        title: c.name,
+        subtitle: `${c.type.toUpperCase()} · ${c.config.host || '127.0.0.1'}`,
+        badge: env?.name,
+        icon: isRedis ? 'redis' : 'sql',
+        run: (split) => {
+          if (env) {
+            setActiveProject(env.project_id);
+            setActiveEnv(env.id);
+          }
+          openTab(
+            {
+              id: `${isRedis ? 'redis' : 'sql'}-${c.id}`,
+              title: c.name,
+              kind: isRedis ? 'redis' : 'sql',
+              connectionId: c.id,
+            },
+            split
+          );
+        },
+      });
+    });
+
+    // DevTools
+    DEVTOOLS_CATALOG.forEach((tool) => {
+      list.push({
+        id: `tool-${tool.id}`,
+        group: '开发小工具箱',
+        title: tool.name,
+        subtitle: tool.description,
+        badge: tool.category,
+        icon: 'tool',
+        run: (split) => sendToDevTool(tool.id, '', split),
+      });
+    });
+
+    // Environments
+    environments.forEach((env) => {
+      list.push({
+        id: `env-${env.id}`,
+        group: '切换环境',
+        title: `切换到 ${env.name}`,
+        subtitle: env.read_only_default ? '默认只读保护' : '读写模式',
+        badge: env.level.toUpperCase(),
+        icon: 'env',
+        run: () => {
+          setActiveProject(env.project_id);
+          setActiveEnv(env.id);
+        },
+      });
+    });
+
+    // Quick workspace actions
+    list.push(
+      {
+        id: 'act-new-conn',
+        group: '快捷操作',
+        title: '新建数据源连接',
+        subtitle: '配置 MySQL / Redis',
+        icon: 'action',
+        run: () => openNewConnectionModal(null),
+      },
+      {
+        id: 'act-tunnels',
+        group: '快捷操作',
+        title: '打开跳板机与钥匙串管理',
+        subtitle: '配置可复用的 SSH 隧道池',
+        icon: 'action',
+        run: (split) => openTab({ id: 'tab-tunnels', title: '跳板机与钥匙串', kind: 'tunnels' }, split),
+      },
+      {
+        id: 'act-audit',
+        group: '快捷操作',
+        title: '查看安全审计日志',
+        subtitle: '检查最近执行的 SQL 与 Redis 操作记录',
+        icon: 'action',
+        run: (split) => openTab({ id: 'tab-audit', title: '安全审计日志', kind: 'audit' }, split),
+      },
+      {
+        id: 'act-theme',
+        group: '快捷操作',
+        title: '切换暗色 / 浅色主题',
+        icon: 'action',
+        run: () => toggleTheme(),
+      }
+    );
+
+    if (activeEnv) {
+      list.push({
+        id: 'act-ro',
+        group: '快捷操作',
+        title: activeEnv.read_only_default ? '解除当前环境只读锁' : '锁定当前环境为只读模式',
+        subtitle: activeEnv.name,
+        icon: 'action',
+        run: () => onToggleReadOnly(activeEnv),
+      });
+    }
+
+    const q = query.trim().toLowerCase();
+    if (!q) return list.slice(0, 18);
+    return list
+      .filter(
+        (item) =>
+          item.title.toLowerCase().includes(q) ||
+          (item.subtitle || '').toLowerCase().includes(q) ||
+          (item.badge || '').toLowerCase().includes(q) ||
+          item.group.toLowerCase().includes(q)
+      )
+      .slice(0, 20);
+  }, [
+    connections,
+    environments,
+    envMap,
+    activeEnv,
+    query,
+    openTab,
+    setActiveEnv,
+    setActiveProject,
+    toggleTheme,
+    openNewConnectionModal,
+    sendToDevTool,
+    onToggleReadOnly,
+  ]);
+
+  if (!commandPaletteOpen) return null;
+
+  const execute = (item: CommandItem, split: boolean) => {
+    setCommandPaletteOpen(false);
+    item.run(split);
+  };
+
+  const renderIcon = (kind: CommandItem['icon']) => {
+    switch (kind) {
+      case 'sql':
+        return <Database className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />;
+      case 'redis':
+        return <Zap className="h-4 w-4 text-[var(--danger)]" strokeWidth={1.75} />;
+      case 'tool':
+        return <Wrench className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.75} />;
+      case 'env':
+        return <Lock className="h-4 w-4 text-[var(--warning)]" strokeWidth={1.75} />;
+      default:
+        return <Plus className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.75} />;
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 pt-[12vh] px-4"
+      onClick={() => setCommandPaletteOpen(false)}
+    >
+      <div
+        className="w-full max-w-xl overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
+          <Search className="h-4 w-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.8} />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedIdx(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setSelectedIdx((i) => Math.min(i + 1, Math.max(items.length - 1, 0)));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setSelectedIdx((i) => Math.max(i - 1, 0));
+              } else if (e.key === 'Enter' && items[selectedIdx]) {
+                e.preventDefault();
+                execute(items[selectedIdx], e.shiftKey);
+              }
+            }}
+            placeholder="输入连接名、小工具名、环境名或操作..."
+            className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+          />
+          <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-muted)]">
+            ESC
+          </kbd>
+        </div>
+
+        <div className="max-h-80 overflow-y-auto p-1.5">
+          {items.length === 0 ? (
+            <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+              没有匹配的结果
+            </div>
+          ) : (
+            items.map((item, idx) => (
+              <button
+                key={item.id}
+                type="button"
+                onMouseEnter={() => setSelectedIdx(idx)}
+                onClick={(e) => execute(item, e.shiftKey)}
+                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition-colors ${
+                  idx === selectedIdx
+                    ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {renderIcon(item.icon)}
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                      {item.title}
+                    </div>
+                    {item.subtitle && (
+                      <div className="text-[11px] text-[var(--text-muted)] truncate">
+                        {item.subtitle}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0 pl-2">
+                  {item.badge && (
+                    <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                      {item.badge}
+                    </span>
+                  )}
+                  <span className="text-[10px] text-[var(--text-muted)]">{item.group}</span>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3.5 py-1.5 text-[11px] text-[var(--text-muted)]">
+          <span>↑↓ 选择 · Enter 打开 · Shift+Enter 在右侧分屏打开</span>
+          <span className="inline-flex items-center gap-2">
+            <Shield className="h-3 w-3" />
+            <History className="h-3 w-3" />
+            <Moon className="h-3 w-3" />
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};

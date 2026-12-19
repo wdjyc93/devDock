@@ -1,0 +1,412 @@
+import React, { useEffect, useState } from 'react';
+import { Activity, Shield, X } from 'lucide-react';
+import type { Connection, ConnectionType, Environment, SSHTunnel } from '@/types';
+import { api } from '@/lib/api';
+import { useWorkspaceStore } from '@/stores/workspace';
+
+interface ConnectionModalProps {
+  environments: Environment[];
+  tunnels: SSHTunnel[];
+  connections: Connection[];
+  onSaved: () => void;
+}
+
+const DEFAULT_PORTS: Record<string, number> = {
+  mysql: 3306,
+  redis: 6379,
+};
+
+export const ConnectionModal: React.FC<ConnectionModalProps> = ({
+  environments,
+  tunnels,
+  connections,
+  onSaved,
+}) => {
+  const {
+    newConnectionModalOpen,
+    editingConnectionId,
+    activeEnvId,
+    closeNewConnectionModal,
+    pushToast,
+  } = useWorkspaceStore();
+
+  const [type, setType] = useState<ConnectionType>('mysql');
+  const [envId, setEnvId] = useState(activeEnvId);
+  const [name, setName] = useState('');
+  const [host, setHost] = useState('127.0.0.1');
+  const [port, setPort] = useState('3306');
+  const [username, setUsername] = useState('root');
+  const [password, setPassword] = useState('');
+  const [database, setDatabase] = useState('');
+  const [sentinel, setSentinel] = useState(false);
+  const [masterName, setMasterName] = useState('');
+  const [tunnelId, setTunnelId] = useState('');
+  const [readOnly, setReadOnly] = useState(false);
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!newConnectionModalOpen) return;
+    setTestMsg(null);
+    const existing = editingConnectionId
+      ? connections.find((c) => c.id === editingConnectionId)
+      : undefined;
+    if (existing) {
+      const normalizedType: ConnectionType = existing.type === 'redis' ? 'redis' : 'mysql';
+      setType(normalizedType);
+      setEnvId(existing.env_id);
+      setName(existing.name);
+      setHost(existing.config.host || '127.0.0.1');
+      setPort(String(existing.config.port || DEFAULT_PORTS[normalizedType] || 3306));
+      setUsername(existing.config.username || '');
+      setPassword('');
+      setDatabase(existing.config.database || '');
+      setSentinel(Boolean(existing.config.sentinel));
+      setMasterName(existing.config.master_name || '');
+      setTunnelId(existing.tunnel_id || '');
+      setReadOnly(Boolean(existing.config.read_only));
+      setNotes(existing.config.notes || '');
+    } else {
+      setType('mysql');
+      setEnvId(activeEnvId || environments[0]?.id || '');
+      setName('');
+      setHost('127.0.0.1');
+      setPort('3306');
+      setUsername('root');
+      setPassword('');
+      setDatabase('');
+      setSentinel(false);
+      setMasterName('');
+      setTunnelId('');
+      setReadOnly(false);
+      setNotes('');
+    }
+  }, [newConnectionModalOpen, editingConnectionId, connections, activeEnvId, environments]);
+
+  if (!newConnectionModalOpen) return null;
+
+  const buildPayload = () => ({
+    env_id: envId,
+    type,
+    name: name.trim() || `${type.toUpperCase()} (${host})`,
+    tunnel_id: tunnelId,
+    password,
+    config: {
+      host: host.trim(),
+      port: Number(port) || DEFAULT_PORTS[type],
+      username: username.trim(),
+      database: database.trim(),
+      sentinel: type === 'redis' ? sentinel : undefined,
+      master_name: type === 'redis' && sentinel ? masterName.trim() : undefined,
+      read_only: readOnly,
+      notes: notes.trim(),
+    },
+  });
+
+  const handleTest = async () => {
+    setTesting(true);
+    setTestMsg(null);
+    try {
+      const res = await api.testRawConnection(buildPayload());
+      if (res.ok) {
+        setTestMsg({ ok: true, text: `连接成功 · ${res.latency_ms}ms · ${res.version || ''}` });
+      } else {
+        setTestMsg({ ok: false, text: res.message || '连接失败' });
+      }
+    } catch (e) {
+      setTestMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const payload = buildPayload();
+      if (editingConnectionId) {
+        await api.updateConnection(editingConnectionId, payload);
+        pushToast({ kind: 'success', title: `已更新连接：${payload.name}` });
+      } else {
+        await api.createConnection(payload);
+        pushToast({ kind: 'success', title: `已创建连接：${payload.name}` });
+      }
+      onSaved();
+      closeNewConnectionModal();
+    } catch (err) {
+      pushToast({ kind: 'error', title: '保存失败', detail: (err as Error).message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <form
+        autoComplete="off"
+        onSubmit={handleSubmit}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-lg overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
+          <h2 className="text-sm font-semibold">
+            {editingConnectionId ? '编辑数据源连接' : '新建数据源连接'}
+          </h2>
+          <button
+            type="button"
+            onClick={closeNewConnectionModal}
+            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="max-h-[72vh] overflow-y-auto p-4 space-y-3">
+          {/* Type selector */}
+          <div className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                ['mysql', 'MySQL'],
+                ['redis', 'Redis'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => {
+                  setType(k);
+                  if (DEFAULT_PORTS[k]) setPort(String(DEFAULT_PORTS[k]));
+                  if (k === 'mysql' && username === '') setUsername('root');
+                  if (k === 'redis' && username === 'root') setUsername('');
+                }}
+                className={`h-8 rounded-md border text-xs font-medium transition-colors ${
+                  type === k
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-[11px] text-[var(--text-muted)]">连接名称 *</label>
+              <input
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="例如：订单主库 / 缓存集群"
+                className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 text-xs outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-[var(--text-muted)]">所属环境 *</label>
+              <select
+                value={envId}
+                onChange={(e) => setEnvId(e.target.value)}
+                className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-xs outline-none focus:border-[var(--accent)]"
+              >
+                {environments.map((env) => (
+                  <option key={env.id} value={env.id}>
+                    {env.name} ({env.level.toUpperCase()})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div className="col-span-2">
+              <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                {type === 'redis' && sentinel
+                  ? '哨兵地址（多个用逗号分隔）'
+                  : '主机地址'}
+              </label>
+              <input
+                value={host}
+                onChange={(e) => setHost(e.target.value)}
+                placeholder={
+                  type === 'redis' && sentinel
+                    ? '10.0.0.10 或 host1:26380,host2:26380'
+                    : '127.0.0.1'
+                }
+                className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-[var(--text-muted)]">端口</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={port}
+                placeholder={String(DEFAULT_PORTS[type] || 3306)}
+                onChange={(e) => setPort(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                {type === 'redis' ? 'ACL 用户名 (可选)' : '用户名'}
+              </label>
+              <input
+                name="devdock-conn-user"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                spellCheck={false}
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                密码（AES-256 加密存储）
+              </label>
+              <input
+                type="password"
+                name="devdock-conn-pass"
+                autoComplete="new-password"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={editingConnectionId ? '留空保持原密码' : '无密码可留空'}
+                className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                {type === 'redis' ? '默认 DB 编号 (0-15)' : '默认数据库名 (可选)'}
+              </label>
+              <input
+                value={database}
+                onChange={(e) => setDatabase(e.target.value)}
+                placeholder={type === 'redis' ? '0' : '例如 app_db'}
+                className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                <Shield className="h-3 w-3 text-[var(--success)]" />
+                复用 SSH 跳板机隧道
+              </label>
+              <select
+                value={tunnelId}
+                onChange={(e) => setTunnelId(e.target.value)}
+                className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-xs outline-none focus:border-[var(--accent)]"
+              >
+                <option value="">直连（不走跳板机）</option>
+                {tunnels.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({t.username}@{t.host})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {type === 'redis' && (
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 space-y-2">
+              <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={sentinel}
+                  onChange={(e) => setSentinel(e.target.checked)}
+                  className="rounded accent-[var(--accent)]"
+                />
+                启用哨兵模式（Redis Sentinel，自动发现 Master）
+              </label>
+              {sentinel && (
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                    Master 名称（可选，留空自动从哨兵获取）
+                  </label>
+                  <input
+                    autoComplete="off"
+                    value={masterName}
+                    onChange={(e) => setMasterName(e.target.value)}
+                    placeholder="例如 mymaster（留空自动发现）"
+                    className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1 block text-[11px] text-[var(--text-muted)]">备注</label>
+            <input
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="用途说明（可选）"
+              className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 text-xs outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={readOnly}
+              onChange={(e) => setReadOnly(e.target.checked)}
+              className="rounded accent-[var(--accent)]"
+            />
+            强制此连接为只读模式（即使非生产环境也禁止写入）
+          </label>
+
+          {testMsg && (
+            <div
+              className={`rounded-md border px-3 py-2 text-xs ${
+                testMsg.ok
+                  ? 'border-[var(--success)]/35 bg-[var(--success-soft)] text-[var(--success)]'
+                  : 'border-[var(--danger)]/35 bg-[var(--danger-soft)] text-[var(--danger)]'
+              }`}
+            >
+              {testMsg.text}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2.5">
+          <button
+            type="button"
+            disabled={testing}
+            onClick={handleTest}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            <Activity className="h-3.5 w-3.5" />
+            {testing ? '测试中...' : '测试连接'}
+          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={closeNewConnectionModal}
+              className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="h-8 rounded-md bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            >
+              {saving ? '保存中...' : '保存连接'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+};
