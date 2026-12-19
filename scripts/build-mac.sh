@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="DevDock"
-APP_VERSION="0.1.1"
+APP_VERSION="0.1.2"
 BUNDLE_ID="com.devdock.desktop"
 ARCH="$(uname -m)"
 OUT_DIR="${ROOT_DIR}/bin"

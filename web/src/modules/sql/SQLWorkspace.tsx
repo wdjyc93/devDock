@@ -418,6 +418,19 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       ),
     [savedQueries, normalizedFilter]
   );
+  const hasActiveDBMatches =
+    tableItems.length > 0 ||
+    viewItems.length > 0 ||
+    routineItems.length > 0 ||
+    queryItems.length > 0;
+  const visibleDatabases = useMemo(() => {
+    if (!normalizedFilter) return sortedDatabases;
+    return sortedDatabases.filter(
+      (d) =>
+        d.toLowerCase().includes(normalizedFilter) ||
+        (d === activeDB && hasActiveDBMatches)
+    );
+  }, [sortedDatabases, normalizedFilter, activeDB, hasActiveDBMatches]);
 
   const handleSelectDB = async (db: string) => {
     setActiveDB(db);
@@ -743,7 +756,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               type="text"
               value={treeFilter}
               onChange={(e) => setTreeFilter(e.target.value)}
-              placeholder="筛选表/视图/函数/查询"
+              placeholder="筛选库/表/视图/函数/查询"
               className="w-full bg-transparent text-[11px] outline-none placeholder:text-[var(--text-muted)]"
             />
           </div>
@@ -757,25 +770,56 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           </button>
         </div>
 
-        {/* Hierarchical Object Tree */}
-        <div className="flex-1 overflow-y-auto px-1.5 py-1.5 text-xs">
-          {/* Active DB root node */}
-          <div
-            onClick={() => toggleSection('db')}
-            className="flex items-center gap-1.5 rounded-md px-1.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            {expandedSections.db ? (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-            )}
-            <Database className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
-            <span className="truncate font-mono-code text-[12px]">
-              {activeDB || '未选择数据库'}
-            </span>
-          </div>
+        {/* Hierarchical Object Tree (All databases under this connection) */}
+        <div className="flex-1 overflow-y-auto px-1.5 py-1.5 text-xs space-y-0.5">
+          {visibleDatabases.length === 0 ? (
+            <div className="px-2 py-3 text-center text-[11px] text-[var(--text-muted)]">
+              {loadingMeta ? '加载数据库中...' : '未找到匹配的数据库或对象'}
+            </div>
+          ) : (
+            visibleDatabases.map((db) => {
+              const isActiveDB = db === activeDB;
+              const isSysDB = SYSTEM_DATABASES.has(db.toLowerCase());
+              const isExpanded = isActiveDB && expandedSections.db;
+              return (
+                <div key={db}>
+                  {/* Database node */}
+                  <div
+                    onClick={() => {
+                      if (isActiveDB) {
+                        toggleSection('db');
+                      } else {
+                        handleSelectDB(db);
+                      }
+                    }}
+                    title={isActiveDB ? `${db}（当前库）` : `点击切换并展开 ${db}`}
+                    className={`flex items-center justify-between gap-1.5 rounded-md px-1.5 py-1.5 cursor-pointer transition-colors ${
+                      isActiveDB
+                        ? 'bg-[var(--bg-hover)] font-medium text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {isExpanded ? (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                      )}
+                      <Database
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          isActiveDB ? 'text-[var(--success)]' : 'text-[var(--text-muted)]'
+                        }`}
+                      />
+                      <span className="truncate font-mono-code text-[12px]">{db}</span>
+                    </div>
+                    {isSysDB && (
+                      <span className="shrink-0 rounded bg-[var(--bg-canvas)] px-1 py-0.5 font-mono-code text-[9px] text-[var(--text-muted)]">
+                        sys
+                      </span>
+                    )}
+                  </div>
 
-          {expandedSections.db && (
+                  {isExpanded && (
             <div className="ml-3 mt-0.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
               {/* 1. 表 (Tables) */}
               <div>
@@ -1019,6 +1063,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 )}
               </div>
             </div>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
       </div>
