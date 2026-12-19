@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Database,
+  FileEdit,
   History,
   Lock,
   Moon,
@@ -28,7 +29,7 @@ interface CommandItem {
   title: string;
   subtitle?: string;
   badge?: string;
-  icon: 'sql' | 'redis' | 'ssh' | 'tool' | 'env' | 'action';
+  icon: 'sql' | 'redis' | 'ssh' | 'editor' | 'tool' | 'env' | 'action';
   run: (split: boolean) => void;
 }
 
@@ -147,9 +148,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: 'act-new-conn',
         group: '快捷操作',
         title: '新建数据源连接',
-        subtitle: '配置 MySQL / Redis',
+        subtitle: '配置 MySQL / Redis / SSH',
         icon: 'action',
         run: () => openNewConnectionModal(null),
+      },
+      {
+        id: 'act-editor',
+        group: '快捷操作',
+        title: '打开文本编辑器 / 草稿本',
+        subtitle: '多标签笔记、代码高亮、Markdown 预览与本地文件打开导出',
+        icon: 'editor',
+        run: (split) => openTab({ id: 'tab-editor', title: '文本编辑器', kind: 'editor' }, split),
       },
       {
         id: 'act-tunnels',
@@ -228,6 +237,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         return <Zap className="h-4 w-4 text-[var(--danger)]" strokeWidth={1.75} />;
       case 'ssh':
         return <Terminal className="h-4 w-4 text-[var(--success)]" strokeWidth={1.75} />;
+      case 'editor':
+        return <FileEdit className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />;
       case 'tool':
         return <Wrench className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.75} />;
       case 'env':

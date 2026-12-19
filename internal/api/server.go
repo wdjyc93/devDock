@@ -97,6 +97,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/v1/sql/{id}/schema", s.handleSQLSchema)
 	apiMux.HandleFunc("POST /api/v1/sql/{id}/execute", s.handleSQLExecute)
 	apiMux.HandleFunc("POST /api/v1/export/csv", s.handlePrepareCSVExport)
+	apiMux.HandleFunc("POST /api/v1/export/text", s.handlePrepareTextExport)
 	apiMux.HandleFunc("GET /api/v1/export/download/{id}", s.handleDownloadExport)
 
 	// Redis Driver endpoints

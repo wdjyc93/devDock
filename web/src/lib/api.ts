@@ -269,6 +269,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  prepareTextExport: (payload: { filename: string; content: string }) =>
+    request<{ filename: string; download_url: string }>('/api/v1/export/text', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   // SSH & SFTP
   sftpList: (targetId: string, dirPath = '') =>
     request<SFTPListResult>(

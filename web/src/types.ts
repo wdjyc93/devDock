@@ -210,7 +210,16 @@ export interface AuditLog {
   created_at: string;
 }
 
-export type PrimarySection = 'hub' | 'sql' | 'redis' | 'ssh' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
+export type PrimarySection =
+  | 'hub'
+  | 'sql'
+  | 'redis'
+  | 'ssh'
+  | 'editor'
+  | 'devtools'
+  | 'tunnels'
+  | 'audit'
+  | 'roadmap';
 
 export interface UpdateCheckResult {
   current_version: string;
@@ -238,7 +247,7 @@ export interface UpdateStatus {
 export interface WorkspaceTab {
   id: string;
   title: string;
-  kind: 'hub' | 'sql' | 'redis' | 'ssh' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
+  kind: 'hub' | 'sql' | 'redis' | 'ssh' | 'editor' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
   connectionId?: string;
   tunnelId?: string;
   toolId?: string;

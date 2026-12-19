@@ -21,10 +21,16 @@ type csvExportRequest struct {
 	Rows     []map[string]any `json:"rows"`
 }
 
+type textExportRequest struct {
+	Filename string `json:"filename"`
+	Content  string `json:"content"`
+}
+
 type cachedExport struct {
-	filename  string
-	data      []byte
-	expiresAt time.Time
+	filename    string
+	contentType string
+	data        []byte
+	expiresAt   time.Time
 }
 
 var (
@@ -32,10 +38,10 @@ var (
 	exportCache = map[string]cachedExport{}
 )
 
-func sanitizeCSVFilename(raw string) string {
+func sanitizeFilename(raw, fallback string) string {
 	name := strings.TrimSpace(raw)
 	if name == "" {
-		name = "query_result"
+		name = fallback
 	}
 	name = filepath.Base(name)
 	name = strings.Map(func(r rune) rune {
@@ -46,10 +52,31 @@ func sanitizeCSVFilename(raw string) string {
 			return r
 		}
 	}, name)
-	if !strings.HasSuffix(strings.ToLower(name), ".csv") {
-		name += ".csv"
+	if name == "" || name == "." || name == ".." {
+		name = fallback
 	}
 	return name
+}
+
+func storeExportItem(filename, contentType string, data []byte) (string, string) {
+	id := config.GenerateToken()[:16]
+	now := time.Now()
+
+	exportMu.Lock()
+	for k, v := range exportCache {
+		if now.After(v.expiresAt) {
+			delete(exportCache, k)
+		}
+	}
+	exportCache[id] = cachedExport{
+		filename:    filename,
+		contentType: contentType,
+		data:        data,
+		expiresAt:   now.Add(2 * time.Minute),
+	}
+	exportMu.Unlock()
+
+	return filename, "/api/v1/export/download/" + id
 }
 
 func (s *Server) handlePrepareCSVExport(w http.ResponseWriter, r *http.Request) {
@@ -94,26 +121,28 @@ func (s *Server) handlePrepareCSVExport(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	id := config.GenerateToken()[:16]
-	filename := sanitizeCSVFilename(req.Filename)
-	now := time.Now()
-
-	exportMu.Lock()
-	for k, v := range exportCache {
-		if now.After(v.expiresAt) {
-			delete(exportCache, k)
-		}
+	filename := sanitizeFilename(req.Filename, "query_result.csv")
+	if !strings.HasSuffix(strings.ToLower(filename), ".csv") {
+		filename += ".csv"
 	}
-	exportCache[id] = cachedExport{
-		filename:  filename,
-		data:      buf.Bytes(),
-		expiresAt: now.Add(2 * time.Minute),
-	}
-	exportMu.Unlock()
-
+	name, dlURL := storeExportItem(filename, "text/csv; charset=utf-8", buf.Bytes())
 	writeJSON(w, http.StatusOK, map[string]string{
-		"filename":     filename,
-		"download_url": "/api/v1/export/download/" + id,
+		"filename":     name,
+		"download_url": dlURL,
+	})
+}
+
+func (s *Server) handlePrepareTextExport(w http.ResponseWriter, r *http.Request) {
+	var req textExportRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid export payload")
+		return
+	}
+	filename := sanitizeFilename(req.Filename, "note.txt")
+	name, dlURL := storeExportItem(filename, "text/plain; charset=utf-8", []byte(req.Content))
+	writeJSON(w, http.StatusOK, map[string]string{
+		"filename":     name,
+		"download_url": dlURL,
 	})
 }
 
@@ -131,8 +160,12 @@ func (s *Server) handleDownloadExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ct := item.contentType
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
 	encoded := url.PathEscape(item.filename)
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"; filename*=UTF-8''%s", item.filename, encoded))
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(item.data)))
 	w.Header().Set("Cache-Control", "no-store")

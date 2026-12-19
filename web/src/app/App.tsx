@@ -4,6 +4,7 @@ import {
   Columns2,
   Compass,
   Database,
+  FileEdit,
   History,
   LayoutGrid,
   Shield,
@@ -29,6 +30,7 @@ import { ConnectionModal } from '@/modules/connections/ConnectionModal';
 import { SQLWorkspace } from '@/modules/sql/SQLWorkspace';
 import { RedisWorkspace } from '@/modules/redis/RedisWorkspace';
 import { SSHWorkspace } from '@/modules/ssh/SSHWorkspace';
+import { TextEditorWorkspace } from '@/modules/editor/TextEditorWorkspace';
 import { DevToolsWorkspace } from '@/modules/devtools/DevToolsWorkspace';
 import { TunnelsWorkspace } from '@/modules/tunnels/TunnelsWorkspace';
 import { AuditWorkspace } from '@/modules/audit/AuditWorkspace';
@@ -142,6 +144,8 @@ export const App: React.FC = () => {
         return <Zap className="h-3.5 w-3.5 text-[var(--danger)] shrink-0" />;
       case 'ssh':
         return <Terminal className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />;
+      case 'editor':
+        return <FileEdit className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />;
       case 'devtools':
         return <Wrench className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />;
       case 'tunnels':
@@ -206,6 +210,9 @@ export const App: React.FC = () => {
           env={connEnv}
         />
       );
+    }
+    if (tab.kind === 'editor') {
+      return <TextEditorWorkspace />;
     }
     if (tab.kind === 'devtools') {
       return (

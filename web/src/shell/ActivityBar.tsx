@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Compass,
   Database,
+  FileEdit,
   History,
   LayoutGrid,
   Settings,
@@ -29,6 +30,7 @@ const TOP_ITEMS: NavItem[] = [
   { id: 'sql', label: '数据库 (SQL)', icon: Database, tabTitle: '数据库工作区' },
   { id: 'redis', label: 'Redis 缓存', icon: Zap, tabTitle: 'Redis 工作区' },
   { id: 'ssh', label: 'SSH 终端与 SFTP', icon: Terminal, tabTitle: 'SSH 终端' },
+  { id: 'editor', label: '文本编辑器 / 草稿本', icon: FileEdit, tabTitle: '文本编辑器' },
   { id: 'devtools', label: '开发小工具箱', icon: Wrench, tabTitle: '开发小工具箱' },
 ];
 
@@ -53,6 +55,7 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
     setActiveSection(item.id);
     if (
       item.id === 'hub' ||
+      item.id === 'editor' ||
       item.id === 'devtools' ||
       item.id === 'tunnels' ||
       item.id === 'audit' ||
