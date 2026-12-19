@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="DevDock"
-APP_VERSION="0.1.8"
+APP_VERSION="0.1.9"
 BUNDLE_ID="com.devdock.desktop"
 ARCH="$(uname -m)"
 OUT_DIR="${ROOT_DIR}/bin"
@@ -131,6 +131,54 @@ cat > "${APP_DIR}/Contents/Info.plist" <<PLIST
   <string>12.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Markdown &amp; Text Documents</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>net.daringfireball.markdown</string>
+        <string>public.plain-text</string>
+        <string>public.text</string>
+        <string>public.source-code</string>
+        <string>public.json</string>
+        <string>public.yaml</string>
+        <string>public.xml</string>
+        <string>public.shell-script</string>
+        <string>public.comma-separated-values-text</string>
+      </array>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>md</string>
+        <string>markdown</string>
+        <string>txt</string>
+        <string>log</string>
+        <string>json</string>
+        <string>yaml</string>
+        <string>yml</string>
+        <string>sql</string>
+        <string>conf</string>
+        <string>ini</string>
+        <string>env</string>
+        <string>sh</string>
+        <string>go</string>
+        <string>ts</string>
+        <string>tsx</string>
+        <string>js</string>
+        <string>jsx</string>
+        <string>py</string>
+        <string>xml</string>
+        <string>html</string>
+        <string>css</string>
+        <string>csv</string>
+      </array>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST

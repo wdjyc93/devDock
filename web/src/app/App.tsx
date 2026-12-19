@@ -63,7 +63,33 @@ export const App: React.FC = () => {
     closeAllTabs,
     setSplitTab,
     pushToast,
+    openTab,
+    enqueueEditorFiles,
   } = useWorkspaceStore();
+
+  // Receive files opened directly from macOS Finder ("Open With DevDock")
+  useEffect(() => {
+    const win = window as unknown as {
+      __devdockPendingFiles?: Array<{ name: string; content: string; path?: string }>;
+    };
+    const handleIncoming = (files?: Array<{ name: string; content: string; path?: string }>) => {
+      if (!Array.isArray(files) || files.length === 0) return;
+      enqueueEditorFiles(files);
+      openTab({ id: 'tab-editor', title: '文本编辑器', kind: 'editor' });
+    };
+    if (Array.isArray(win.__devdockPendingFiles) && win.__devdockPendingFiles.length > 0) {
+      const queued = win.__devdockPendingFiles;
+      win.__devdockPendingFiles = [];
+      handleIncoming(queued);
+    }
+    const onOpenFiles = (ev: Event) => {
+      const ce = ev as CustomEvent<Array<{ name: string; content: string; path?: string }>>;
+      win.__devdockPendingFiles = [];
+      handleIncoming(ce.detail);
+    };
+    window.addEventListener('devdock:open-files', onOpenFiles);
+    return () => window.removeEventListener('devdock:open-files', onOpenFiles);
+  }, [enqueueEditorFiles, openTab]);
 
   useEffect(() => {
     if (!tabContextMenu) return;

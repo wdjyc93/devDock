@@ -328,7 +328,15 @@ const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
 };
 
 export const TextEditorWorkspace: React.FC = () => {
-  const { theme, settings, pushToast, sendToDevTool, confirmAction } = useWorkspaceStore();
+  const {
+    theme,
+    settings,
+    pushToast,
+    sendToDevTool,
+    confirmAction,
+    pendingEditorFiles,
+    clearPendingEditorFiles,
+  } = useWorkspaceStore();
 
   const initial = useMemo(() => loadSavedDocs(), []);
   const [docs, setDocs] = useState<EditorDocument[]>(initial.docs);
@@ -366,6 +374,56 @@ export const TextEditorWorkspace: React.FC = () => {
       // ignore
     }
   }, [docs, activeDoc.id]);
+
+  // Consume files opened from macOS Finder ("Open With DevDock")
+  useEffect(() => {
+    if (!pendingEditorFiles || pendingEditorFiles.length === 0) return;
+    const incoming = [...pendingEditorFiles];
+    clearPendingEditorFiles();
+
+    setDocs((prev) => {
+      const next = [...prev];
+      let targetActiveId = activeDocId;
+      for (const file of incoming) {
+        const lang = detectLangFromFilename(file.name);
+        const existingIdx = next.findIndex((d) => d.title === file.name && d.content === file.content);
+        if (existingIdx >= 0) {
+          targetActiveId = next[existingIdx].id;
+          continue;
+        }
+        // Reuse single blank draft if untouched
+        if (next.length === 1 && !next[0].content.trim() && next[0].title.startsWith('草稿')) {
+          next[0] = {
+            ...next[0],
+            title: file.name,
+            language: lang,
+            content: file.content,
+            updatedAt: Date.now(),
+          };
+          targetActiveId = next[0].id;
+        } else {
+          const newDoc: EditorDocument = {
+            id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            title: file.name,
+            language: lang,
+            content: file.content,
+            updatedAt: Date.now(),
+          };
+          next.push(newDoc);
+          targetActiveId = newDoc.id;
+        }
+      }
+      setActiveDocId(targetActiveId);
+      return next;
+    });
+    if (incoming.some((f) => detectLangFromFilename(f.name) === 'markdown')) {
+      setMdMode('split');
+    }
+    pushToast({
+      kind: 'success',
+      title: `已从访达打开 ${incoming.map((f) => f.name).join('、')}`,
+    });
+  }, [pendingEditorFiles, clearPendingEditorFiles, activeDocId, pushToast]);
 
   // Dismiss tab context menu
   useEffect(() => {
@@ -523,6 +581,30 @@ export const TextEditorWorkspace: React.FC = () => {
     if (!filename.includes('.')) {
       filename = `${filename}.${langMeta?.ext || 'txt'}`;
     }
+
+    // Use native File System Access picker when available (Chromium / Windows)
+    const win = window as unknown as {
+      showSaveFilePicker?: (opts?: { suggestedName?: string }) => Promise<{
+        createWritable: () => Promise<{
+          write: (data: string) => Promise<void>;
+          close: () => Promise<void>;
+        }>;
+      }>;
+    };
+    if (typeof win.showSaveFilePicker === 'function') {
+      try {
+        const handle = await win.showSaveFilePicker({ suggestedName: filename });
+        const writable = await handle.createWritable();
+        await writable.write(activeDoc.content);
+        await writable.close();
+        pushToast({ kind: 'success', title: `已保存文件：${filename}` });
+        return;
+      } catch (e) {
+        if ((e as Error)?.name === 'AbortError') return;
+      }
+    }
+
+    // On macOS WKWebView this triggers NSSavePanel via WKDownload; on other browsers triggers Save As / download
     try {
       const res = await api.prepareTextExport({
         filename,
@@ -535,11 +617,6 @@ export const TextEditorWorkspace: React.FC = () => {
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      pushToast({
-        kind: 'success',
-        title: `已导出文件：${res.filename}`,
-        detail: '已保存至系统「下载」目录',
-      });
     } catch (e) {
       pushToast({ kind: 'error', title: '导出失败', detail: (e as Error).message });
     }

@@ -108,6 +108,12 @@ interface ConfirmState extends ConfirmOptions {
   resolve: (ok: boolean) => void;
 }
 
+export interface PendingEditorFile {
+  name: string;
+  content: string;
+  path?: string;
+}
+
 interface WorkspaceState {
   theme: 'dark' | 'light';
   settings: AppSettings;
@@ -121,6 +127,7 @@ interface WorkspaceState {
   cloningConnectionId: string | null;
   settingsModalOpen: boolean;
   updateCheckTrigger: number;
+  pendingEditorFiles: PendingEditorFile[];
 
   tabs: WorkspaceTab[];
   activeTabId: string;
@@ -136,6 +143,8 @@ interface WorkspaceState {
   openSettingsModal: () => void;
   closeSettingsModal: () => void;
   triggerUpdateCheck: () => void;
+  enqueueEditorFiles: (files: PendingEditorFile[]) => void;
+  clearPendingEditorFiles: () => void;
 
   setActiveProject: (projectId: string) => void;
   setActiveEnv: (envId: string) => void;
@@ -180,6 +189,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   cloningConnectionId: null,
   settingsModalOpen: false,
   updateCheckTrigger: 0,
+  pendingEditorFiles: [],
 
   tabs: [DEFAULT_HUB_TAB],
   activeTabId: DEFAULT_HUB_TAB.id,
@@ -218,6 +228,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   openSettingsModal: () => set({ settingsModalOpen: true }),
   closeSettingsModal: () => set({ settingsModalOpen: false }),
   triggerUpdateCheck: () => set((s) => ({ updateCheckTrigger: s.updateCheckTrigger + 1 })),
+  enqueueEditorFiles: (files) =>
+    set((s) => ({ pendingEditorFiles: [...s.pendingEditorFiles, ...files] })),
+  clearPendingEditorFiles: () => set({ pendingEditorFiles: [] }),
 
   setActiveProject: (projectId) => set({ activeProjectId: projectId }),
   setActiveEnv: (envId) => set({ activeEnvId: envId }),

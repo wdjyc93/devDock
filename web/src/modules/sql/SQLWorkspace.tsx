@@ -1251,9 +1251,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       a.click();
       document.body.removeChild(a);
       pushToast({
-        kind: 'success',
-        title: `已导出 CSV：${res.filename}`,
-        detail: '已保存至系统「下载」目录（UTF-8 BOM，Excel 可直接打开）',
+        kind: 'info',
+        title: `正在导出 CSV：${res.filename}`,
+        detail: '含 UTF-8 BOM（Excel 可直接打开，无乱码）',
       });
     } catch (e) {
       pushToast({ kind: 'error', title: '导出 CSV 失败', detail: (e as Error).message });

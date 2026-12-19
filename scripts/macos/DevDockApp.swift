@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var outputPipe: Pipe?
     private var outputBuffer = ""
     private var didLoadApp = false
+    private var webContentReady = false
+    private var pendingOpenURLs: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenu()
@@ -23,6 +25,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         if let proc = serverProcess, proc.isRunning {
             proc.terminate()
             proc.waitUntilExit()
+        }
+    }
+
+    // Handle files opened via Finder ("Open With DevDock" / double-click / drag onto Dock icon)
+    func application(_ sender: NSApplication, open urls: [URL]) {
+        if webContentReady {
+            deliverFilesToWeb(urls)
+        } else {
+            pendingOpenURLs.append(contentsOf: urls)
+        }
+    }
+
+    private func deliverFilesToWeb(_ urls: [URL]) {
+        var payload: [[String: String]] = []
+        for url in urls {
+            guard url.isFileURL else { continue }
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let size = attrs[.size] as? NSNumber,
+                  size.int64Value <= 5 * 1024 * 1024 else {
+                continue
+            }
+            if let data = try? Data(contentsOf: url),
+               let content = String(data: data, encoding: .utf8) {
+                payload.append([
+                    "name": url.lastPathComponent,
+                    "path": url.path,
+                    "content": content,
+                ])
+            }
+        }
+        guard !payload.isEmpty,
+              let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              let jsonStr = String(data: jsonData, encoding: .utf8) else {
+            return
+        }
+        let js = """
+        (function() {
+          var files = \(jsonStr);
+          window.__devdockPendingFiles = (window.__devdockPendingFiles || []).concat(files);
+          window.dispatchEvent(new CustomEvent('devdock:open-files', { detail: files }));
+        })();
+        """
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript(js, completionHandler: nil)
+            self?.window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
         }
     }
 
@@ -197,6 +245,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         alert.runModal()
     }
 
+    // Mark web content ready after initial app URL finishes loading and flush any pending Finder files
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard didLoadApp,
+              let host = webView.url?.host,
+              host == "127.0.0.1" || host == "localhost" else {
+            return
+        }
+        webContentReady = true
+        if !pendingOpenURLs.isEmpty {
+            let urls = pendingOpenURLs
+            pendingOpenURLs.removeAll()
+            deliverFilesToWeb(urls)
+        }
+    }
+
+    // Enable <input type="file"> (Text Editor "打开文件" & SFTP "上传") inside WKWebView
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping ([URL]?) -> Void
+    ) {
+        DispatchQueue.main.async { [weak self] in
+            let panel = NSOpenPanel()
+            panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+            panel.canChooseDirectories = parameters.allowsDirectories
+            panel.canChooseFiles = !parameters.allowsDirectories
+            panel.resolvesAliases = true
+
+            if let win = self?.window {
+                panel.beginSheetModal(for: win) { response in
+                    completionHandler(response == .OK ? panel.urls : nil)
+                }
+            } else {
+                let response = panel.runModal()
+                completionHandler(response == .OK ? panel.urls : nil)
+            }
+        }
+    }
+
     // Open external http/https links in default browser, and route download links to WKDownload
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if let url = navigationAction.request.url,
@@ -230,7 +318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         decisionHandler(.allow)
     }
 
-    // Handle CSV / JSON exports inside WKWebView
+    // Handle CSV / Text / SFTP exports inside WKWebView
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
     }
@@ -240,15 +328,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
-        let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
-        let dest = downloadsDir.appendingPathComponent(suggestedFilename)
-        try? FileManager.default.removeItem(at: dest)
-        completionHandler(dest)
+        DispatchQueue.main.async { [weak self] in
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = suggestedFilename
+            panel.canCreateDirectories = true
+            panel.isExtensionHidden = false
+
+            if let lastDir = UserDefaults.standard.string(forKey: "DevDockLastSaveDir"),
+               FileManager.default.fileExists(atPath: lastDir) {
+                panel.directoryURL = URL(fileURLWithPath: lastDir)
+            } else if let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+                panel.directoryURL = downloadsDir
+            }
+
+            let finish: (NSApplication.ModalResponse) -> Void = { resp in
+                if resp == .OK, let dest = panel.url {
+                    UserDefaults.standard.set(dest.deletingLastPathComponent().path, forKey: "DevDockLastSaveDir")
+                    try? FileManager.default.removeItem(at: dest)
+                    completionHandler(dest)
+                } else {
+                    completionHandler(nil)
+                }
+            }
+
+            if let win = self?.window {
+                panel.beginSheetModal(for: win, completionHandler: finish)
+            } else {
+                finish(panel.runModal())
+            }
+        }
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        // Silently saved to ~/Downloads
+        // Saved to user-selected path
     }
 }
 
