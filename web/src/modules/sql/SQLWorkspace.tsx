@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
-import '@/lib/monaco';
+import { DEVDOCK_MONACO_BASE_OPTIONS, getDevDockMonacoTheme } from '@/lib/monaco';
 import {
   AlertTriangle,
   ArrowDown,
@@ -258,7 +258,16 @@ interface SQLWorkspaceProps {
 }
 
 export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) => {
-  const { theme, settings, pushToast, sendToDevTool, confirmAction } = useWorkspaceStore();
+  const {
+    theme,
+    settings,
+    activeTabId,
+    pushToast,
+    sendToDevTool,
+    confirmAction,
+    setAIContext,
+    openAIDrawer,
+  } = useWorkspaceStore();
 
   const [databases, setDatabases] = useState<string[]>([]);
   const [activeDB, setActiveDB] = useState<string>(() =>
@@ -1182,6 +1191,56 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     ed.trigger('toolbar', 'editor.action.triggerSuggest', {});
   };
 
+  const applySQLFromAI = useCallback(
+    (code: string) => {
+      const cleaned = code.trim();
+      if (!cleaned) return;
+      const cur = sqlText.trim();
+      if (!cur || cur === 'SELECT 1 AS ok;') {
+        setSqlText(cleaned);
+      } else {
+        setSqlText(`${sqlText.replace(/\s+$/, '')}\n\n${cleaned}`);
+      }
+      setTimeout(() => editorRef.current?.focus(), 20);
+      pushToast({ kind: 'success', title: '已填入 SQL 编辑器' });
+    },
+    [sqlText, setSqlText, pushToast]
+  );
+
+  const sqlAIContext = useMemo(() => {
+    const schemaLines = tables.slice(0, 45).map((t) => {
+      const cols = columnsByTable[t.name];
+      if (!cols || cols.length === 0) return `- ${t.name}`;
+      const colSummary = cols
+        .slice(0, 24)
+        .map((c) => `${c.name} ${c.data_type}${c.primary_key ? ' PK' : ''}`)
+        .join(', ');
+      return `- ${t.name}(${colSummary}${cols.length > 24 ? ', ...' : ''})`;
+    });
+    const parts = [
+      `数据源类型: MySQL (${connection.name})`,
+      `当前库: ${activeDB || '未指定'}`,
+      `当前表结构(${tables.length}张表):\n${schemaLines.join('\n')}`,
+    ];
+    if (sqlText.trim()) {
+      parts.push(`当前编辑器 SQL:\n${sqlText.trim().slice(0, 1500)}`);
+    }
+    return {
+      source: 'sql' as const,
+      label: `${connection.name} · ${activeDB || '未选库'} (${tables.length}表)`,
+      text: parts.join('\n'),
+      applyLabel: '填入 SQL 编辑器',
+      connectionId: connection.id,
+      activeTarget: activeDB,
+    };
+  }, [connection.id, connection.name, activeDB, tables, columnsByTable, sqlText]);
+
+  useEffect(() => {
+    if (activeTabId === `sql-${connection.id}`) {
+      setAIContext(sqlAIContext, applySQLFromAI);
+    }
+  }, [activeTabId, connection.id, sqlAIContext, applySQLFromAI, setAIContext]);
+
   const handleBeautifySQL = () => {
     setSqlText((prev) => formatSQL(prev));
     editorRef.current?.focus();
@@ -1971,7 +2030,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             height="100%"
             path={editorPath}
             defaultLanguage="mysql"
-            theme={theme === 'dark' ? 'vs-dark' : 'light'}
+            theme={getDevDockMonacoTheme(theme)}
             value={sqlText}
             onChange={(v) => setSqlText(v || '')}
             onMount={(editor, monaco) => {
@@ -1998,17 +2057,18 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.Slash, () => {
                 editor.trigger('keyboard', 'editor.action.triggerSuggest', {});
               });
+              editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI, () => {
+                useWorkspaceStore.getState().toggleAIDrawer();
+              });
             }}
             options={{
-              minimap: { enabled: false },
+              ...DEVDOCK_MONACO_BASE_OPTIONS,
               fontSize: settings.editorFontSize,
               fontFamily: settings.editorFontFamily,
               lineNumbers: settings.sqlLineNumbers ? 'on' : 'off',
               wordWrap: settings.sqlWordWrap ? 'on' : 'off',
               lineNumbersMinChars: 3,
-              scrollBeyondLastLine: false,
               padding: { top: 8, bottom: 8 },
-              automaticLayout: true,
               fixedOverflowWidgets: true,
               quickSuggestions: { other: true, comments: false, strings: false },
               quickSuggestionsDelay: 80,
@@ -2121,9 +2181,26 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
         {/* Error banner */}
         {execError && (
-          <div className="flex items-start gap-2 border-b border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3.5 py-2 text-xs text-[var(--danger)]">
-            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span className="font-mono-code break-all">{execError}</span>
+          <div className="flex items-start justify-between gap-2 border-b border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3.5 py-2 text-xs text-[var(--danger)]">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span className="font-mono-code break-all">{execError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                openAIDrawer({
+                  task: 'sql_fix',
+                  context: sqlAIContext,
+                  prompt: `执行以下 SQL 时报错：\n${execError}\n\n请结合当前数据库表结构定位错误原因，并给出修复后的完整 SQL。`,
+                  autoSend: true,
+                })
+              }
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-[var(--danger)]/40 bg-[var(--bg-panel)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+            >
+              <Sparkles className="h-3 w-3 text-[var(--accent)]" />
+              AI 诊断修复
+            </button>
           </div>
         )}
 

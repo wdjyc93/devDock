@@ -7,7 +7,9 @@ import {
   Moon,
   Plus,
   Search,
+  SearchCode,
   Shield,
+  Sparkles,
   Terminal,
   Wrench,
   Zap,
@@ -29,7 +31,7 @@ interface CommandItem {
   title: string;
   subtitle?: string;
   badge?: string;
-  icon: 'sql' | 'redis' | 'ssh' | 'editor' | 'tool' | 'env' | 'action';
+  icon: 'sql' | 'redis' | 'es' | 'ssh' | 'editor' | 'tool' | 'env' | 'ai' | 'action';
   run: (split: boolean) => void;
 }
 
@@ -47,6 +49,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     setActiveProject,
     toggleTheme,
     openNewConnectionModal,
+    openAIDrawer,
     sendToDevTool,
   } = useWorkspaceStore();
 
@@ -87,7 +90,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     // Connections across all environments
     connections.forEach((c) => {
       const env = envMap.get(c.env_id);
-      const kind = c.type === 'redis' ? 'redis' : c.type === 'ssh' ? 'ssh' : 'sql';
+      const kind =
+        c.type === 'redis'
+          ? 'redis'
+          : c.type === 'es'
+            ? 'es'
+            : c.type === 'ssh'
+              ? 'ssh'
+              : 'sql';
       list.push({
         id: `conn-${c.id}`,
         group: '数据源连接',
@@ -144,6 +154,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     // Quick workspace actions
     list.push(
+      {
+        id: 'act-ai',
+        group: '快捷操作',
+        title: '打开 AI 助手 (本机 CLI · ⌘J)',
+        subtitle: '默认 Antigravity CLI (agy)，支持生成 SQL / DSL / 排障',
+        icon: 'ai',
+        run: () => openAIDrawer(),
+      },
       {
         id: 'act-new-conn',
         group: '快捷操作',
@@ -218,6 +236,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     setActiveProject,
     toggleTheme,
     openNewConnectionModal,
+    openAIDrawer,
     sendToDevTool,
     onToggleReadOnly,
   ]);
@@ -235,6 +254,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         return <Database className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />;
       case 'redis':
         return <Zap className="h-4 w-4 text-[var(--danger)]" strokeWidth={1.75} />;
+      case 'es':
+        return <SearchCode className="h-4 w-4 text-[var(--warning)]" strokeWidth={1.75} />;
       case 'ssh':
         return <Terminal className="h-4 w-4 text-[var(--success)]" strokeWidth={1.75} />;
       case 'editor':
@@ -243,6 +264,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         return <Wrench className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.75} />;
       case 'env':
         return <Lock className="h-4 w-4 text-[var(--warning)]" strokeWidth={1.75} />;
+      case 'ai':
+        return <Sparkles className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />;
       default:
         return <Plus className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.75} />;
     }

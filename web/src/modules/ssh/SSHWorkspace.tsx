@@ -3,6 +3,7 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import Editor from '@monaco-editor/react';
+import { DEVDOCK_MONACO_BASE_OPTIONS, getDevDockMonacoTheme } from '@/lib/monaco';
 import {
   ArrowUp,
   ChevronRight,
@@ -145,7 +146,14 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
   tunnel,
   env,
 }) => {
-  const { theme, settings, pushToast, confirmAction } = useWorkspaceStore();
+  const {
+    theme,
+    settings,
+    activeTabId,
+    pushToast,
+    confirmAction,
+    setAIContext,
+  } = useWorkspaceStore();
 
   // SFTP Panel state
   const [sftpOpen, setSftpOpen] = useState<boolean>(readSavedSftpOpen);
@@ -654,6 +662,40 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
     [openFiles, activeView]
   );
 
+  const sshAIContext = useMemo(
+    () => ({
+      source: 'ssh' as const,
+      label: `SSH · ${title} (${currentPath || '~'})`,
+      text: [
+        `目标主机名称: ${title}`,
+        `当前 SFTP 工作目录: ${currentPath || '~'}`,
+        activeRemoteFile
+          ? `当前打开远程文件: ${activeRemoteFile.path}\n内容片段:\n${activeRemoteFile.content.slice(0, 2000)}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      applyLabel: '填入终端（不自动回车）',
+    }),
+    [title, currentPath, activeRemoteFile]
+  );
+
+  const fillTerminalWithoutEnter = useCallback(
+    (code: string) => {
+      const cmd = code.replace(/[\r\n]+$/, '').trim();
+      if (!cmd) return;
+      sendTerminalCmd(cmd);
+      pushToast({ kind: 'success', title: '已填入终端命令行，请确认后按回车执行' });
+    },
+    [pushToast]
+  );
+
+  useEffect(() => {
+    if (activeTabId === `ssh-${targetId}`) {
+      setAIContext(sshAIContext, fillTerminalWithoutEnter);
+    }
+  }, [activeTabId, targetId, sshAIContext, fillTerminalWithoutEnter, setAIContext]);
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--bg-canvas)]">
       {/* Top SSH Bar */}
@@ -1059,7 +1101,7 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
                   height="100%"
                   path={`sftp://${targetId}${activeRemoteFile.path}`}
                   language={detectMonacoLang(activeRemoteFile.name)}
-                  theme={theme === 'dark' ? 'vs-dark' : 'light'}
+                  theme={getDevDockMonacoTheme(theme)}
                   value={activeRemoteFile.content}
                   onChange={(val) =>
                     setOpenFiles((prev) =>
@@ -1074,13 +1116,11 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
                     });
                   }}
                   options={{
-                    minimap: { enabled: false },
+                    ...DEVDOCK_MONACO_BASE_OPTIONS,
                     fontSize: settings.editorFontSize,
                     fontFamily: settings.editorFontFamily,
                     lineNumbers: settings.sqlLineNumbers ? 'on' : 'off',
                     wordWrap: settings.sqlWordWrap ? 'on' : 'off',
-                    automaticLayout: true,
-                    scrollBeyondLastLine: false,
                   }}
                 />
               </div>

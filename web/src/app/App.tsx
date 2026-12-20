@@ -7,6 +7,7 @@ import {
   FileEdit,
   History,
   LayoutGrid,
+  SearchCode,
   Shield,
   Terminal,
   Wrench,
@@ -20,6 +21,7 @@ import { EnvTopBar } from '@/shell/EnvTopBar';
 import { EnvManagerModal } from '@/shell/EnvManagerModal';
 import { ActivityBar } from '@/shell/ActivityBar';
 import { ResourceSidebar } from '@/shell/ResourceSidebar';
+import { AIDrawer } from '@/shell/AIDrawer';
 import { CommandPalette } from '@/shell/CommandPalette';
 import { StatusBar } from '@/shell/StatusBar';
 import { ToastHost } from '@/shell/ToastHost';
@@ -29,6 +31,7 @@ import { ConnectionHub } from '@/modules/connections/ConnectionHub';
 import { ConnectionModal } from '@/modules/connections/ConnectionModal';
 import { SQLWorkspace } from '@/modules/sql/SQLWorkspace';
 import { RedisWorkspace } from '@/modules/redis/RedisWorkspace';
+import { ESWorkspace } from '@/modules/es/ESWorkspace';
 import { SSHWorkspace } from '@/modules/ssh/SSHWorkspace';
 import { TextEditorWorkspace } from '@/modules/editor/TextEditorWorkspace';
 import { DevToolsWorkspace } from '@/modules/devtools/DevToolsWorkspace';
@@ -168,6 +171,8 @@ export const App: React.FC = () => {
         return <Database className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />;
       case 'redis':
         return <Zap className="h-3.5 w-3.5 text-[var(--danger)] shrink-0" />;
+      case 'es':
+        return <SearchCode className="h-3.5 w-3.5 text-[var(--warning)] shrink-0" />;
       case 'ssh':
         return <Terminal className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />;
       case 'editor':
@@ -213,6 +218,18 @@ export const App: React.FC = () => {
       }
       const connEnv = data.environments.find((e) => e.id === conn.env_id);
       return <RedisWorkspace key={conn.id} connection={conn} env={connEnv} />;
+    }
+    if (tab.kind === 'es') {
+      const conn = data.connections.find((c) => c.id === tab.connectionId);
+      if (!conn) {
+        return (
+          <div className="p-6 text-xs text-[var(--text-muted)]">
+            该 Elasticsearch / OpenSearch 连接已不存在
+          </div>
+        );
+      }
+      const connEnv = data.environments.find((e) => e.id === conn.env_id);
+      return <ESWorkspace key={conn.id} connection={conn} env={connEnv} />;
     }
     if (tab.kind === 'ssh') {
       if (tab.tunnelId) {
@@ -297,6 +314,7 @@ export const App: React.FC = () => {
     (activeTab.kind === 'hub' ||
       activeTab.kind === 'sql' ||
       activeTab.kind === 'redis' ||
+      activeTab.kind === 'es' ||
       activeTab.kind === 'ssh');
 
   return (
@@ -446,6 +464,8 @@ export const App: React.FC = () => {
             })}
           </div>
         </main>
+
+        <AIDrawer />
       </div>
 
       <StatusBar

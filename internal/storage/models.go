@@ -60,9 +60,10 @@ type ConnectionConfig struct {
 	AuthType    string `json:"auth_type,omitempty"`    // password | key (for SSH)
 	DefaultPath string `json:"default_path,omitempty"` // Default SFTP directory (for SSH)
 	FilePath    string `json:"file_path,omitempty"`
-	SSLMode     string `json:"ssl_mode,omitempty"`
-	TLS         bool   `json:"tls,omitempty"`
-	Sentinel    bool   `json:"sentinel,omitempty"`
+	SSLMode       string `json:"ssl_mode,omitempty"`
+	TLS           bool   `json:"tls,omitempty"`
+	SkipTLSVerify bool   `json:"skip_tls_verify,omitempty"`
+	Sentinel      bool   `json:"sentinel,omitempty"`
 	MasterName  string `json:"master_name,omitempty"`
 	ReadOnly    bool   `json:"read_only,omitempty"`
 	Notes       string `json:"notes,omitempty"`
@@ -78,7 +79,7 @@ type ConnectionSecret struct {
 type Connection struct {
 	ID        string           `json:"id"`
 	EnvID     string           `json:"env_id"`
-	Type      string           `json:"type"` // mysql | redis | ssh
+	Type      string           `json:"type"` // mysql | redis | ssh | es
 	Name      string           `json:"name"`
 	TunnelID  string           `json:"tunnel_id,omitempty"`
 	Config    ConnectionConfig `json:"config"`
@@ -119,4 +120,15 @@ type AuditLog struct {
 	Status       string    `json:"status"` // ok | blocked | error
 	DurationMs   int64     `json:"duration_ms"`
 	CreatedAt    time.Time `json:"created_at"`
+}
+
+type SchemaMemoryRecord struct {
+	ConnectionID string    `json:"connection_id"`
+	SourceType   string    `json:"source_type"` // mysql | es
+	SnapshotJSON string    `json:"snapshot_json"`
+	Notes        string    `json:"notes"`
+	DBCount      int       `json:"db_count"`
+	TableCount   int       `json:"table_count"`
+	FieldCount   int       `json:"field_count"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }

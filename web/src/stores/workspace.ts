@@ -1,5 +1,11 @@
 import { create } from 'zustand';
-import type { PrimarySection, WorkspaceTab } from '@/types';
+import type {
+  AIContextPayload,
+  AIPendingRequest,
+  AIProviderId,
+  PrimarySection,
+  WorkspaceTab,
+} from '@/types';
 
 const SETTINGS_STORAGE_KEY = 'devdock.settings.v1';
 
@@ -12,6 +18,11 @@ export interface AppSettings {
   sqlLineNumbers: boolean;
   sqlWordWrap: boolean;
   autoCheckUpdate: boolean;
+  aiProvider: AIProviderId;
+  aiModel: string;
+  aiEffort: '' | 'low' | 'medium' | 'high';
+  aiCustomPaths: Record<string, string>;
+  aiCustomInstruction: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -23,6 +34,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sqlLineNumbers: true,
   sqlWordWrap: true,
   autoCheckUpdate: true,
+  aiProvider: 'auto',
+  aiModel: '',
+  aiEffort: '',
+  aiCustomPaths: {},
+  aiCustomInstruction: '',
 };
 
 function loadSavedSettings(): AppSettings {
@@ -63,6 +79,22 @@ function loadSavedSettings(): AppSettings {
         typeof parsed.autoCheckUpdate === 'boolean'
           ? parsed.autoCheckUpdate
           : DEFAULT_SETTINGS.autoCheckUpdate,
+      aiProvider:
+        parsed.aiProvider &&
+        ['auto', 'agy', 'claude', 'codex', 'gemini', 'ollama'].includes(parsed.aiProvider)
+          ? parsed.aiProvider
+          : DEFAULT_SETTINGS.aiProvider,
+      aiModel: typeof parsed.aiModel === 'string' ? parsed.aiModel.trim() : '',
+      aiEffort:
+        parsed.aiEffort && ['low', 'medium', 'high'].includes(parsed.aiEffort)
+          ? parsed.aiEffort
+          : '',
+      aiCustomPaths:
+        parsed.aiCustomPaths && typeof parsed.aiCustomPaths === 'object'
+          ? parsed.aiCustomPaths
+          : {},
+      aiCustomInstruction:
+        typeof parsed.aiCustomInstruction === 'string' ? parsed.aiCustomInstruction : '',
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -129,6 +161,11 @@ interface WorkspaceState {
   updateCheckTrigger: number;
   pendingEditorFiles: PendingEditorFile[];
 
+  aiDrawerOpen: boolean;
+  aiContext: AIContextPayload | null;
+  aiApplyHandler: ((code: string) => void) | null;
+  aiPendingRequest: AIPendingRequest | null;
+
   tabs: WorkspaceTab[];
   activeTabId: string;
   splitTabId: string | null; // optional right-hand split pane tab
@@ -145,6 +182,12 @@ interface WorkspaceState {
   triggerUpdateCheck: () => void;
   enqueueEditorFiles: (files: PendingEditorFile[]) => void;
   clearPendingEditorFiles: () => void;
+
+  openAIDrawer: (req?: AIPendingRequest) => void;
+  closeAIDrawer: () => void;
+  toggleAIDrawer: () => void;
+  setAIContext: (ctx: AIContextPayload | null, applyHandler?: ((code: string) => void) | null) => void;
+  clearAIPendingRequest: () => void;
 
   setActiveProject: (projectId: string) => void;
   setActiveEnv: (envId: string) => void;
@@ -191,6 +234,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   updateCheckTrigger: 0,
   pendingEditorFiles: [],
 
+  aiDrawerOpen: false,
+  aiContext: null,
+  aiApplyHandler: null,
+  aiPendingRequest: null,
+
   tabs: [DEFAULT_HUB_TAB],
   activeTabId: DEFAULT_HUB_TAB.id,
   splitTabId: null,
@@ -231,6 +279,21 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   enqueueEditorFiles: (files) =>
     set((s) => ({ pendingEditorFiles: [...s.pendingEditorFiles, ...files] })),
   clearPendingEditorFiles: () => set({ pendingEditorFiles: [] }),
+
+  openAIDrawer: (req) =>
+    set((s) => ({
+      aiDrawerOpen: true,
+      aiContext: req?.context ?? s.aiContext,
+      aiPendingRequest: req ?? s.aiPendingRequest,
+    })),
+  closeAIDrawer: () => set({ aiDrawerOpen: false }),
+  toggleAIDrawer: () => set((s) => ({ aiDrawerOpen: !s.aiDrawerOpen })),
+  setAIContext: (ctx, applyHandler) =>
+    set({
+      aiContext: ctx,
+      aiApplyHandler: applyHandler ?? null,
+    }),
+  clearAIPendingRequest: () => set({ aiPendingRequest: null }),
 
   setActiveProject: (projectId) => set({ activeProjectId: projectId }),
   setActiveEnv: (envId) => set({ activeEnvId: envId }),

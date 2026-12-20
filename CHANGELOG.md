@@ -2,6 +2,21 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.0 (2026-12-20)
+
+- **Elasticsearch & OpenSearch DSL 工作区**：
+  - 原生支持 Elasticsearch（7.x/8.x）与 OpenSearch（1.x/2.x），支持 HTTP/HTTPS、可选跳过自签名证书校验、Basic Auth 与 `ApiKey`/`Bearer` Token 认证，并自动复用 SSH 跳板机隧道池。
+  - 提供集群健康与节点/分片概览、索引列表与 `.sys` 过滤、Mapping 字段展开插入、Kibana DevTools 风格多段 DSL 编辑器（`⌘Enter` 运行当前光标块）、Mapping 字段补全、JSON / 表格双视图与 CSV/JSON 导出，以及只读护栏与生产确认保护。
+- **本机 AI CLI 助手（Antigravity `agy` 优先）与持久跨库记忆**：
+  - 零额外 API Key 直连本机已登录 AI CLI（优先顺序：`agy` → `claude` → `codex` → `gemini` → `ollama`），在「设置 → AI 助手 (CLI)」中支持探测状态展示、自定义路径与推理深度配置。
+  - 新增本地 SQLite `ai_schema_memory` 持久化记忆：自动扫描整条 MySQL 连接下全部非系统库/表/字段类型/中文注释及 ES 全部业务索引 Mapping，支持「全连接 / 仅当前」范围切换、关键词跨库精准定位、一键「记住」重要表属性结论与持久化对话历史。
+  - 右侧流式 AI 抽屉（`⌘J`）支持实时「正在思考 Xs」计时、代码块一键填入 SQL/DSL/SSH 编辑器及 SQL/ES 报错「AI 诊断修复」。
+- **桌面端交互与稳定性打磨**：
+  - 统一 Monaco 编辑器暗/亮色主题配色并移除右侧多余 Overview Ruler 竖条通道，强化文本编辑器「`+ 新建`」胶囊按钮辨识度。
+  - macOS 桌面壳增加 `SIGTERM`/`SIGINT` 响应与后端 `--parent-pid` 退出自检，彻底杜绝强杀或重启客户端后残留后台孤儿进程。
+
+---
+
 ## v0.1.9 (2026-12-19)
 
 - **修复 macOS 客户端文件关联、选文件与另存为目录**：

@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   Search,
+  SearchCode,
   Shield,
   Terminal,
   Trash2,
@@ -144,15 +145,22 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
 
   const sqlConns = filtered.filter((c) => c.type === 'mysql');
   const redisConns = filtered.filter((c) => c.type === 'redis');
+  const esConns = filtered.filter((c) => c.type === 'es');
   const sshConns = filtered.filter((c) => c.type === 'ssh');
-  const otherConns = filtered.filter((c) => !['mysql', 'redis', 'ssh'].includes(c.type));
-  const showSQL = activeSection !== 'redis' && activeSection !== 'ssh';
-  const showRedis = activeSection !== 'sql' && activeSection !== 'ssh';
-  const showSSH = activeSection !== 'sql' && activeSection !== 'redis';
-  const showOther = activeSection !== 'sql' && activeSection !== 'redis' && activeSection !== 'ssh';
+  const otherConns = filtered.filter((c) => !['mysql', 'redis', 'es', 'ssh'].includes(c.type));
+  const showSQL = activeSection !== 'redis' && activeSection !== 'ssh' && activeSection !== 'es';
+  const showRedis = activeSection !== 'sql' && activeSection !== 'ssh' && activeSection !== 'es';
+  const showES = activeSection !== 'sql' && activeSection !== 'redis' && activeSection !== 'ssh';
+  const showSSH = activeSection !== 'sql' && activeSection !== 'redis' && activeSection !== 'es';
+  const showOther =
+    activeSection !== 'sql' &&
+    activeSection !== 'redis' &&
+    activeSection !== 'es' &&
+    activeSection !== 'ssh';
   const visibleCount =
     (showSQL ? sqlConns.length : 0) +
     (showRedis ? redisConns.length : 0) +
+    (showES ? esConns.length : 0) +
     (showSSH ? sshConns.length : 0) +
     (showOther ? otherConns.length : 0);
 
@@ -175,6 +183,18 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
           id: `redis-${conn.id}`,
           title: conn.name,
           kind: 'redis',
+          connectionId: conn.id,
+        },
+        split
+      );
+      return;
+    }
+    if (conn.type === 'es') {
+      openTab(
+        {
+          id: `es-${conn.id}`,
+          title: conn.name,
+          kind: 'es',
           connectionId: conn.id,
         },
         split
@@ -234,7 +254,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
   const renderGroup = (
     title: string,
     items: Connection[],
-    iconType: 'sql' | 'redis' | 'ssh' | 'other'
+    iconType: 'sql' | 'redis' | 'es' | 'ssh' | 'other'
   ) => {
     if (items.length === 0) return null;
     return (
@@ -248,9 +268,11 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
             const tabId =
               iconType === 'redis'
                 ? `redis-${conn.id}`
-                : iconType === 'ssh'
-                  ? `ssh-${conn.id}`
-                  : `sql-${conn.id}`;
+                : iconType === 'es'
+                  ? `es-${conn.id}`
+                  : iconType === 'ssh'
+                    ? `ssh-${conn.id}`
+                    : `sql-${conn.id}`;
             const isActive = activeTabId === tabId;
             const tun = conn.tunnel_id ? tunnelMap.get(conn.tunnel_id) : undefined;
             return (
@@ -273,6 +295,8 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   {iconType === 'redis' ? (
                     <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--danger)]" strokeWidth={1.9} />
+                  ) : iconType === 'es' ? (
+                    <SearchCode className="h-3.5 w-3.5 shrink-0 text-[var(--warning)]" strokeWidth={1.9} />
                   ) : iconType === 'ssh' ? (
                     <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" strokeWidth={1.85} />
                   ) : (
@@ -367,38 +391,43 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
           <div className="rounded-md border border-dashed border-[var(--border-subtle)] p-3 text-center">
             <p className="text-xs text-[var(--text-secondary)]">
               当前环境暂无匹配的
-              {activeSection === 'sql'
-                ? ' MySQL '
-                : activeSection === 'redis'
-                  ? ' Redis '
-                  : activeSection === 'ssh'
-                    ? ' SSH 服务器 '
-                    : ''}
-              连接
-            </p>
-            <button
-              type="button"
-              onClick={() => openNewConnectionModal(null)}
-              className="mt-2 text-xs font-medium text-[var(--accent)] hover:underline"
-            >
-              + 添加
-              {activeSection === 'sql'
-                ? ' MySQL 数据库'
-                : activeSection === 'redis'
-                  ? ' Redis 缓存'
-                  : activeSection === 'ssh'
-                    ? ' SSH 服务器'
-                    : '数据库 / Redis / SSH'}
-            </button>
-          </div>
-        ) : (
-          <>
-            {showSQL && renderGroup('MySQL 数据库', sqlConns, 'sql')}
-            {showRedis && renderGroup('Redis 缓存', redisConns, 'redis')}
-            {showSSH && renderGroup('SSH 服务器 / SFTP', sshConns, 'ssh')}
-            {showOther && renderGroup('其他连接', otherConns, 'other')}
-          </>
-        )}
+                {activeSection === 'sql'
+                  ? ' MySQL '
+                  : activeSection === 'redis'
+                    ? ' Redis '
+                    : activeSection === 'es'
+                      ? ' ES / OpenSearch '
+                      : activeSection === 'ssh'
+                        ? ' SSH 服务器 '
+                        : ''}
+                连接
+              </p>
+              <button
+                type="button"
+                onClick={() => openNewConnectionModal(null)}
+                className="mt-2 text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                + 添加
+                {activeSection === 'sql'
+                  ? ' MySQL 数据库'
+                  : activeSection === 'redis'
+                    ? ' Redis 缓存'
+                    : activeSection === 'es'
+                      ? ' ES / OpenSearch'
+                      : activeSection === 'ssh'
+                        ? ' SSH 服务器'
+                        : '数据库 / Redis / ES / SSH'}
+              </button>
+            </div>
+          ) : (
+            <>
+              {showSQL && renderGroup('MySQL 数据库', sqlConns, 'sql')}
+              {showRedis && renderGroup('Redis 缓存', redisConns, 'redis')}
+              {showES && renderGroup('ES / OpenSearch', esConns, 'es')}
+              {showSSH && renderGroup('SSH 服务器 / SFTP', sshConns, 'ssh')}
+              {showOther && renderGroup('其他连接', otherConns, 'other')}
+            </>
+          )}
       </div>
 
       {/* Pinned quick devtools */}

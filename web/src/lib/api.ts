@@ -1,9 +1,15 @@
 import type {
+  AIProviderId,
+  AIProviderInfo,
+  AISchemaMemorySummary,
   AuditLog,
   BootstrapPayload,
   Connection,
   ConnectionConfig,
   ConnectionType,
+  ESClusterOverview,
+  ESExecuteResult,
+  ESMappingResult,
   Environment,
   GuardDecision,
   Project,
@@ -250,6 +256,24 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  // Elasticsearch & OpenSearch
+  esCluster: (connId: string) =>
+    request<ESClusterOverview>(`/api/v1/es/${encodeURIComponent(connId)}/cluster`),
+
+  esMapping: (connId: string, index: string) =>
+    request<ESMappingResult>(
+      `/api/v1/es/${encodeURIComponent(connId)}/mapping?index=${encodeURIComponent(index)}`
+    ),
+
+  esExecute: (
+    connId: string,
+    payload: { method: string; path: string; body: string; confirmed?: boolean }
+  ) =>
+    request<ESExecuteResult>(`/api/v1/es/${encodeURIComponent(connId)}/execute`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   // Audit
   listAudit: (limit = 80) => request<AuditLog[]>(`/api/v1/audit?limit=${limit}`),
 
@@ -257,6 +281,35 @@ export const api = {
   checkUpdate: () => request<UpdateCheckResult>('/api/v1/update/check'),
   applyUpdate: () => request<UpdateStatus>('/api/v1/update/apply', { method: 'POST' }),
   updateStatus: () => request<UpdateStatus>('/api/v1/update/status'),
+
+  // AI CLI Assistant
+  aiProviders: (customPaths?: Record<string, string>) => {
+    const qs = customPaths && Object.keys(customPaths).length > 0
+      ? `?custom_paths=${encodeURIComponent(JSON.stringify(customPaths))}`
+      : '';
+    return request<{ providers: AIProviderInfo[]; default_provider: AIProviderId | '' }>(
+      `/api/v1/ai/providers${qs}`
+    );
+  },
+
+  aiMemoryGet: (connId: string) =>
+    request<AISchemaMemorySummary>(`/api/v1/ai/memory/${encodeURIComponent(connId)}`),
+
+  aiMemorySync: (connId: string) =>
+    request<AISchemaMemorySummary>(`/api/v1/ai/memory/${encodeURIComponent(connId)}/sync`, {
+      method: 'POST',
+    }),
+
+  aiMemoryUpdateNotes: (connId: string, notes: string, append = false) =>
+    request<AISchemaMemorySummary>(`/api/v1/ai/memory/${encodeURIComponent(connId)}/notes`, {
+      method: 'PUT',
+      body: JSON.stringify({ notes, append }),
+    }),
+
+  aiMemoryDelete: (connId: string) =>
+    request<{ ok: boolean }>(`/api/v1/ai/memory/${encodeURIComponent(connId)}`, {
+      method: 'DELETE',
+    }),
 
   // Export
   prepareCSVExport: (payload: {

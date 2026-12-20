@@ -5,6 +5,7 @@ import {
   PanelLeft,
   Search,
   Settings2,
+  Sparkles,
   Layers,
 } from 'lucide-react';
 import type { Environment, Project } from '@/types';
@@ -33,6 +34,8 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
     setActiveEnv,
     toggleSidebar,
     setCommandPaletteOpen,
+    aiDrawerOpen,
+    toggleAIDrawer,
   } = useWorkspaceStore();
 
   const isProd = activeEnv?.level === 'prod';
@@ -152,8 +155,22 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
         </kbd>
       </button>
 
-      {/* Right spacer to keep command palette balanced */}
-      <div className="w-8 shrink-0" />
+      {/* Right: AI Assistant drawer toggle */}
+      <div className="flex items-center justify-end shrink-0">
+        <button
+          type="button"
+          onClick={toggleAIDrawer}
+          title="打开/收起本机 CLI AI 助手 (⌘J)"
+          className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+            aiDrawerOpen
+              ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.8} />
+          <span>AI 助手</span>
+        </button>
+      </div>
     </header>
   );
 };

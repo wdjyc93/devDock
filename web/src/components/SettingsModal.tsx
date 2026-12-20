@@ -1,15 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowUpCircle,
+  CheckCircle2,
   Code2,
   Copy,
   Info,
   Moon,
   Palette,
+  RefreshCw,
   RotateCcw,
+  Sparkles,
   Sun,
   X,
 } from 'lucide-react';
+import type { AIProviderId, AIProviderInfo } from '@/types';
+import { api } from '@/lib/api';
 import { DEFAULT_SETTINGS, useWorkspaceStore } from '@/stores/workspace';
 
 interface SettingsModalProps {
@@ -17,7 +22,7 @@ interface SettingsModalProps {
   version?: string;
 }
 
-type SettingsTab = 'appearance' | 'sql' | 'about';
+type SettingsTab = 'appearance' | 'sql' | 'ai' | 'about';
 
 const UI_FONT_SIZES = [12, 13, 14, 15, 16];
 const SQL_LIMIT_OPTIONS = [100, 500, 1000, 2000, 5000, 10000];
@@ -57,6 +62,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
   } = useWorkspaceStore();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('appearance');
+  const [aiProviders, setAiProviders] = useState<AIProviderInfo[]>([]);
+  const [aiDefaultProvider, setAiDefaultProvider] = useState<AIProviderId | ''>('');
+  const [loadingAI, setLoadingAI] = useState(false);
+
+  const probeAI = async () => {
+    setLoadingAI(true);
+    try {
+      const res = await api.aiProviders(settings.aiCustomPaths);
+      setAiProviders(res.providers || []);
+      setAiDefaultProvider(res.default_provider || '');
+    } catch (e) {
+      pushToast({ kind: 'error', title: '检测本机 AI CLI 失败', detail: (e as Error).message });
+    } finally {
+      setLoadingAI(false);
+    }
+  };
+
+  useEffect(() => {
+    if (settingsModalOpen && activeTab === 'ai') {
+      void probeAI();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsModalOpen, activeTab]);
 
   if (!settingsModalOpen) return null;
 
@@ -85,6 +113,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
   const navItems: { id: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'appearance', label: '外观与字体', icon: Palette },
     { id: 'sql', label: 'SQL 编辑器', icon: Code2 },
+    { id: 'ai', label: 'AI 助手 (CLI)', icon: Sparkles },
     { id: 'about', label: '关于与更新', icon: Info },
   ];
 
@@ -326,6 +355,165 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                     className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
                   />
                 </label>
+              </div>
+            )}
+
+            {activeTab === 'ai' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      默认 AI CLI 引擎
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      零配置复用本机已登录 CLI（优先顺序：Antigravity `agy` → `claude` → `codex` → `gemini` → `ollama`）。
+                    </div>
+                  </div>
+                  <select
+                    aria-label="默认 AI CLI 引擎"
+                    value={settings.aiProvider}
+                    onChange={(e) => updateSettings({ aiProvider: e.target.value as AIProviderId })}
+                    className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none cursor-pointer"
+                  >
+                    <option value="auto" className="bg-[var(--bg-panel)]">
+                      自动首选 ({aiDefaultProvider || 'agy 优先'})
+                    </option>
+                    <option value="agy" className="bg-[var(--bg-panel)]">
+                      Antigravity CLI (agy)
+                    </option>
+                    <option value="claude" className="bg-[var(--bg-panel)]">
+                      Claude Code (claude)
+                    </option>
+                    <option value="codex" className="bg-[var(--bg-panel)]">
+                      Codex CLI (codex)
+                    </option>
+                    <option value="gemini" className="bg-[var(--bg-panel)]">
+                      Gemini CLI (gemini)
+                    </option>
+                    <option value="ollama" className="bg-[var(--bg-panel)]">
+                      Ollama 本地模型
+                    </option>
+                  </select>
+                </div>
+
+                {/* Detected CLIs */}
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[var(--text-primary)]">
+                      本机 CLI 检测状态
+                    </span>
+                    <button
+                      type="button"
+                      disabled={loadingAI}
+                      onClick={() => void probeAI()}
+                      className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${loadingAI ? 'animate-spin' : ''}`} />
+                      重新检测
+                    </button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {aiProviders.map((p) => (
+                      <div
+                        key={p.id}
+                        className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-2 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`h-2 w-2 rounded-full shrink-0 ${
+                                p.available ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]'
+                              }`}
+                            />
+                            <span className="text-xs font-medium text-[var(--text-primary)]">
+                              {p.name}
+                            </span>
+                            {p.priority === 1 && (
+                              <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--accent)]">
+                                首位默认
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10.5px] font-mono-code ${
+                              p.available ? 'text-[var(--success)]' : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {p.available && <CheckCircle2 className="h-3 w-3" />}
+                            {p.available ? p.version || '已就绪' : '未检测到'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            value={settings.aiCustomPaths[p.id] ?? ''}
+                            onChange={(e) =>
+                              updateSettings({
+                                aiCustomPaths: {
+                                  ...settings.aiCustomPaths,
+                                  [p.id]: e.target.value,
+                                },
+                              })
+                            }
+                            placeholder={
+                              p.binary_path
+                                ? `自动定位: ${p.binary_path}`
+                                : `可填入自定义 ${p.binary} 绝对路径`
+                            }
+                            className="h-6 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 font-mono-code text-[10.5px] text-[var(--text-secondary)] outline-none focus:border-[var(--accent)]"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Model & Effort */}
+                <div className="grid grid-cols-2 gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                      指定模型（可选，留空用 CLI 默认）
+                    </label>
+                    <input
+                      value={settings.aiModel}
+                      onChange={(e) => updateSettings({ aiModel: e.target.value })}
+                      placeholder="例如 gemini-4-hydrogen / sonnet"
+                      className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                      推理深度 (--effort，agy 支持)
+                    </label>
+                    <select
+                      value={settings.aiEffort}
+                      onChange={(e) =>
+                        updateSettings({
+                          aiEffort: e.target.value as '' | 'low' | 'medium' | 'high',
+                        })
+                      }
+                      className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs outline-none cursor-pointer"
+                    >
+                      <option value="">CLI 默认</option>
+                      <option value="low">Low（更快响应）</option>
+                      <option value="medium">Medium（均衡）</option>
+                      <option value="high">High（深度排查）</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Custom prompt preference */}
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
+                    附加系统指令（可选）
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={settings.aiCustomInstruction}
+                    onChange={(e) => updateSettings({ aiCustomInstruction: e.target.value })}
+                    placeholder="例如：优先生成 MySQL 8.0 语法，字段名加反引号，解释不超过 3 句"
+                    className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 text-xs outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
               </div>
             )}
 

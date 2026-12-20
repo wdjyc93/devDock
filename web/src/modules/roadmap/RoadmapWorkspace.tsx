@@ -3,10 +3,10 @@ import { Globe, MessageSquare, SearchCode, Terminal } from 'lucide-react';
 
 const UPCOMING = [
   {
-    phase: 'Phase 2',
+    phase: '已上线 (v0.2.0)',
     name: 'Elasticsearch & OpenSearch DSL 工作区',
     icon: SearchCode,
-    desc: '索引/分片健康一览、Kibana DevTools 风格多段 DSL 编辑器、Mapping 字段补全与 JSON/表格切换视图，自动复用已有 SSH 跳板机隧道池。',
+    desc: '索引/分片健康一览、Kibana DevTools 风格多段 DSL 编辑器、Mapping 字段补全与 JSON/表格切换视图，自动复用已有 SSH 跳板机隧道池与只读护栏。',
   },
   {
     phase: '已上线 (v0.1.7)',

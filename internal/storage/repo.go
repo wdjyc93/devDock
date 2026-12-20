@@ -560,3 +560,75 @@ func (s *Store) ListAuditLogs(limit int) ([]AuditLog, error) {
 	}
 	return out, rows.Err()
 }
+
+// --- AI Schema Memory ---
+
+func (s *Store) GetSchemaMemory(connectionID string) (SchemaMemoryRecord, bool, error) {
+	var r SchemaMemoryRecord
+	err := s.db.QueryRow(
+		`SELECT connection_id, source_type, snapshot_json, notes, db_count, table_count, field_count, updated_at FROM ai_schema_memory WHERE connection_id = ?`,
+		connectionID,
+	).Scan(&r.ConnectionID, &r.SourceType, &r.SnapshotJSON, &r.Notes, &r.DBCount, &r.TableCount, &r.FieldCount, &r.UpdatedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return SchemaMemoryRecord{}, false, nil
+		}
+		return SchemaMemoryRecord{}, false, err
+	}
+	return r, true, nil
+}
+
+func (s *Store) SaveSchemaMemorySnapshot(connectionID, sourceType, snapshotJSON string, dbCount, tableCount, fieldCount int) (SchemaMemoryRecord, error) {
+	now := time.Now().UTC()
+	existingNotes := ""
+	if cur, ok, err := s.GetSchemaMemory(connectionID); err == nil && ok {
+		existingNotes = cur.Notes
+	}
+	_, err := s.db.Exec(
+		`INSERT INTO ai_schema_memory (connection_id, source_type, snapshot_json, notes, db_count, table_count, field_count, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(connection_id) DO UPDATE SET
+		   source_type = excluded.source_type,
+		   snapshot_json = excluded.snapshot_json,
+		   db_count = excluded.db_count,
+		   table_count = excluded.table_count,
+		   field_count = excluded.field_count,
+		   updated_at = excluded.updated_at`,
+		connectionID, sourceType, snapshotJSON, existingNotes, dbCount, tableCount, fieldCount, now,
+	)
+	if err != nil {
+		return SchemaMemoryRecord{}, err
+	}
+	return SchemaMemoryRecord{
+		ConnectionID: connectionID,
+		SourceType:   sourceType,
+		SnapshotJSON: snapshotJSON,
+		Notes:        existingNotes,
+		DBCount:      dbCount,
+		TableCount:   tableCount,
+		FieldCount:   fieldCount,
+		UpdatedAt:    now,
+	}, nil
+}
+
+func (s *Store) UpdateSchemaMemoryNotes(connectionID, sourceType, notes string) (SchemaMemoryRecord, error) {
+	now := time.Now().UTC()
+	_, err := s.db.Exec(
+		`INSERT INTO ai_schema_memory (connection_id, source_type, snapshot_json, notes, db_count, table_count, field_count, updated_at)
+		 VALUES (?, ?, '{}', ?, 0, 0, 0, ?)
+		 ON CONFLICT(connection_id) DO UPDATE SET
+		   notes = excluded.notes,
+		   updated_at = excluded.updated_at`,
+		connectionID, sourceType, notes, now,
+	)
+	if err != nil {
+		return SchemaMemoryRecord{}, err
+	}
+	rec, _, err := s.GetSchemaMemory(connectionID)
+	return rec, err
+}
+
+func (s *Store) DeleteSchemaMemory(connectionID string) error {
+	_, err := s.db.Exec(`DELETE FROM ai_schema_memory WHERE connection_id = ?`, connectionID)
+	return err
+}

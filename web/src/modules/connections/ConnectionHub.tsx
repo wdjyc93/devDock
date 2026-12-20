@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   Search,
+  SearchCode,
   Shield,
   Terminal,
   Trash2,
@@ -32,7 +33,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
   activeEnv,
   onRefresh,
 }) => {
-  const [typeFilter, setTypeFilter] = useState<'all' | 'sql' | 'redis' | 'ssh'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'sql' | 'redis' | 'es' | 'ssh'>('all');
   const [scopeAllEnvs, setScopeAllEnvs] = useState(false);
   const [query, setQuery] = useState('');
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -88,6 +89,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
       if (!scopeAllEnvs && activeEnv && c.env_id !== activeEnv.id) return false;
       if (typeFilter === 'sql' && c.type !== 'mysql') return false;
       if (typeFilter === 'redis' && c.type !== 'redis') return false;
+      if (typeFilter === 'es' && c.type !== 'es') return false;
       if (typeFilter === 'ssh' && c.type !== 'ssh') return false;
       if (query.trim()) {
         const q = query.trim().toLowerCase();
@@ -108,6 +110,10 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
     }
     if (c.type === 'mysql') {
       openTab({ id: `sql-${c.id}`, title: c.name, kind: 'sql', connectionId: c.id }, split);
+      return;
+    }
+    if (c.type === 'es') {
+      openTab({ id: `es-${c.id}`, title: c.name, kind: 'es', connectionId: c.id }, split);
       return;
     }
     if (c.type === 'ssh') {
@@ -166,7 +172,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
               统一连接中心
             </h1>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-              按环境集中管理 MySQL、Redis 与跳板机隧道，点击即可打开工作区。
+              按环境集中管理 MySQL、Redis、Elasticsearch/OpenSearch 与跳板机隧道，点击即可打开工作区。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -197,6 +203,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                 ['all', '全部数据源'],
                 ['sql', 'MySQL'],
                 ['redis', 'Redis'],
+                ['es', 'ES / OpenSearch'],
                 ['ssh', 'SSH / SFTP'],
               ] as const
             ).map(([k, label]) => (
@@ -271,8 +278,9 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
               const tun = c.tunnel_id ? tunnelMap.get(c.tunnel_id) : undefined;
               const badge = testBadges[c.id];
               const isRedis = c.type === 'redis';
+              const isES = c.type === 'es';
               const isSSH = c.type === 'ssh';
-              const defaultPort = isRedis ? 6379 : isSSH ? 22 : 3306;
+              const defaultPort = isRedis ? 6379 : isES ? 9200 : isSSH ? 22 : 3306;
               const endpoint = isSSH
                 ? `${c.config.username || 'root'}@${c.config.host || '127.0.0.1'}:${c.config.port || defaultPort}`
                 : `${c.config.host || '127.0.0.1'}:${c.config.port || defaultPort}`;
@@ -295,13 +303,17 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                       className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${
                         isRedis
                           ? 'border-[var(--danger)]/25 bg-[var(--danger-soft)] text-[var(--danger)]'
-                          : isSSH
-                            ? 'border-[var(--success)]/25 bg-[var(--success-soft)] text-[var(--success)]'
-                            : 'border-[var(--accent)]/25 bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : isES
+                            ? 'border-[var(--warning)]/25 bg-[var(--warning-soft)] text-[var(--warning)]'
+                            : isSSH
+                              ? 'border-[var(--success)]/25 bg-[var(--success-soft)] text-[var(--success)]'
+                              : 'border-[var(--accent)]/25 bg-[var(--accent-soft)] text-[var(--accent)]'
                       }`}
                     >
                       {isRedis ? (
                         <Zap className="h-4 w-4" />
+                      ) : isES ? (
+                        <SearchCode className="h-4 w-4" />
                       ) : isSSH ? (
                         <Terminal className="h-4 w-4" />
                       ) : (

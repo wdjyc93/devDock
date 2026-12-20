@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"devdock/internal/ai"
 	"devdock/internal/config"
+	esdriver "devdock/internal/drivers/es"
 	redisdriver "devdock/internal/drivers/redis"
 	sshdriver "devdock/internal/drivers/ssh"
 	sqldriver "devdock/internal/drivers/sql"
@@ -25,10 +27,12 @@ type Server struct {
 	sqlMgr  *sqldriver.Manager
 	redis   *redisdriver.Manager
 	sshMgr  *sshdriver.Manager
+	esMgr   *esdriver.Manager
+	aiSvc   *ai.Service
 	uiFS    fs.FS
 }
 
-func NewServer(cfg config.Config, store *storage.Store, tunnels *tunnel.Pool, sqlMgr *sqldriver.Manager, redisMgr *redisdriver.Manager, sshMgr *sshdriver.Manager, uiFS fs.FS) *Server {
+func NewServer(cfg config.Config, store *storage.Store, tunnels *tunnel.Pool, sqlMgr *sqldriver.Manager, redisMgr *redisdriver.Manager, sshMgr *sshdriver.Manager, esMgr *esdriver.Manager, aiSvc *ai.Service, uiFS fs.FS) *Server {
 	return &Server{
 		cfg:     cfg,
 		store:   store,
@@ -36,6 +40,8 @@ func NewServer(cfg config.Config, store *storage.Store, tunnels *tunnel.Pool, sq
 		sqlMgr:  sqlMgr,
 		redis:   redisMgr,
 		sshMgr:  sshMgr,
+		esMgr:   esMgr,
+		aiSvc:   aiSvc,
 		uiFS:    uiFS,
 	}
 }
@@ -109,6 +115,11 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/v1/redis/{id}/ttl", s.handleRedisUpdateTTL)
 	apiMux.HandleFunc("POST /api/v1/redis/{id}/command", s.handleRedisCommand)
 
+	// Elasticsearch & OpenSearch Driver endpoints
+	apiMux.HandleFunc("GET /api/v1/es/{id}/cluster", s.handleESCluster)
+	apiMux.HandleFunc("GET /api/v1/es/{id}/mapping", s.handleESMapping)
+	apiMux.HandleFunc("POST /api/v1/es/{id}/execute", s.handleESExecute)
+
 	// SSH Terminal (WebSocket PTY) & SFTP File Manager endpoints
 	apiMux.HandleFunc("GET /api/v1/ssh/{id}/terminal", s.handleSSHTerminal)
 	apiMux.HandleFunc("GET /api/v1/ssh/{id}/sftp/list", s.handleSFTPList)
@@ -126,6 +137,14 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("PUT /api/v1/queries/{id}", s.handleUpdateQuery)
 	apiMux.HandleFunc("DELETE /api/v1/queries/{id}", s.handleDeleteQuery)
 	apiMux.HandleFunc("GET /api/v1/audit", s.handleListAudit)
+
+	// AI CLI Assistant endpoints
+	apiMux.HandleFunc("GET /api/v1/ai/providers", s.handleAIProviders)
+	apiMux.HandleFunc("POST /api/v1/ai/stream", s.handleAIStream)
+	apiMux.HandleFunc("GET /api/v1/ai/memory/{id}", s.handleAIMemoryGet)
+	apiMux.HandleFunc("POST /api/v1/ai/memory/{id}/sync", s.handleAIMemorySync)
+	apiMux.HandleFunc("PUT /api/v1/ai/memory/{id}/notes", s.handleAIMemoryUpdateNotes)
+	apiMux.HandleFunc("DELETE /api/v1/ai/memory/{id}", s.handleAIMemoryDelete)
 
 	mux.Handle("/api/", s.securityMiddleware(apiMux))
 
@@ -474,8 +493,8 @@ func (s *Server) handleCreateConnection(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "env_id, type and name are required")
 		return
 	}
-	if in.Type != "mysql" && in.Type != "redis" && in.Type != "ssh" {
-		writeError(w, http.StatusBadRequest, "only mysql, redis and ssh connections are supported")
+	if in.Type != "mysql" && in.Type != "redis" && in.Type != "ssh" && in.Type != "es" {
+		writeError(w, http.StatusBadRequest, "only mysql, redis, ssh and es connections are supported")
 		return
 	}
 	if in.Password == "" && in.Token == "" && in.PrivateKey == "" && in.Passphrase == "" && in.SourceConnectionID != "" {
@@ -501,8 +520,8 @@ func (s *Server) handleUpdateConnection(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid payload")
 		return
 	}
-	if in.Type != "" && in.Type != "mysql" && in.Type != "redis" && in.Type != "ssh" {
-		writeError(w, http.StatusBadRequest, "only mysql, redis and ssh connections are supported")
+	if in.Type != "" && in.Type != "mysql" && in.Type != "redis" && in.Type != "ssh" && in.Type != "es" {
+		writeError(w, http.StatusBadRequest, "only mysql, redis, ssh and es connections are supported")
 		return
 	}
 	c, err := s.store.UpdateConnection(id, in)
@@ -513,6 +532,7 @@ func (s *Server) handleUpdateConnection(w http.ResponseWriter, r *http.Request) 
 	s.sqlMgr.Evict(id)
 	s.redis.Evict(id)
 	s.sshMgr.Evict(id)
+	s.esMgr.Evict(id)
 	writeJSON(w, http.StatusOK, c)
 }
 
@@ -521,6 +541,7 @@ func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request) 
 	s.sqlMgr.Evict(id)
 	s.redis.Evict(id)
 	s.sshMgr.Evict(id)
+	s.esMgr.Evict(id)
 	if err := s.store.DeleteConnection(id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -574,10 +595,12 @@ func (s *Server) runConnectionTest(w http.ResponseWriter, ctx context.Context, c
 		writeJSON(w, http.StatusOK, s.redis.Test(tctx, conn, sec))
 	case "ssh":
 		writeJSON(w, http.StatusOK, s.sshMgr.Test(tctx, conn, sec))
+	case "es":
+		writeJSON(w, http.StatusOK, s.esMgr.Test(tctx, conn, sec))
 	default:
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      false,
-			"message": "当前仅支持 MySQL、Redis 与 SSH 连接，不支持类型：" + conn.Type,
+			"message": "当前仅支持 MySQL、Redis、SSH 与 ES/OpenSearch 连接，不支持类型：" + conn.Type,
 		})
 	}
 }
@@ -968,6 +991,108 @@ func (s *Server) handleRedisCommand(w http.ResponseWriter, r *http.Request) {
 		"output":      out,
 		"duration_ms": dur,
 	})
+}
+
+// --- Elasticsearch & OpenSearch Endpoints ---
+
+func (s *Server) handleESCluster(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	res, err := s.esMgr.ClusterOverview(r.Context(), conn, sec)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleESMapping(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	index := r.URL.Query().Get("index")
+	res, err := s.esMgr.GetMapping(r.Context(), conn, sec, index)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleESExecute(w http.ResponseWriter, r *http.Request) {
+	conn, sec, err := s.store.GetConnectionWithSecret(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	env, _ := s.store.GetEnvironment(conn.EnvID)
+
+	var body esdriver.ExecuteRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if strings.TrimSpace(body.Path) == "" {
+		body.Path = "/"
+	}
+	if strings.TrimSpace(body.Method) == "" {
+		body.Method = http.MethodGet
+	}
+
+	readOnly := env.ReadOnlyDefault || conn.Config.ReadOnly
+	decision := guard.CheckES(env.Level, readOnly, body.Method, body.Path)
+	summary := strings.ToUpper(strings.TrimSpace(body.Method)) + " " + strings.TrimSpace(body.Path)
+
+	if decision.Action == guard.ActionBlock {
+		s.store.AppendAudit(storage.AuditLog{
+			EnvID:        conn.EnvID,
+			ConnectionID: conn.ID,
+			Module:       "es",
+			Action:       "execute",
+			Summary:      truncate(summary, 160),
+			Status:       "blocked",
+		})
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": decision.Reason, "guard": decision})
+		return
+	}
+	if decision.Action == guard.ActionRequireConfirm && !body.Confirmed {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": decision.Reason, "guard": decision})
+		return
+	}
+
+	res, err := s.esMgr.Execute(r.Context(), conn, sec, body)
+	if err != nil {
+		s.store.AppendAudit(storage.AuditLog{
+			EnvID:        conn.EnvID,
+			ConnectionID: conn.ID,
+			Module:       "es",
+			Action:       "execute",
+			Summary:      truncate(summary, 160),
+			Status:       "error",
+		})
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	status := "ok"
+	if res.StatusCode >= 400 {
+		status = "error"
+	}
+	s.store.AppendAudit(storage.AuditLog{
+		EnvID:        conn.EnvID,
+		ConnectionID: conn.ID,
+		Module:       "es",
+		Action:       "execute",
+		Summary:      truncate(summary, 160),
+		Status:       status,
+		DurationMs:   res.DurationMs,
+	})
+	writeJSON(w, http.StatusOK, res)
 }
 
 // --- Queries & Audit ---

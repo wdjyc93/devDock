@@ -12,8 +12,10 @@ import (
 	"syscall"
 	"time"
 
+	"devdock/internal/ai"
 	"devdock/internal/api"
 	"devdock/internal/config"
+	esdriver "devdock/internal/drivers/es"
 	redisdriver "devdock/internal/drivers/redis"
 	sshdriver "devdock/internal/drivers/ssh"
 	sqldriver "devdock/internal/drivers/sql"
@@ -29,10 +31,12 @@ func main() {
 		Port:    19820,
 		DataDir: config.DefaultDataDir(),
 	}
+	var parentPID int
 	flag.StringVar(&cfg.Host, "host", cfg.Host, "listen host (default 127.0.0.1)")
 	flag.IntVar(&cfg.Port, "port", cfg.Port, "listen port")
 	flag.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "local data directory")
 	flag.BoolVar(&cfg.DevMode, "dev", false, "run in development mode (disables session token check for local Vite proxy)")
+	flag.IntVar(&parentPID, "parent-pid", 0, "exit cleanly when parent process terminates")
 	flag.Parse()
 
 	if !cfg.DevMode {
@@ -61,6 +65,11 @@ func main() {
 	sshMgr := sshdriver.NewManager(tunnelPool)
 	defer sshMgr.CloseAll()
 
+	esMgr := esdriver.NewManager(tunnelPool)
+	defer esMgr.CloseAll()
+
+	aiSvc := ai.NewService(cfg.DataDir)
+
 	var uiFS fs.FS
 	if !cfg.DevMode {
 		if sub, err := webui.DistFS(); err == nil {
@@ -68,7 +77,7 @@ func main() {
 		}
 	}
 
-	srv := api.NewServer(cfg, store, tunnelPool, sqlMgr, redisMgr, sshMgr, uiFS)
+	srv := api.NewServer(cfg, store, tunnelPool, sqlMgr, redisMgr, sshMgr, esMgr, aiSvc, uiFS)
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
 	httpSrv := &http.Server{
 		Addr:              addr,
@@ -89,7 +98,33 @@ func main() {
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	<-sigCh
+
+	doneCh := make(chan struct{}, 1)
+	go func() {
+		<-sigCh
+		select {
+		case doneCh <- struct{}{}:
+		default:
+		}
+	}()
+
+	if parentPID > 0 {
+		go func() {
+			ticker := time.NewTicker(2 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				if os.Getppid() != parentPID {
+					select {
+					case doneCh <- struct{}{}:
+					default:
+					}
+					return
+				}
+			}
+		}()
+	}
+
+	<-doneCh
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

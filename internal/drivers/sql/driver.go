@@ -870,3 +870,102 @@ func normalizeSQLValue(v any) any {
 		return val
 	}
 }
+
+type TableMemory struct {
+	Database string       `json:"database"`
+	Name     string       `json:"name"`
+	Type     string       `json:"type"`
+	Comment  string       `json:"comment,omitempty"`
+	Rows     int64        `json:"rows,omitempty"`
+	Columns  []ColumnInfo `json:"columns"`
+}
+
+type ConnectionSchemaSnapshot struct {
+	Databases []string      `json:"databases"`
+	Tables    []TableMemory `json:"tables"`
+}
+
+// InspectAllSchemas reads non-system databases, tables, table comments, and columns
+// across the whole SQL connection in two fast metadata queries for persistent AI memory.
+func (m *Manager) InspectAllSchemas(ctx context.Context, conn storage.Connection, sec storage.ConnectionSecret) (ConnectionSchemaSnapshot, error) {
+	db, err := m.getDB(conn, sec, "")
+	if err != nil {
+		return ConnectionSchemaSnapshot{}, err
+	}
+
+	const sysFilter = `'information_schema','mysql','performance_schema','sys'`
+
+	tRows, err := db.QueryContext(ctx, fmt.Sprintf(`
+		SELECT table_schema, table_name, table_type, COALESCE(table_comment, ''), COALESCE(table_rows, 0)
+		FROM information_schema.tables
+		WHERE table_schema NOT IN (%s)
+		ORDER BY table_schema, table_name`, sysFilter))
+	if err != nil {
+		return ConnectionSchemaSnapshot{}, err
+	}
+	defer tRows.Close()
+
+	dbSet := make(map[string]bool)
+	var databases []string
+	tableIndex := make(map[string]int)
+	var tables []TableMemory
+
+	for tRows.Next() {
+		var schemaName, tableName, rawType, comment string
+		var rowsCount int64
+		if err := tRows.Scan(&schemaName, &tableName, &rawType, &comment, &rowsCount); err != nil {
+			continue
+		}
+		if !dbSet[schemaName] {
+			dbSet[schemaName] = true
+			databases = append(databases, schemaName)
+		}
+		kind := "TABLE"
+		if strings.Contains(strings.ToUpper(rawType), "VIEW") {
+			kind = "VIEW"
+		}
+		key := schemaName + "." + tableName
+		tableIndex[key] = len(tables)
+		tables = append(tables, TableMemory{
+			Database: schemaName,
+			Name:     tableName,
+			Type:     kind,
+			Comment:  strings.TrimSpace(comment),
+			Rows:     rowsCount,
+			Columns:  []ColumnInfo{},
+		})
+	}
+	if err := tRows.Err(); err != nil {
+		return ConnectionSchemaSnapshot{}, err
+	}
+
+	cRows, err := db.QueryContext(ctx, fmt.Sprintf(`
+		SELECT table_schema, table_name, column_name, column_type, is_nullable, column_key, COALESCE(column_comment, '')
+		FROM information_schema.columns
+		WHERE table_schema NOT IN (%s)
+		ORDER BY table_schema, table_name, ordinal_position`, sysFilter))
+	if err != nil {
+		return ConnectionSchemaSnapshot{}, err
+	}
+	defer cRows.Close()
+
+	for cRows.Next() {
+		var schemaName, tableName, isNull, colKey string
+		var c ColumnInfo
+		if err := cRows.Scan(&schemaName, &tableName, &c.Name, &c.DataType, &isNull, &colKey, &c.Comment); err != nil {
+			continue
+		}
+		c.Nullable = strings.EqualFold(isNull, "YES")
+		c.PrimaryKey = strings.EqualFold(colKey, "PRI")
+		if idx, ok := tableIndex[schemaName+"."+tableName]; ok {
+			tables[idx].Columns = append(tables[idx].Columns, c)
+		}
+	}
+	if databases == nil {
+		databases = []string{}
+	}
+	if tables == nil {
+		tables = []TableMemory{}
+	}
+	return ConnectionSchemaSnapshot{Databases: databases, Tables: tables}, cRows.Err()
+}

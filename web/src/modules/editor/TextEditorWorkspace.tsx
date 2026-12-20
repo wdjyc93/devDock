@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
-import '@/lib/monaco';
+import { DEVDOCK_MONACO_BASE_OPTIONS, getDevDockMonacoTheme } from '@/lib/monaco';
 import {
   ArrowDownAZ,
   Braces,
@@ -331,11 +331,14 @@ export const TextEditorWorkspace: React.FC = () => {
   const {
     theme,
     settings,
+    activeTabId,
     pushToast,
     sendToDevTool,
     confirmAction,
     pendingEditorFiles,
     clearPendingEditorFiles,
+    setAIContext,
+    openAIDrawer,
   } = useWorkspaceStore();
 
   const initial = useMemo(() => loadSavedDocs(), []);
@@ -448,12 +451,69 @@ export const TextEditorWorkspace: React.FC = () => {
     };
   }, [tabCtxMenu]);
 
-  const updateActiveDoc = (patch: Partial<EditorDocument>) => {
-    setDocs((prev) =>
-      prev.map((d) =>
-        d.id === activeDoc.id ? { ...d, ...patch, updatedAt: Date.now() } : d
-      )
-    );
+  const updateActiveDoc = useCallback(
+    (patch: Partial<EditorDocument>) => {
+      setDocs((prev) =>
+        prev.map((d) =>
+          d.id === activeDoc.id ? { ...d, ...patch, updatedAt: Date.now() } : d
+        )
+      );
+    },
+    [activeDoc.id]
+  );
+
+  const editorAIContext = useMemo(
+    () => ({
+      source: 'editor' as const,
+      label: `编辑器 · ${activeDoc.title} (${activeDoc.language})`,
+      text: `文档标题: ${activeDoc.title}\n语言格式: ${activeDoc.language}\n内容:\n${activeDoc.content.slice(0, 12000)}`,
+      applyLabel: '插入文档',
+    }),
+    [activeDoc.title, activeDoc.language, activeDoc.content]
+  );
+
+  const applyTextFromAI = useCallback(
+    (code: string) => {
+      const cleaned = code.trim();
+      if (!cleaned) return;
+      updateActiveDoc({
+        content: activeDoc.content.trim()
+          ? `${activeDoc.content.replace(/\s+$/, '')}\n\n${cleaned}`
+          : cleaned,
+      });
+      pushToast({ kind: 'success', title: '已插入当前文档' });
+    },
+    [activeDoc.content, updateActiveDoc, pushToast]
+  );
+
+  useEffect(() => {
+    if (activeTabId === 'tab-editor') {
+      setAIContext(editorAIContext, applyTextFromAI);
+    }
+  }, [activeTabId, editorAIContext, applyTextFromAI, setAIContext]);
+
+  const handleAnalyzeWithAI = () => {
+    const ed = editorRef.current;
+    const model = ed?.getModel();
+    const sel = ed?.getSelection();
+    const selectedText =
+      sel && model && !sel.isEmpty() ? model.getValueInRange(sel).trim() : '';
+    const targetText = selectedText || activeDoc.content.trim();
+    if (!targetText) {
+      pushToast({ kind: 'info', title: '当前文档为空，请先输入或打开需要分析的文本' });
+      return;
+    }
+    openAIDrawer({
+      task: 'editor_analyze',
+      context: {
+        source: 'editor',
+        label: `编辑器 · ${activeDoc.title}${selectedText ? ' (选中片段)' : ''}`,
+        text: `文档标题: ${activeDoc.title}\n语言: ${activeDoc.language}\n待分析文本:\n${targetText.slice(0, 12000)}`,
+        applyLabel: '插入文档',
+      },
+      prompt: '请分析以上文本/日志/配置的核心问题、关键异常点，并给出排查或改写建议。',
+      autoSend: true,
+    });
   };
 
   const createNewDoc = (title?: string, content = '', language?: string) => {
@@ -785,9 +845,9 @@ export const TextEditorWorkspace: React.FC = () => {
             type="button"
             onClick={() => createNewDoc()}
             title="新建空白草稿"
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)]/60 hover:bg-[var(--accent)]/20 cursor-pointer transition-colors"
           >
-            <Plus className="h-3 w-3" />
+            <Plus className="h-3.5 w-3.5 stroke-[2.2]" />
             <span>新建</span>
           </button>
         </div>
@@ -820,7 +880,7 @@ export const TextEditorWorkspace: React.FC = () => {
           <button
             type="button"
             onClick={() => void handleExportFile()}
-            title="导出保存至系统下载目录 (⌘S)"
+            title="导出 / 另存为本地文件 (⌘S)"
             className="inline-flex h-7 items-center gap-1 rounded bg-[var(--accent)] px-2.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
@@ -931,6 +991,15 @@ export const TextEditorWorkspace: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={handleAnalyzeWithAI}
+            title="使用本机 AI CLI 分析选中文本或当前文档异常/结构"
+            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 cursor-pointer"
+          >
+            <Sparkles className="h-3 w-3" />
+            <span>AI 分析</span>
+          </button>
+          <button
+            type="button"
             onClick={() => sendToDevTool('diff', activeDoc.content, true)}
             title="发送到右侧分屏 Diff 对比工具"
             className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
@@ -958,7 +1027,7 @@ export const TextEditorWorkspace: React.FC = () => {
               height="100%"
               path={`inmemory://devdock/editor/${activeDoc.id}.${activeDoc.language}`}
               language={activeDoc.language}
-              theme={theme === 'dark' ? 'vs-dark' : 'light'}
+              theme={getDevDockMonacoTheme(theme)}
               value={activeDoc.content}
               onChange={(val) => updateActiveDoc({ content: val ?? '' })}
               onMount={(editor, monaco) => {
@@ -971,13 +1040,11 @@ export const TextEditorWorkspace: React.FC = () => {
                 });
               }}
               options={{
-                minimap: { enabled: false },
+                ...DEVDOCK_MONACO_BASE_OPTIONS,
                 fontSize: settings.editorFontSize,
                 fontFamily: settings.editorFontFamily,
                 lineNumbers: settings.sqlLineNumbers ? 'on' : 'off',
                 wordWrap: wordWrap ? 'on' : 'off',
-                scrollBeyondLastLine: false,
-                automaticLayout: true,
                 padding: { top: 10, bottom: 10 },
                 renderWhitespace: 'selection',
               }}

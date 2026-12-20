@@ -5,6 +5,7 @@ import {
   FileEdit,
   History,
   LayoutGrid,
+  SearchCode,
   Settings,
   Shield,
   Terminal,
@@ -29,6 +30,7 @@ const TOP_ITEMS: NavItem[] = [
   { id: 'hub', label: '连接中心', icon: LayoutGrid, tabTitle: '连接中心' },
   { id: 'sql', label: '数据库 (SQL)', icon: Database, tabTitle: '数据库工作区' },
   { id: 'redis', label: 'Redis 缓存', icon: Zap, tabTitle: 'Redis 工作区' },
+  { id: 'es', label: 'ES / OpenSearch DSL', icon: SearchCode, tabTitle: 'ES / OpenSearch' },
   { id: 'ssh', label: 'SSH 终端与 SFTP', icon: Terminal, tabTitle: 'SSH 终端' },
   { id: 'editor', label: '文本编辑器 / 草稿本', icon: FileEdit, tabTitle: '文本编辑器' },
   { id: 'devtools', label: '开发小工具箱', icon: Wrench, tabTitle: '开发小工具箱' },
@@ -37,7 +39,7 @@ const TOP_ITEMS: NavItem[] = [
 const BOTTOM_ITEMS: NavItem[] = [
   { id: 'tunnels', label: '跳板机与钥匙串', icon: Shield, tabTitle: '跳板机与钥匙串' },
   { id: 'audit', label: '安全审计日志', icon: History, tabTitle: '安全审计日志' },
-  { id: 'roadmap', label: 'ES / HTTP / MQ', icon: Compass, tabTitle: '扩展模块路线' },
+  { id: 'roadmap', label: 'HTTP / MQ 路线', icon: Compass, tabTitle: '扩展模块路线' },
 ];
 
 export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) => {
@@ -75,7 +77,14 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
       setActiveTab(existingTab.id);
       return;
     }
-    const targetType = item.id === 'sql' ? 'mysql' : item.id === 'redis' ? 'redis' : 'ssh';
+    const targetType =
+      item.id === 'sql'
+        ? 'mysql'
+        : item.id === 'redis'
+          ? 'redis'
+          : item.id === 'es'
+            ? 'es'
+            : 'ssh';
     const firstConn = connections.find((c) => c.type === targetType);
     if (firstConn) {
       openTab({
@@ -86,7 +95,14 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
       });
       return;
     }
-    const typeLabel = item.id === 'sql' ? 'MySQL' : item.id === 'redis' ? 'Redis' : 'SSH 服务器';
+    const typeLabel =
+      item.id === 'sql'
+        ? 'MySQL'
+        : item.id === 'redis'
+          ? 'Redis'
+          : item.id === 'es'
+            ? 'Elasticsearch / OpenSearch'
+            : 'SSH 服务器';
     pushToast({
       kind: 'info',
       title: `当前环境暂无 ${typeLabel} 连接`,

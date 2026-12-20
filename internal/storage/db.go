@@ -117,6 +117,17 @@ func (s *Store) migrate() error {
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
+
+	CREATE TABLE IF NOT EXISTS ai_schema_memory (
+		connection_id TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE,
+		source_type TEXT NOT NULL DEFAULT '',
+		snapshot_json TEXT NOT NULL DEFAULT '{}',
+		notes TEXT NOT NULL DEFAULT '',
+		db_count INTEGER NOT NULL DEFAULT 0,
+		table_count INTEGER NOT NULL DEFAULT 0,
+		field_count INTEGER NOT NULL DEFAULT 0,
+		updated_at DATETIME NOT NULL
+	);
 	`
 	if _, err := s.db.Exec(schema); err != nil {
 		return err

@@ -31,3 +31,27 @@ func TestCheckRedis(t *testing.T) {
 		t.Fatalf("expected FLUSHALL require_confirm dangerous, got %+v", d)
 	}
 }
+
+func TestCheckES(t *testing.T) {
+	if d := CheckES("prod", true, "GET", "/_cluster/health"); d.Action != ActionAllow {
+		t.Fatalf("expected GET cluster health allow, got %+v", d)
+	}
+	if d := CheckES("prod", true, "POST", "/orders-*/_search?pretty"); d.Action != ActionAllow {
+		t.Fatalf("expected POST _search allow on readonly prod, got %+v", d)
+	}
+	if d := CheckES("prod", true, "POST", "/orders/_doc"); d.Action != ActionBlock {
+		t.Fatalf("expected POST _doc blocked on readonly, got %+v", d)
+	}
+	if d := CheckES("dev", false, "DELETE", "/orders"); d.Action != ActionRequireConfirm || d.Risk != "dangerous" {
+		t.Fatalf("expected DELETE index require_confirm dangerous, got %+v", d)
+	}
+	if d := CheckES("dev", false, "POST", "/orders/_delete_by_query"); d.Action != ActionRequireConfirm || d.Risk != "dangerous" {
+		t.Fatalf("expected _delete_by_query require_confirm dangerous, got %+v", d)
+	}
+	if d := CheckES("prod", false, "PUT", "/orders/_doc/1"); d.Action != ActionRequireConfirm || d.Risk != "write" {
+		t.Fatalf("expected prod write require_confirm, got %+v", d)
+	}
+	if d := CheckES("dev", false, "PUT", "/orders/_doc/1"); d.Action != ActionAllow {
+		t.Fatalf("expected dev write allow, got %+v", d)
+	}
+}

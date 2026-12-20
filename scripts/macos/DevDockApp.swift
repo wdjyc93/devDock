@@ -10,11 +10,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var didLoadApp = false
     private var webContentReady = false
     private var pendingOpenURLs: [URL] = []
+    private var sigtermSource: DispatchSourceSignal?
+    private var sigintSource: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        setupSignalHandlers()
         setupMenu()
         setupWindow()
         startBackendAndLoad()
+    }
+
+    private func setupSignalHandlers() {
+        signal(SIGTERM, SIG_IGN)
+        let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        term.setEventHandler {
+            NSApp.terminate(nil)
+        }
+        term.resume()
+        self.sigtermSource = term
+
+        signal(SIGINT, SIG_IGN)
+        let intr = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        intr.setEventHandler {
+            NSApp.terminate(nil)
+        }
+        intr.resume()
+        self.sigintSource = intr
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -195,7 +216,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let port = findFreePort(start: 19820)
         let proc = Process()
         proc.executableURL = binURL
-        proc.arguments = ["--port", String(port)]
+        proc.arguments = [
+            "--port", String(port),
+            "--parent-pid", String(ProcessInfo.processInfo.processIdentifier),
+        ]
 
         let pipe = Pipe()
         proc.standardOutput = pipe

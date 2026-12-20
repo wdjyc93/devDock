@@ -59,6 +59,7 @@ export interface ConnectionConfig {
   file_path?: string;
   ssl_mode?: string;
   tls?: boolean;
+  skip_tls_verify?: boolean;
   sentinel?: boolean;
   master_name?: string;
   read_only?: boolean;
@@ -214,12 +215,73 @@ export type PrimarySection =
   | 'hub'
   | 'sql'
   | 'redis'
+  | 'es'
   | 'ssh'
   | 'editor'
   | 'devtools'
   | 'tunnels'
   | 'audit'
   | 'roadmap';
+
+export interface ESIndexInfo {
+  index: string;
+  health: string;
+  status: string;
+  uuid?: string;
+  pri: number;
+  rep: number;
+  docs_count: number;
+  docs_deleted: number;
+  store_size_bytes: number;
+  is_system: boolean;
+}
+
+export interface ESClusterOverview {
+  distribution: 'elasticsearch' | 'opensearch';
+  cluster_name: string;
+  version: string;
+  status: string;
+  number_of_nodes: number;
+  active_primary_shards: number;
+  active_shards: number;
+  unassigned_shards: number;
+  indices: ESIndexInfo[];
+}
+
+export interface ESFieldInfo {
+  path: string;
+  type: string;
+}
+
+export interface ESMappingResult {
+  index: string;
+  fields: ESFieldInfo[];
+  raw_mapping: unknown;
+  raw_settings?: unknown;
+}
+
+export interface ESHitItem {
+  _index: string;
+  _id: string;
+  _score?: number;
+  _source?: Record<string, unknown>;
+}
+
+export interface ESExecuteResult {
+  status_code: number;
+  duration_ms: number;
+  method: string;
+  path: string;
+  is_json: boolean;
+  formatted: string;
+  took_ms?: number;
+  timed_out?: boolean;
+  hits_total?: number;
+  hits_relation?: string;
+  hits?: ESHitItem[];
+  truncated?: boolean;
+  error_reason?: string;
+}
 
 export interface UpdateCheckResult {
   current_version: string;
@@ -247,9 +309,56 @@ export interface UpdateStatus {
 export interface WorkspaceTab {
   id: string;
   title: string;
-  kind: 'hub' | 'sql' | 'redis' | 'ssh' | 'editor' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
+  kind: 'hub' | 'sql' | 'redis' | 'es' | 'ssh' | 'editor' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
   connectionId?: string;
   tunnelId?: string;
   toolId?: string;
   initialPayload?: string;
+}
+
+export type AIProviderId = 'auto' | 'agy' | 'claude' | 'codex' | 'gemini' | 'ollama';
+
+export interface AIProviderInfo {
+  id: Exclude<AIProviderId, 'auto'>;
+  name: string;
+  binary: string;
+  binary_path?: string;
+  available: boolean;
+  version?: string;
+  priority: number;
+  models?: string[];
+  note?: string;
+}
+
+export interface AIChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AIContextPayload {
+  source: 'sql' | 'es' | 'redis' | 'ssh' | 'editor' | 'general';
+  label: string;
+  text: string;
+  applyLabel?: string;
+  connectionId?: string;
+  activeTarget?: string;
+}
+
+export interface AISchemaMemorySummary {
+  exists: boolean;
+  connection_id?: string;
+  source_type?: string;
+  notes?: string;
+  db_count?: number;
+  table_count?: number;
+  field_count?: number;
+  updated_at?: string;
+  items?: string[];
+}
+
+export interface AIPendingRequest {
+  task: string;
+  prompt: string;
+  context?: AIContextPayload;
+  autoSend?: boolean;
 }

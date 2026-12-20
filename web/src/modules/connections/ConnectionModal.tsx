@@ -14,6 +14,7 @@ interface ConnectionModalProps {
 const DEFAULT_PORTS: Record<string, number> = {
   mysql: 3306,
   redis: 6379,
+  es: 9200,
   ssh: 22,
 };
 
@@ -46,6 +47,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [defaultPath, setDefaultPath] = useState('');
   const [sentinel, setSentinel] = useState(false);
   const [masterName, setMasterName] = useState('');
+  const [tlsEnabled, setTlsEnabled] = useState(false);
+  const [skipTLSVerify, setSkipTLSVerify] = useState(false);
+  const [token, setToken] = useState('');
   const [tunnelId, setTunnelId] = useState('');
   const [readOnly, setReadOnly] = useState(false);
   const [notes, setNotes] = useState('');
@@ -60,7 +64,13 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     const existing = sourceId ? connections.find((c) => c.id === sourceId) : undefined;
     if (existing) {
       const normalizedType: ConnectionType =
-        existing.type === 'redis' ? 'redis' : existing.type === 'ssh' ? 'ssh' : 'mysql';
+        existing.type === 'redis'
+          ? 'redis'
+          : existing.type === 'es'
+            ? 'es'
+            : existing.type === 'ssh'
+              ? 'ssh'
+              : 'mysql';
       setType(normalizedType);
       setEnvId(existing.env_id);
       setName(cloningConnectionId ? `${existing.name} (副本)` : existing.name);
@@ -75,6 +85,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       setDefaultPath(existing.config.default_path || '');
       setSentinel(Boolean(existing.config.sentinel));
       setMasterName(existing.config.master_name || '');
+      setTlsEnabled(Boolean(existing.config.tls));
+      setSkipTLSVerify(Boolean(existing.config.skip_tls_verify));
+      setToken('');
       setTunnelId(existing.tunnel_id || '');
       setReadOnly(Boolean(existing.config.read_only));
       setNotes(existing.config.notes || '');
@@ -93,6 +106,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       setDefaultPath('');
       setSentinel(false);
       setMasterName('');
+      setTlsEnabled(false);
+      setSkipTLSVerify(false);
+      setToken('');
       setTunnelId('');
       setReadOnly(false);
       setNotes('');
@@ -119,6 +135,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     name: name.trim() || `${type.toUpperCase()} (${host})`,
     tunnel_id: tunnelId,
     password,
+    token: type === 'es' ? token : '',
     private_key: type === 'ssh' ? privateKey : '',
     passphrase: type === 'ssh' ? passphrase : '',
     source_connection_id: sourceHasSecret ? sourceIdForSecret : undefined,
@@ -129,6 +146,8 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       database: type !== 'ssh' ? database.trim() : undefined,
       auth_type: type === 'ssh' ? authType : undefined,
       default_path: type === 'ssh' ? defaultPath.trim() : undefined,
+      tls: type === 'es' ? tlsEnabled : undefined,
+      skip_tls_verify: type === 'es' && tlsEnabled ? skipTLSVerify : undefined,
       sentinel: type === 'redis' ? sentinel : undefined,
       master_name: type === 'redis' && sentinel ? masterName.trim() : undefined,
       read_only: readOnly,
@@ -201,11 +220,12 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
 
         <div className="max-h-[72vh] overflow-y-auto p-4 space-y-3">
           {/* Type selector */}
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-4 gap-1.5">
             {(
               [
                 ['mysql', 'MySQL'],
                 ['redis', 'Redis'],
+                ['es', 'ES / OpenSearch'],
                 ['ssh', 'SSH 服务器'],
               ] as const
             ).map(([k, label]) => (
@@ -216,7 +236,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   setType(k);
                   if (DEFAULT_PORTS[k]) setPort(String(DEFAULT_PORTS[k]));
                   if ((k === 'mysql' || k === 'ssh') && username === '') setUsername('root');
-                  if (k === 'redis' && username === 'root') setUsername('');
+                  if ((k === 'redis' || k === 'es') && username === 'root') setUsername('');
                 }}
                 className={`h-8 rounded-md border text-xs font-medium transition-colors ${
                   type === k
@@ -261,7 +281,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
               <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
                 {type === 'redis' && sentinel
                   ? '哨兵地址（多个用逗号分隔）'
-                  : '主机地址'}
+                  : type === 'es'
+                    ? '节点地址 / URL（如 127.0.0.1 或 https://es.host）'
+                    : '主机地址'}
               </label>
               <input
                 value={host}
@@ -290,7 +312,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
-                {type === 'redis' ? 'ACL 用户名 (可选)' : '用户名'}
+                {type === 'redis'
+                  ? 'ACL 用户名 (可选)'
+                  : type === 'es'
+                    ? '用户名 (Basic Auth 可选，如 elastic)'
+                    : '用户名'}
               </label>
               <input
                 name="devdock-conn-user"
@@ -421,12 +447,16 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
             ) : (
               <div>
                 <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
-                  {type === 'redis' ? '默认 DB 编号 (0-15)' : '默认数据库名 (可选)'}
+                  {type === 'redis'
+                    ? '默认 DB 编号 (0-15)'
+                    : type === 'es'
+                      ? '默认索引名 (可选)'
+                      : '默认数据库名 (可选)'}
                 </label>
                 <input
                   value={database}
                   onChange={(e) => setDatabase(e.target.value)}
-                  placeholder={type === 'redis' ? '0' : '例如 app_db'}
+                  placeholder={type === 'redis' ? '0' : type === 'es' ? '例如 orders-*' : '例如 app_db'}
                   className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
                 />
               </div>
@@ -450,6 +480,50 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
               </select>
             </div>
           </div>
+
+          {type === 'es' && (
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={tlsEnabled}
+                    onChange={(e) => setTlsEnabled(e.target.checked)}
+                    className="rounded accent-[var(--accent)]"
+                  />
+                  启用 HTTPS / TLS（常见于 ES 8.x / OpenSearch）
+                </label>
+                {tlsEnabled && (
+                  <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={skipTLSVerify}
+                      onChange={(e) => setSkipTLSVerify(e.target.checked)}
+                      className="rounded accent-[var(--accent)]"
+                    />
+                    忽略自签名证书校验
+                  </label>
+                )}
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                  API Key / Bearer Token（可选，优先于 Basic 认证；支持 ApiKey xxx 或 Bearer xxx）
+                </label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  placeholder={
+                    editingConnectionId && sourceHasSecret
+                      ? '留空保持原 Token / API Key'
+                      : '留空则走上方用户名密码或无认证'
+                  }
+                  className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            </div>
+          )}
 
           {type === 'redis' && (
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 space-y-2">

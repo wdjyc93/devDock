@@ -1,0 +1,1004 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUp,
+  BookmarkCheck,
+  BookmarkPlus,
+  Brain,
+  Check,
+  Copy,
+  CornerDownLeft,
+  RefreshCw,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { AIChatMessage, AIProviderId, AISchemaMemorySummary } from '@/types';
+import { api } from '@/lib/api';
+import { splitMarkdownSegments, streamAIChat, type AIStreamMeta } from '@/lib/aiStream';
+import { useWorkspaceStore } from '@/stores/workspace';
+
+interface ChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  contextLabel?: string;
+  meta?: AIStreamMeta;
+  startedAt?: number;
+  thinkingMs?: number;
+  error?: string;
+}
+
+const AI_DRAWER_WIDTH_KEY = 'devdock.layout.aiDrawerWidth';
+const AI_SCOPE_KEY = 'devdock.ai.scope.v1';
+const AI_HISTORY_PREFIX = 'devdock.ai.chatHistory.v1.';
+const DEFAULT_DRAWER_WIDTH = 430;
+
+function readSavedScope(): 'connection' | 'current' {
+  try {
+    const v = localStorage.getItem(AI_SCOPE_KEY);
+    if (v === 'current') return 'current';
+  } catch {
+    // ignore
+  }
+  return 'connection';
+}
+
+function loadSavedTurns(bucketKey: string): ChatTurn[] {
+  try {
+    const raw = localStorage.getItem(AI_HISTORY_PREFIX + bucketKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.slice(-30);
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function saveTurns(bucketKey: string, turns: ChatTurn[]) {
+  try {
+    const clean = turns
+      .filter((t) => t.content.trim() || t.error)
+      .slice(-30);
+    localStorage.setItem(AI_HISTORY_PREFIX + bucketKey, JSON.stringify(clean));
+  } catch {
+    // ignore
+  }
+}
+
+function renderInlineMarkdown(line: string): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
+  while ((match = tokenRe.exec(line)) !== null) {
+    if (match.index > last) {
+      parts.push(line.slice(last, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      const code = token.slice(1, -1);
+      parts.push(
+        <code
+          key={keyIdx++}
+          className={`mx-0.5 inline-block rounded border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-1.5 py-px font-mono-code text-[11px] text-[var(--accent)] ${
+            code.length <= 28 ? 'whitespace-nowrap' : 'break-all'
+          }`}
+        >
+          {code}
+        </code>
+      );
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(
+        <strong key={keyIdx++} className="font-semibold text-[var(--text-primary)]">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    }
+    last = match.index + token.length;
+  }
+  if (last < line.length) {
+    parts.push(line.slice(last));
+  }
+  return parts;
+}
+
+const RichMarkdownText: React.FC<{ text: string }> = ({ text }) => {
+  const lines = text.split(/\r?\n/);
+  return (
+    <div className="space-y-1.5 text-[12.5px] leading-[1.6] text-[var(--text-primary)]">
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={idx} className="h-1" />;
+        const headingMatch = /^(#{1,4})\s+(.*)$/.exec(trimmed);
+        if (headingMatch) {
+          return (
+            <div key={idx} className="pt-1.5 text-xs font-semibold text-[var(--text-primary)]">
+              {renderInlineMarkdown(headingMatch[2])}
+            </div>
+          );
+        }
+        const numberedMatch = /^(\d+\.)\s+(.*)$/.exec(trimmed);
+        if (numberedMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-0.5">
+              <span className="shrink-0 font-mono-code text-[11px] font-medium text-[var(--accent)] mt-0.5">
+                {numberedMatch[1]}
+              </span>
+              <div className="flex-1 min-w-0 break-words">
+                {renderInlineMarkdown(numberedMatch[2])}
+              </div>
+            </div>
+          );
+        }
+        const bulletMatch = /^[-*]\s+(.*)$/.exec(trimmed);
+        if (bulletMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-1">
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]/75" />
+              <div className="flex-1 min-w-0 break-words">
+                {renderInlineMarkdown(bulletMatch[1])}
+              </div>
+            </div>
+          );
+        }
+        return (
+          <div key={idx} className="break-words">
+            {renderInlineMarkdown(line)}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+export const AIDrawer: React.FC = () => {
+  const {
+    aiDrawerOpen,
+    aiContext,
+    aiApplyHandler,
+    aiPendingRequest,
+    settings,
+    closeAIDrawer,
+    clearAIPendingRequest,
+    updateSettings,
+    pushToast,
+  } = useWorkspaceStore();
+
+  const [width, setWidth] = useState<number>(() => {
+    try {
+      const n = Number(localStorage.getItem(AI_DRAWER_WIDTH_KEY));
+      if (Number.isFinite(n) && n >= 320 && n <= 680) return n;
+    } catch {
+      // ignore
+    }
+    return DEFAULT_DRAWER_WIDTH;
+  });
+  const [resizing, setResizing] = useState(false);
+
+  const [includeContext, setIncludeContext] = useState(true);
+  const [scope, setScope] = useState<'connection' | 'current'>(readSavedScope);
+
+  const historyBucketKey = aiContext?.connectionId || aiContext?.source || 'global';
+  const [turnsByBucket, setTurnsByBucket] = useState<Record<string, ChatTurn[]>>(() => ({
+    [historyBucketKey]: loadSavedTurns(historyBucketKey),
+  }));
+  const turns = turnsByBucket[historyBucketKey] ?? [];
+
+  const updateBucketTurns = (bucketKey: string, updater: (prev: ChatTurn[]) => ChatTurn[]) => {
+    setTurnsByBucket((prev) => {
+      const current = prev[bucketKey] ?? loadSavedTurns(bucketKey);
+      const next = updater(current);
+      saveTurns(bucketKey, next);
+      return { ...prev, [bucketKey]: next };
+    });
+  };
+
+  const [input, setInput] = useState('');
+  const [streaming, setStreaming] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [lastMeta, setLastMeta] = useState<AIStreamMeta | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [savedTurnIds, setSavedTurnIds] = useState<Record<string, boolean>>({});
+
+  // Persistent Schema Memory state
+  const [memory, setMemory] = useState<AISchemaMemorySummary | null>(null);
+  const [syncingMemory, setSyncingMemory] = useState(false);
+  const [memoryPanelOpen, setMemoryPanelOpen] = useState(false);
+  const [notesDraft, setNotesDraft] = useState('');
+  const [savingNotes, setSavingNotes] = useState(false);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const scrollToBottom = () => {
+    requestAnimationFrame(() => {
+      if (scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      }
+    });
+  };
+
+  useEffect(() => {
+    if (!streaming) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [streaming]);
+
+  useEffect(() => {
+    setTurnsByBucket((prev) => {
+      if (prev[historyBucketKey] !== undefined) return prev;
+      return { ...prev, [historyBucketKey]: loadSavedTurns(historyBucketKey) };
+    });
+  }, [historyBucketKey]);
+
+  useEffect(() => {
+    const connId = aiContext?.connectionId;
+    if (!aiDrawerOpen || !connId) {
+      setMemory(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .aiMemoryGet(connId)
+      .then((res) => {
+        if (!cancelled) {
+          setMemory(res);
+          setNotesDraft(res.notes || '');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setMemory(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [aiDrawerOpen, aiContext?.connectionId]);
+
+  const handleSyncMemory = async () => {
+    const connId = aiContext?.connectionId;
+    if (!connId || syncingMemory) return;
+    setSyncingMemory(true);
+    try {
+      const res = await api.aiMemorySync(connId);
+      setMemory(res);
+      setNotesDraft(res.notes || '');
+      pushToast({
+        kind: 'success',
+        title: '已扫描并记住全连接结构',
+        detail: `${res.db_count ?? 0} 库/集群 · ${res.table_count ?? 0} 表/索引 · ${res.field_count ?? 0} 字段`,
+      });
+    } catch (e) {
+      pushToast({ kind: 'error', title: '扫描记忆失败', detail: (e as Error).message });
+    } finally {
+      setSyncingMemory(false);
+    }
+  };
+
+  const handleSaveNotes = async () => {
+    const connId = aiContext?.connectionId;
+    if (!connId || savingNotes) return;
+    setSavingNotes(true);
+    try {
+      const res = await api.aiMemoryUpdateNotes(connId, notesDraft, false);
+      setMemory(res);
+      pushToast({ kind: 'success', title: '已保存连接结构记忆笔记' });
+    } catch (e) {
+      pushToast({ kind: 'error', title: '保存失败', detail: (e as Error).message });
+    } finally {
+      setSavingNotes(false);
+    }
+  };
+
+  const handleRememberTurn = async (turn: ChatTurn) => {
+    const connId = aiContext?.connectionId;
+    if (!connId) {
+      pushToast({ kind: 'info', title: '请先在 MySQL 或 ES 连接工作区中使用「记住」' });
+      return;
+    }
+    const snippet = turn.content.replace(/```[\s\S]*?```/g, '').trim().slice(0, 280);
+    const noteLine = `[${new Date().toLocaleDateString('zh-CN')}] ${snippet || turn.content.slice(0, 240)}`;
+    try {
+      const res = await api.aiMemoryUpdateNotes(connId, noteLine, true);
+      setMemory(res);
+      setNotesDraft(res.notes || '');
+      setSavedTurnIds((prev) => ({ ...prev, [turn.id]: true }));
+      pushToast({ kind: 'success', title: '已记入本连接持久记忆', detail: '下次跨库查询会自动参考这条结论' });
+    } catch (e) {
+      pushToast({ kind: 'error', title: '写入记忆失败', detail: (e as Error).message });
+    }
+  };
+
+  const runPrompt = async (promptText: string, task = 'chat', overrideContextText?: string) => {
+    const trimmed = promptText.trim();
+    if (!trimmed) return;
+    abortRef.current?.abort();
+
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    const targetBucket = historyBucketKey;
+    const currentTurns = turnsByBucket[targetBucket] ?? loadSavedTurns(targetBucket);
+
+    const userTurnId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const assistantTurnId = `a-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const startedAt = Date.now();
+    let recordedThinkingMs: number | undefined;
+
+    const history: AIChatMessage[] = currentTurns
+      .filter((t) => t.content.trim() && !t.error)
+      .slice(-8)
+      .map((t) => ({ role: t.role, content: t.content }));
+
+    const ctxText =
+      overrideContextText !== undefined
+        ? overrideContextText
+        : includeContext && aiContext
+          ? aiContext.text
+          : '';
+
+    const activeScope: 'current' | 'connection' | 'none' = !includeContext
+      ? 'none'
+      : scope;
+
+    const scopeTag =
+      includeContext && aiContext
+        ? `${aiContext.label}${aiContext.connectionId ? (scope === 'connection' ? ' · 全连接' : ' · 当前库') : ''}`
+        : undefined;
+
+    updateBucketTurns(targetBucket, (prev) => [
+      ...prev,
+      {
+        id: userTurnId,
+        role: 'user',
+        content: trimmed,
+        contextLabel: scopeTag,
+      },
+      { id: assistantTurnId, role: 'assistant', content: '', startedAt },
+    ]);
+    setInput('');
+    setNowMs(startedAt);
+    setStreaming(true);
+    scrollToBottom();
+
+    try {
+      await streamAIChat(
+        {
+          provider: settings.aiProvider,
+          custom_paths: settings.aiCustomPaths,
+          model: settings.aiModel,
+          effort: settings.aiEffort,
+          custom_instruction: settings.aiCustomInstruction,
+          task,
+          prompt: trimmed,
+          context: ctxText,
+          connection_id: includeContext ? aiContext?.connectionId : undefined,
+          scope: activeScope,
+          active_target: aiContext?.activeTarget,
+          history,
+        },
+        {
+          onMeta: (meta) => {
+            setLastMeta(meta);
+            if (meta.memory) {
+              setMemory(meta.memory);
+              setNotesDraft(meta.memory.notes || '');
+            }
+            updateBucketTurns(targetBucket, (prev) =>
+              prev.map((t) => (t.id === assistantTurnId ? { ...t, meta } : t))
+            );
+          },
+          onDelta: (chunk) => {
+            if (recordedThinkingMs === undefined) {
+              recordedThinkingMs = Math.max(0, Date.now() - startedAt);
+            }
+            const tMs = recordedThinkingMs;
+            updateBucketTurns(targetBucket, (prev) =>
+              prev.map((t) =>
+                t.id === assistantTurnId
+                  ? {
+                      ...t,
+                      content: t.content + chunk,
+                      thinkingMs: t.thinkingMs ?? tMs,
+                    }
+                  : t
+              )
+            );
+            scrollToBottom();
+          },
+        },
+        ctrl.signal
+      );
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        const msg = (err as Error).message || '请求失败';
+        const tMs = recordedThinkingMs ?? Math.max(0, Date.now() - startedAt);
+        updateBucketTurns(targetBucket, (prev) =>
+          prev.map((t) =>
+            t.id === assistantTurnId
+              ? { ...t, error: msg, thinkingMs: t.thinkingMs ?? tMs }
+              : t
+          )
+        );
+      }
+    } finally {
+      if (recordedThinkingMs === undefined) {
+        const tMs = Math.max(0, Date.now() - startedAt);
+        updateBucketTurns(targetBucket, (prev) =>
+          prev.map((t) =>
+            t.id === assistantTurnId && t.thinkingMs === undefined
+              ? { ...t, thinkingMs: tMs }
+              : t
+          )
+        );
+      }
+      setStreaming(false);
+      if (abortRef.current === ctrl) {
+        abortRef.current = null;
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!aiDrawerOpen || !aiPendingRequest) return;
+    const req = aiPendingRequest;
+    clearAIPendingRequest();
+    if (req.autoSend) {
+      void runPrompt(req.prompt, req.task, req.context?.text);
+    } else {
+      setInput(req.prompt);
+      setTimeout(() => inputRef.current?.focus(), 30);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiDrawerOpen, aiPendingRequest]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        useWorkspaceStore.getState().toggleAIDrawer();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const activeProviderLabel = useMemo(() => {
+    if (settings.aiProvider === 'auto') {
+      return lastMeta ? `自动 (${lastMeta.provider})` : '自动首选 (agy)';
+    }
+    return settings.aiProvider;
+  }, [settings.aiProvider, lastMeta]);
+
+  const starterPrompts = useMemo(() => {
+    if (aiContext?.source === 'es') {
+      return [
+        '列出当前索引有哪些关键字段及类型',
+        '帮我写一个近 24 小时按小时统计的聚合 DSL',
+        '排查为什么查询没有命中数据',
+      ];
+    }
+    if (aiContext?.source === 'ssh') {
+      return [
+        '查看占用 8080 端口的进程和启动路径',
+        '按占用空间从大到小排查当前目录',
+        '查看最近 100 行系统错误日志',
+      ];
+    }
+    if (aiContext?.source === 'editor') {
+      return [
+        '提炼当前文本/报错日志的核心问题',
+        '检查这份配置有没有明显遗漏或风险',
+      ];
+    }
+    return [
+      '帮我查找用户或手机号字段在哪个库哪张表',
+      '帮我梳理当前库各核心表的用途与关联关系',
+      '根据当前表结构写一条分页条件查询 SQL',
+    ];
+  }, [aiContext?.source]);
+
+  if (!aiDrawerOpen) return null;
+
+  const handleResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = width;
+    setResizing(true);
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.min(680, Math.max(320, Math.round(startW - (ev.clientX - startX))));
+      setWidth(next);
+      try {
+        localStorage.setItem(AI_DRAWER_WIDTH_KEY, String(next));
+      } catch {
+        // ignore
+      }
+    };
+    const onUp = () => {
+      setResizing(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const hasConnMemoryCap = Boolean(
+    aiContext?.connectionId && (aiContext.source === 'sql' || aiContext.source === 'es')
+  );
+
+  return (
+    <aside
+      style={{ width: `${width}px` }}
+      className={`relative flex h-full shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-panel)] ${
+        resizing ? 'select-none' : ''
+      }`}
+    >
+      {/* Left resize handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        title="左右拖拽调整 AI 助手面板宽度"
+        onPointerDown={handleResizeStart}
+        onDoubleClick={() => setWidth(DEFAULT_DRAWER_WIDTH)}
+        className={`absolute top-0 left-0 z-20 h-full w-1 cursor-col-resize touch-none transition-colors ${
+          resizing ? 'bg-[var(--accent)]' : 'hover:bg-[var(--accent)]/60'
+        }`}
+      />
+
+      {/* Top Header */}
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
+            <Sparkles className="h-3.5 w-3.5" />
+          </div>
+          <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+            AI 助手
+          </span>
+          <select
+            aria-label="切换本机 AI CLI"
+            value={settings.aiProvider}
+            onChange={(e) => updateSettings({ aiProvider: e.target.value as AIProviderId })}
+            title={`当前引擎：${activeProviderLabel}`}
+            className="h-6 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 font-mono-code text-[10.5px] text-[var(--text-secondary)] outline-none hover:border-[var(--border-strong)] cursor-pointer"
+          >
+            <option value="auto">自动 (agy 优先)</option>
+            <option value="agy">agy (Antigravity)</option>
+            <option value="claude">claude</option>
+            <option value="codex">codex</option>
+            <option value="gemini">gemini</option>
+            <option value="ollama">ollama</option>
+          </select>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {hasConnMemoryCap && (
+            <button
+              type="button"
+              title="查看与编辑本连接的持久库表记忆"
+              onClick={() => setMemoryPanelOpen((v) => !v)}
+              className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium cursor-pointer transition-colors ${
+                memoryPanelOpen
+                  ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Brain className="h-3 w-3" />
+              <span>记忆</span>
+            </button>
+          )}
+          <button
+            type="button"
+            title="清空当前对话记录"
+            onClick={() => {
+              abortRef.current?.abort();
+              updateBucketTurns(historyBucketKey, () => []);
+              setStreaming(false);
+            }}
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+          >
+            <Trash2 className="h-3 w-3" />
+            <span>清空</span>
+          </button>
+          <button
+            type="button"
+            title="关闭 AI 助手 (⌘J)"
+            onClick={closeAIDrawer}
+            className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Context + Scope + Memory Strip */}
+      {aiContext && (
+        <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-3 py-2 space-y-1.5 text-[11px]">
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-1.5 min-w-0 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeContext}
+                onChange={(e) => setIncludeContext(e.target.checked)}
+                className="rounded accent-[var(--accent)]"
+              />
+              <span className="truncate font-mono-code text-[11px] text-[var(--text-secondary)]">
+                {aiContext.label}
+              </span>
+            </label>
+            {hasConnMemoryCap && includeContext && (
+              <div className="inline-flex shrink-0 items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-0.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScope('connection');
+                    try {
+                      localStorage.setItem(AI_SCOPE_KEY, 'connection');
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className={`rounded px-1.5 py-0.5 cursor-pointer transition-colors ${
+                    scope === 'connection'
+                      ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  全连接
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScope('current');
+                    try {
+                      localStorage.setItem(AI_SCOPE_KEY, 'current');
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className={`rounded px-1.5 py-0.5 cursor-pointer transition-colors ${
+                    scope === 'current'
+                      ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  仅当前
+                </button>
+              </div>
+            )}
+          </div>
+
+          {hasConnMemoryCap && includeContext && (
+            <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+              <button
+                type="button"
+                onClick={() => setMemoryPanelOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 truncate hover:text-[var(--accent)] cursor-pointer transition-colors"
+                title="点击查看或编辑本连接的持久库表记忆备注"
+              >
+                <Brain className="h-3 w-3 text-[var(--accent)] shrink-0" />
+                {memory?.exists && (memory.table_count ?? 0) > 0 ? (
+                  <span className="truncate tabular-nums">
+                    已记住 {memory.db_count ?? 0} 库 · {memory.table_count ?? 0} 表/索引 · {memory.field_count ?? 0} 字段
+                    {memory.notes?.trim() ? ' · 含备注' : ''}
+                  </span>
+                ) : memory?.notes?.trim() ? (
+                  <span className="truncate">已记住关联备注 · 点右侧「同步」扫描全部库表</span>
+                ) : (
+                  <span>首次提问自动扫描全连接并记住表结构</span>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={syncingMemory}
+                onClick={() => void handleSyncMemory()}
+                title="重新扫描整条连接所有库表结构"
+                className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] disabled:opacity-50 cursor-pointer transition-colors"
+              >
+                <RefreshCw className={`h-2.5 w-2.5 ${syncingMemory ? 'animate-spin' : ''}`} />
+                <span>{syncingMemory ? '扫描中' : memory?.exists ? '同步' : '扫描'}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Expandable Connection Memory Editor */}
+      {memoryPanelOpen && hasConnMemoryCap && (
+        <div className="border-b border-[var(--border-strong)] bg-[var(--bg-sidebar)] p-3 space-y-2.5 text-xs shrink-0">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+              <Brain className="h-3.5 w-3.5 text-[var(--accent)]" />
+              连接持久记忆（本地 SQLite）
+            </span>
+            <button
+              type="button"
+              onClick={() => setMemoryPanelOpen(false)}
+              className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {memory?.items && memory.items.length > 0 && (
+            <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+              {memory.items.map((item) => (
+                <span
+                  key={item}
+                  className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)]"
+                >
+                  {item}
+                </span>
+              ))}
+            </div>
+          )}
+          <div>
+            <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+              表属性与关联笔记（每次提问自动携带）
+            </label>
+            <textarea
+              rows={3}
+              value={notesDraft}
+              onChange={(e) => setNotesDraft(e.target.value)}
+              placeholder="例如：用户主表在 ry-cloud.sys_user；订单表在 pms_db.orders，通过 user_id 关联"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2 text-xs outline-none focus:border-[var(--border-strong)]"
+            />
+          </div>
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={async () => {
+                if (!aiContext?.connectionId) return;
+                await api.aiMemoryDelete(aiContext.connectionId);
+                setMemory({ exists: false });
+                setNotesDraft('');
+                pushToast({ kind: 'info', title: '已清空该连接记忆' });
+              }}
+              className="text-[11px] text-[var(--danger)] hover:underline cursor-pointer"
+            >
+              清空记忆
+            </button>
+            <button
+              type="button"
+              disabled={savingNotes}
+              onClick={() => void handleSaveNotes()}
+              className="inline-flex h-6 items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
+            >
+              {savingNotes ? '保存中...' : '保存笔记'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Conversation Stream */}
+      <div ref={scrollRef} className="flex-1 overflow-y-auto px-3.5 py-4 space-y-4 text-xs">
+        {turns.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center text-center px-3 space-y-4">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Sparkles className="h-5 w-5" />
+            </div>
+            <div className="space-y-1">
+              <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                有什么可以帮你？
+              </div>
+              <p className="text-[11px] leading-relaxed text-[var(--text-muted)] max-w-64">
+                直连本机 <code className="font-mono-code text-[var(--accent)]">agy</code> CLI，支持跨库精准定位与持久记住表属性（仅读元数据，绝不自动写入）。
+              </p>
+            </div>
+            <div className="w-full max-w-xs space-y-1.5 pt-1">
+              {starterPrompts.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => void runPrompt(q)}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-left text-[11.5px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          turns.map((turn) =>
+            turn.role === 'user' ? (
+              <div key={turn.id} className="flex flex-col items-end gap-1">
+                <div
+                  title={turn.contextLabel ? `上下文：${turn.contextLabel}` : undefined}
+                  className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[var(--accent-soft)] border border-[var(--accent)]/20 px-3.5 py-2 text-[12.5px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words"
+                >
+                  {turn.content}
+                </div>
+              </div>
+            ) : (
+              <div key={turn.id} className="group flex flex-col gap-2">
+                {/* Assistant header */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
+                      <Sparkles className="h-3 w-3" />
+                    </span>
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
+                      {turn.meta?.name || activeProviderLabel}
+                    </span>
+                    {turn.thinkingMs !== undefined && (
+                      <span className="shrink-0 font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                        · 已思考 {(turn.thinkingMs / 1000).toFixed(1)}s
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {turn.content.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard
+                            ?.writeText(turn.content)
+                            .then(() => pushToast({ kind: 'info', title: '已复制整条回复' }))
+                            .catch(() => {});
+                        }}
+                        title="复制整条回答"
+                        className="opacity-0 group-hover:opacity-100 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-opacity"
+                      >
+                        <Copy className="h-2.5 w-2.5" />
+                      </button>
+                    )}
+                    {turn.content.trim() && hasConnMemoryCap && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRememberTurn(turn)}
+                        title="把这条定位结论存入本连接的持久记忆笔记"
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] cursor-pointer transition-all ${
+                          savedTurnIds[turn.id]
+                            ? 'bg-[var(--success-soft)] text-[var(--success)] opacity-100'
+                            : 'opacity-0 group-hover:opacity-100 border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:border-[var(--accent)]/40 hover:text-[var(--accent)]'
+                        }`}
+                      >
+                        {savedTurnIds[turn.id] ? (
+                          <BookmarkCheck className="h-2.5 w-2.5" />
+                        ) : (
+                          <BookmarkPlus className="h-2.5 w-2.5" />
+                        )}
+                        <span>{savedTurnIds[turn.id] ? '已记住' : '记住'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Assistant content stream */}
+                <div className="pl-6.5 space-y-2.5">
+                  {turn.content ? (
+                    splitMarkdownSegments(turn.content).map((seg, i) =>
+                      seg.kind === 'text' ? (
+                        <RichMarkdownText key={i} text={seg.content} />
+                      ) : (
+                        <div
+                          key={i}
+                          className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                        >
+                          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/80 px-2.5 py-1 text-[10px]">
+                            <span className="font-mono-code uppercase text-[var(--text-muted)]">
+                              {seg.lang || 'code'}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {aiApplyHandler && (
+                                <button
+                                  type="button"
+                                  onClick={() => aiApplyHandler(seg.content)}
+                                  className="inline-flex items-center gap-1 rounded bg-[var(--accent-soft)] px-2 py-0.5 font-medium text-[var(--accent)] hover:bg-[var(--accent)]/25 cursor-pointer"
+                                >
+                                  <CornerDownLeft className="h-2.5 w-2.5" />
+                                  {aiContext?.applyLabel || '填入编辑器'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const key = `${turn.id}-${i}`;
+                                  navigator.clipboard
+                                    ?.writeText(seg.content)
+                                    .then(() => {
+                                      setCopiedKey(key);
+                                      pushToast({ kind: 'info', title: '已复制代码块' });
+                                      setTimeout(() => setCopiedKey(null), 1500);
+                                    })
+                                    .catch(() => {});
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                {copiedKey === `${turn.id}-${i}` ? (
+                                  <Check className="h-2.5 w-2.5 text-[var(--success)]" />
+                                ) : (
+                                  <Copy className="h-2.5 w-2.5" />
+                                )}
+                                复制
+                              </button>
+                            </div>
+                          </div>
+                          <pre className="max-h-72 overflow-auto p-2.5 font-mono-code text-[11px] leading-relaxed text-[var(--text-primary)]">
+                            {seg.content}
+                          </pre>
+                        </div>
+                      )
+                    )
+                  ) : !turn.error ? (
+                    <div className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
+                      <span className="h-2 w-2 rounded-full bg-[var(--accent)] animate-pulse" />
+                      <span>正在思考</span>
+                      <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
+                        {(Math.max(0, nowMs - (turn.startedAt || nowMs)) / 1000).toFixed(1)}s
+                      </span>
+                    </div>
+                  ) : null}
+
+                  {turn.error && (
+                    <div className="rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] p-2.5 font-mono-code text-[11px] text-[var(--danger)] break-words">
+                      {turn.error}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          )
+        )}
+      </div>
+
+      {/* Unified Rounded Composer Card */}
+      <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3 shrink-0">
+        <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 pt-2.5 pb-2 transition-colors focus-within:border-[var(--text-muted)]">
+          <textarea
+            ref={inputRef}
+            rows={2}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (!streaming && input.trim()) {
+                  void runPrompt(input);
+                }
+              }
+            }}
+            placeholder="提问表结构定位、SQL / DSL 编写或报错排查..."
+            className="w-full resize-none bg-transparent text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+          />
+          <div className="mt-1.5 flex items-center justify-between">
+            <span className="font-mono-code text-[10px] text-[var(--text-muted)] truncate">
+              {lastMeta
+                ? `${lastMeta.provider} ${lastMeta.version || ''}`
+                : 'Enter 发送 · Shift+Enter 换行'}
+            </span>
+            {streaming ? (
+              <button
+                type="button"
+                onClick={() => {
+                  abortRef.current?.abort();
+                  setStreaming(false);
+                }}
+                title="停止生成"
+                className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--danger-soft)] px-2.5 text-[11px] font-medium text-[var(--danger)] hover:bg-[var(--danger)]/20 cursor-pointer"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                <span>停止</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!input.trim()}
+                onClick={() => void runPrompt(input)}
+                title="发送 (Enter)"
+                className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              >
+                <ArrowUp className="h-3.5 w-3.5 stroke-[2.2]" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+};

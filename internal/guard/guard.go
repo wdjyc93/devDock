@@ -180,6 +180,107 @@ func CheckRedis(envLevel string, readOnly bool, commandName string) Decision {
 	return Decision{Action: ActionAllow, Risk: "write", ReadOnly: false}
 }
 
+var esReadOnlyPostSuffixes = []string{
+	"/_search",
+	"/_msearch",
+	"/_count",
+	"/_validate/query",
+	"/_explain",
+	"/_analyze",
+	"/_field_caps",
+	"/_resolve/index",
+	"/_render/template",
+	"/_search/template",
+	"/_search/scroll",
+	"/_termvectors",
+	"/_mtermvectors",
+	"/_eql/search",
+	"/_sql",
+	"/_plugins/_sql",
+	"/_plugins/_ppl",
+	"/_opendistro/_sql",
+}
+
+func isESReadOnlyPostPath(lowerPath string) bool {
+	for _, suffix := range esReadOnlyPostSuffixes {
+		if lowerPath == suffix || strings.HasSuffix(lowerPath, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckES inspects an Elasticsearch/OpenSearch HTTP method + path against environment level and read-only lock.
+func CheckES(envLevel string, readOnly bool, method, rawPath string) Decision {
+	m := strings.ToUpper(strings.TrimSpace(method))
+	if m == "" {
+		m = "GET"
+	}
+	cleanPath := strings.SplitN(strings.TrimSpace(rawPath), "?", 2)[0]
+	if !strings.HasPrefix(cleanPath, "/") {
+		cleanPath = "/" + cleanPath
+	}
+	lowerPath := strings.ToLower(strings.TrimRight(cleanPath, "/"))
+	if lowerPath == "" {
+		lowerPath = "/"
+	}
+
+	if m == "GET" || m == "HEAD" || (m == "POST" && isESReadOnlyPostPath(lowerPath)) {
+		return Decision{Action: ActionAllow, Risk: "safe", ReadOnly: true}
+	}
+
+	dangerousReason := ""
+	switch {
+	case m == "DELETE" && (lowerPath == "/" || lowerPath == "/*" || lowerPath == "/_all"):
+		dangerousReason = "检测到高危操作（DELETE /*），将尝试删除全部索引与数据"
+	case m == "DELETE":
+		trimmed := strings.Trim(lowerPath, "/")
+		segs := strings.Split(trimmed, "/")
+		if len(segs) == 1 && !strings.HasPrefix(segs[0], "_") {
+			dangerousReason = "检测到删除整个索引操作（DELETE /" + segs[0] + "），将永久删除该索引的全部数据与 Mapping"
+		} else if strings.HasPrefix(lowerPath, "/_data_stream/") || strings.HasPrefix(lowerPath, "/_index_template/") {
+			dangerousReason = "检测到高危删除操作（DELETE " + lowerPath + "）"
+		}
+	case m == "POST" && (strings.HasSuffix(lowerPath, "/_delete_by_query") || strings.HasSuffix(lowerPath, "/_update_by_query") || lowerPath == "/_reindex"):
+		dangerousReason = "检测到批量变更操作（" + m + " " + lowerPath + "），将大面积修改或删除索引文档"
+	case (m == "PUT" || m == "POST") && lowerPath == "/_cluster/settings":
+		dangerousReason = "检测到集群全局配置变更（" + m + " /_cluster/settings）"
+	}
+
+	if readOnly {
+		reason := "当前环境已开启只读保护锁，已拦截写操作 " + m + " " + cleanPath
+		if dangerousReason != "" {
+			reason = dangerousReason + "（当前环境处于只读保护模式，已拦截）"
+		}
+		return Decision{
+			Action:   ActionBlock,
+			Risk:     riskOf(dangerousReason),
+			Reason:   reason,
+			ReadOnly: false,
+		}
+	}
+
+	if dangerousReason != "" {
+		return Decision{
+			Action:   ActionRequireConfirm,
+			Risk:     "dangerous",
+			Reason:   dangerousReason,
+			ReadOnly: false,
+		}
+	}
+
+	if strings.EqualFold(envLevel, "prod") {
+		return Decision{
+			Action:   ActionRequireConfirm,
+			Risk:     "write",
+			Reason:   "当前为生产环境（PROD），执行写操作 " + m + " " + cleanPath + " 前需要二次确认",
+			ReadOnly: false,
+		}
+	}
+
+	return Decision{Action: ActionAllow, Risk: "write", ReadOnly: false}
+}
+
 func containsAnyWord(upper string, words ...string) bool {
 	tokens := strings.Fields(upper)
 	for _, t := range tokens {

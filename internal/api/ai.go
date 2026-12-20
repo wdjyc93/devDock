@@ -1,0 +1,340 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"devdock/internal/ai"
+	esdriver "devdock/internal/drivers/es"
+	sqldriver "devdock/internal/drivers/sql"
+	"devdock/internal/storage"
+)
+
+func (s *Server) handleAIProviders(w http.ResponseWriter, r *http.Request) {
+	var customPaths map[string]string
+	if raw := r.URL.Query().Get("custom_paths"); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &customPaths)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	list, defID := s.aiSvc.DetectProviders(ctx, customPaths)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"providers":        list,
+		"default_provider": defID,
+	})
+}
+
+func (s *Server) syncAndSaveSchemaMemory(ctx context.Context, conn storage.Connection, sec storage.ConnectionSecret) (storage.SchemaMemoryRecord, error) {
+	switch conn.Type {
+	case "mysql":
+		snap, err := s.sqlMgr.InspectAllSchemas(ctx, conn, sec)
+		if err != nil {
+			return storage.SchemaMemoryRecord{}, err
+		}
+		fieldCount := 0
+		for _, t := range snap.Tables {
+			fieldCount += len(t.Columns)
+		}
+		raw, err := json.Marshal(snap)
+		if err != nil {
+			return storage.SchemaMemoryRecord{}, err
+		}
+		return s.store.SaveSchemaMemorySnapshot(conn.ID, "mysql", string(raw), len(snap.Databases), len(snap.Tables), fieldCount)
+
+	case "es":
+		snap, err := s.esMgr.InspectAllMappings(ctx, conn, sec)
+		if err != nil {
+			return storage.SchemaMemoryRecord{}, err
+		}
+		fieldCount := 0
+		for _, idx := range snap.Indices {
+			fieldCount += len(idx.Fields)
+		}
+		raw, err := json.Marshal(snap)
+		if err != nil {
+			return storage.SchemaMemoryRecord{}, err
+		}
+		return s.store.SaveSchemaMemorySnapshot(conn.ID, "es", string(raw), 1, len(snap.Indices), fieldCount)
+
+	default:
+		return storage.SchemaMemoryRecord{}, fmt.Errorf("连接类型 %s 暂不支持自动 Schema 记忆", conn.Type)
+	}
+}
+
+func buildMemoryOverviewItems(rec storage.SchemaMemoryRecord) []string {
+	if rec.SnapshotJSON == "" || rec.SnapshotJSON == "{}" {
+		return nil
+	}
+	if rec.SourceType == "mysql" {
+		var snap sqldriver.ConnectionSchemaSnapshot
+		if json.Unmarshal([]byte(rec.SnapshotJSON), &snap) == nil {
+			counts := make(map[string]int)
+			for _, t := range snap.Tables {
+				counts[t.Database]++
+			}
+			var out []string
+			for _, d := range snap.Databases {
+				out = append(out, fmt.Sprintf("%s (%d表)", d, counts[d]))
+			}
+			return out
+		}
+	} else if rec.SourceType == "es" {
+		var snap esdriver.ClusterMappingSnapshot
+		if json.Unmarshal([]byte(rec.SnapshotJSON), &snap) == nil {
+			var out []string
+			for _, idx := range snap.Indices {
+				out = append(out, fmt.Sprintf("%s (%d字段)", idx.Index, len(idx.Fields)))
+			}
+			return out
+		}
+	}
+	return nil
+}
+
+func memorySummaryPayload(rec storage.SchemaMemoryRecord, exists bool) map[string]any {
+	if !exists {
+		return map[string]any{
+			"exists": false,
+		}
+	}
+	return map[string]any{
+		"exists":        true,
+		"connection_id": rec.ConnectionID,
+		"source_type":   rec.SourceType,
+		"notes":         rec.Notes,
+		"db_count":      rec.DBCount,
+		"table_count":   rec.TableCount,
+		"field_count":   rec.FieldCount,
+		"updated_at":    rec.UpdatedAt,
+		"items":         buildMemoryOverviewItems(rec),
+	}
+}
+
+func (s *Server) handleAIMemoryGet(w http.ResponseWriter, r *http.Request) {
+	connID := r.PathValue("id")
+	rec, ok, err := s.store.GetSchemaMemory(connID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, memorySummaryPayload(rec, ok))
+}
+
+func (s *Server) handleAIMemorySync(w http.ResponseWriter, r *http.Request) {
+	connID := r.PathValue("id")
+	conn, sec, err := s.store.GetConnectionWithSecret(connID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+
+	rec, err := s.syncAndSaveSchemaMemory(ctx, conn, sec)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, memorySummaryPayload(rec, true))
+}
+
+func (s *Server) handleAIMemoryUpdateNotes(w http.ResponseWriter, r *http.Request) {
+	connID := r.PathValue("id")
+	conn, _, err := s.store.GetConnectionWithSecret(connID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	var body struct {
+		Notes  string `json:"notes"`
+		Append bool   `json:"append"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	finalNotes := strings.TrimSpace(body.Notes)
+	if body.Append {
+		if existing, ok, _ := s.store.GetSchemaMemory(connID); ok && strings.TrimSpace(existing.Notes) != "" {
+			if finalNotes != "" {
+				finalNotes = strings.TrimSpace(existing.Notes) + "\n\n" + finalNotes
+			} else {
+				finalNotes = existing.Notes
+			}
+		}
+	}
+	rec, err := s.store.UpdateSchemaMemoryNotes(connID, conn.Type, finalNotes)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, memorySummaryPayload(rec, true))
+}
+
+func (s *Server) handleAIMemoryDelete(w http.ResponseWriter, r *http.Request) {
+	connID := r.PathValue("id")
+	if err := s.store.DeleteSchemaMemory(connID); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) enrichRequestWithMemory(ctx context.Context, req *ai.StreamRequest) map[string]any {
+	if req.ConnectionID == "" || strings.TrimSpace(req.Context) == "" && req.Scope == "none" {
+		return nil
+	}
+	// If user explicitly unchecked "携带当前上下文", frontend leaves Context == "" and Scope == "none"
+	if req.Scope == "none" {
+		return nil
+	}
+
+	conn, sec, err := s.store.GetConnectionWithSecret(req.ConnectionID)
+	if err != nil || (conn.Type != "mysql" && conn.Type != "es") {
+		return nil
+	}
+
+	scope := req.Scope
+	if scope == "" {
+		scope = "connection"
+	}
+
+	rec, exists, _ := s.store.GetSchemaMemory(conn.ID)
+	if !exists || rec.SnapshotJSON == "" || rec.SnapshotJSON == "{}" {
+		// First read on this connection: scan all non-system schemas/indices & persist to SQLite!
+		syncCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		synced, syncErr := s.syncAndSaveSchemaMemory(syncCtx, conn, sec)
+		cancel()
+		if syncErr == nil {
+			rec = synced
+			exists = true
+		}
+	}
+
+	if !exists {
+		return nil
+	}
+
+	var memCtx string
+	searchInput := req.Prompt + "\n" + req.Context
+	if conn.Type == "mysql" {
+		var snap sqldriver.ConnectionSchemaSnapshot
+		if json.Unmarshal([]byte(rec.SnapshotJSON), &snap) == nil && len(snap.Tables) > 0 {
+			memCtx = ai.BuildSQLMemoryContext(conn.Name, snap, req.ActiveTarget, rec.Notes, searchInput, scope)
+		}
+	} else if conn.Type == "es" {
+		var snap esdriver.ClusterMappingSnapshot
+		if json.Unmarshal([]byte(rec.SnapshotJSON), &snap) == nil && len(snap.Indices) > 0 {
+			memCtx = ai.BuildESMemoryContext(conn.Name, snap, req.ActiveTarget, rec.Notes, searchInput, scope)
+		}
+	}
+
+	if memCtx != "" {
+		if strings.TrimSpace(req.Context) != "" {
+			req.Context = memCtx + "\n--- 当前编辑器实时片段 ---\n" + strings.TrimSpace(req.Context)
+		} else {
+			req.Context = memCtx
+		}
+		return memorySummaryPayload(rec, true)
+	}
+	return nil
+}
+
+func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
+	var req ai.StreamRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request payload")
+		return
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	var mu sync.Mutex
+	sendEvent := func(eventName string, data any) {
+		payload, err := json.Marshal(data)
+		if err != nil {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", eventName, payload)
+		flusher.Flush()
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	defer cancel()
+
+	// Enrich prompt with persistent cross-DB / cross-index schema memory when connected
+	memMeta := s.enrichRequestWithMemory(ctx, &req)
+
+	start := time.Now()
+	var usedProvider string
+
+	err := s.aiSvc.Stream(
+		ctx,
+		req,
+		func(p ai.ProviderInfo) {
+			usedProvider = string(p.ID)
+			sendEvent("meta", map[string]any{
+				"provider": p.ID,
+				"name":     p.Name,
+				"version":  p.Version,
+				"path":     p.BinaryPath,
+				"memory":   memMeta,
+			})
+		},
+		func(chunk string) {
+			sendEvent("delta", map[string]any{"text": chunk})
+		},
+	)
+
+	durMs := time.Since(start).Milliseconds()
+	taskName := req.Task
+	if taskName == "" {
+		taskName = "chat"
+	}
+
+	if err != nil {
+		status := "error"
+		if errors.Is(err, context.Canceled) {
+			status = "ok"
+		} else {
+			sendEvent("error", map[string]any{"message": err.Error()})
+		}
+		s.store.AppendAudit(storage.AuditLog{
+			ConnectionID: req.ConnectionID,
+			Module:       "ai",
+			Action:       taskName,
+			Summary:      truncate(usedProvider+": "+req.Prompt, 160),
+			Status:       status,
+			DurationMs:   durMs,
+		})
+		return
+	}
+
+	s.store.AppendAudit(storage.AuditLog{
+		ConnectionID: req.ConnectionID,
+		Module:       "ai",
+		Action:       taskName,
+		Summary:      truncate(usedProvider+": "+req.Prompt, 160),
+		Status:       "ok",
+		DurationMs:   durMs,
+	})
+	sendEvent("done", map[string]any{"duration_ms": durMs})
+}
