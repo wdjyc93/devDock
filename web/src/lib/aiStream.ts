@@ -8,6 +8,7 @@ export interface AIStreamParams {
   custom_instruction?: string;
   task?: string;
   prompt: string;
+  images?: Array<{ name?: string; mime_type: string; data: string }>;
   context?: string;
   connection_id?: string;
   scope?: 'current' | 'connection' | 'none';

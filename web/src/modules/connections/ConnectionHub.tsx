@@ -271,7 +271,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
               )}
             </div>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-              按环境集中管理 MySQL、Redis、Elasticsearch/OpenSearch 与跳板机隧道，点击卡片即可打开工作区。
+              按环境集中管理 MySQL、Redis、Elasticsearch/OpenSearch 与 SSH/SFTP 连接，点击卡片即可打开工作区。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -286,14 +286,6 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
             >
               <KeyRound className="h-3.5 w-3.5" />
               JumpServer 接入
-            </button>
-            <button
-              type="button"
-              onClick={() => openTab({ id: 'tab-tunnels', title: '跳板机与钥匙串', kind: 'tunnels' })}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-            >
-              <Shield className="h-3.5 w-3.5" />
-              跳板机 ({tunnels.length})
             </button>
             <button
               type="button"

@@ -3,11 +3,11 @@ import {
   Compass,
   Database,
   FileEdit,
+  Globe,
   History,
   LayoutGrid,
   SearchCode,
   Settings,
-  Shield,
   Terminal,
   Wrench,
   Zap,
@@ -32,12 +32,12 @@ const TOP_ITEMS: NavItem[] = [
   { id: 'redis', label: 'Redis 缓存', icon: Zap, tabTitle: 'Redis 工作区' },
   { id: 'es', label: 'ES / OpenSearch DSL', icon: SearchCode, tabTitle: 'ES / OpenSearch' },
   { id: 'ssh', label: 'SSH 终端与 SFTP', icon: Terminal, tabTitle: 'SSH 终端' },
+  { id: 'http', label: 'HTTP / API 调试器', icon: Globe, tabTitle: 'HTTP / API 调试' },
   { id: 'editor', label: '文本编辑器 / 草稿本', icon: FileEdit, tabTitle: '文本编辑器' },
   { id: 'devtools', label: '开发小工具箱', icon: Wrench, tabTitle: '开发小工具箱' },
 ];
 
 const BOTTOM_ITEMS: NavItem[] = [
-  { id: 'tunnels', label: '跳板机与钥匙串', icon: Shield, tabTitle: '跳板机与钥匙串' },
   { id: 'audit', label: '安全审计日志', icon: History, tabTitle: '安全审计日志' },
   { id: 'roadmap', label: 'HTTP / MQ 路线', icon: Compass, tabTitle: '扩展模块路线' },
 ];
@@ -57,9 +57,9 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
     setActiveSection(item.id);
     if (
       item.id === 'hub' ||
+      item.id === 'http' ||
       item.id === 'editor' ||
       item.id === 'devtools' ||
-      item.id === 'tunnels' ||
       item.id === 'audit' ||
       item.id === 'roadmap'
     ) {
@@ -106,7 +106,7 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
     pushToast({
       kind: 'info',
       title: `当前环境暂无 ${typeLabel} 连接`,
-      detail: '可在连接中心新建、切换顶栏环境，或从「跳板机与钥匙串」直接打开终端',
+      detail: '可在连接中心新建或切换顶栏环境',
     });
     openTab({ id: 'tab-hub', title: '连接中心', kind: 'hub' });
   };

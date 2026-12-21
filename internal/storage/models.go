@@ -139,3 +139,32 @@ type SchemaMemoryRecord struct {
 	FieldCount   int       `json:"field_count"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
+
+type HTTPRequestRecord struct {
+	ID          string    `json:"id"`
+	Folder      string    `json:"folder"`
+	Name        string    `json:"name"`
+	Method      string    `json:"method"`
+	URL         string    `json:"url"`
+	ParamsJSON  string    `json:"params_json"`
+	HeadersJSON string    `json:"headers_json"`
+	AuthJSON    string    `json:"auth_json"`
+	BodyType    string    `json:"body_type"` // none | json | raw | urlencoded | multipart
+	Body        string    `json:"body"`
+	OptionsJSON string    `json:"options_json"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type HTTPHistoryRecord struct {
+	ID            string    `json:"id"`
+	EnvID         string    `json:"env_id"`
+	Method        string    `json:"method"`
+	URL           string    `json:"url"`
+	ResolvedURL   string    `json:"resolved_url"`
+	StatusCode    int       `json:"status_code"`
+	DurationMs    int64     `json:"duration_ms"`
+	ResponseBytes int64     `json:"response_bytes"`
+	RequestJSON   string    `json:"request_json"`
+	Error         string    `json:"error,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+}

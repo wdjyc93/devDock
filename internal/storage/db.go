@@ -135,6 +135,37 @@ func (s *Store) migrate() error {
 		encrypted_secret BLOB,
 		updated_at DATETIME NOT NULL
 	);
+
+	CREATE TABLE IF NOT EXISTS http_requests (
+		id TEXT PRIMARY KEY,
+		folder TEXT NOT NULL DEFAULT '',
+		name TEXT NOT NULL,
+		method TEXT NOT NULL DEFAULT 'GET',
+		url TEXT NOT NULL DEFAULT '',
+		params_json TEXT NOT NULL DEFAULT '[]',
+		headers_json TEXT NOT NULL DEFAULT '[]',
+		auth_json TEXT NOT NULL DEFAULT '{}',
+		body_type TEXT NOT NULL DEFAULT 'none',
+		body TEXT NOT NULL DEFAULT '',
+		options_json TEXT NOT NULL DEFAULT '{}',
+		updated_at DATETIME NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS http_history (
+		id TEXT PRIMARY KEY,
+		env_id TEXT NOT NULL DEFAULT '',
+		method TEXT NOT NULL,
+		url TEXT NOT NULL,
+		resolved_url TEXT NOT NULL DEFAULT '',
+		status_code INTEGER NOT NULL DEFAULT 0,
+		duration_ms INTEGER NOT NULL DEFAULT 0,
+		response_bytes INTEGER NOT NULL DEFAULT 0,
+		request_json TEXT NOT NULL DEFAULT '{}',
+		error TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_http_history_created ON http_history(created_at DESC);
 	`
 	if _, err := s.db.Exec(schema); err != nil {
 		return err

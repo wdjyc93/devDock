@@ -48,6 +48,7 @@ export const EnvManagerModal: React.FC<EnvManagerModalProps> = ({
   const [level, setLevel] = useState<EnvLevel>('dev');
   const [color, setColor] = useState('#10b981');
   const [readOnlyDefault, setReadOnlyDefault] = useState(false);
+  const [varRows, setVarRows] = useState<Array<{ key: string; value: string }>>([]);
   const [saving, setSaving] = useState(false);
 
   const connCounts = useMemo(() => {
@@ -64,6 +65,7 @@ export const EnvManagerModal: React.FC<EnvManagerModalProps> = ({
     setLevel('dev');
     setColor('#10b981');
     setReadOnlyDefault(false);
+    setVarRows([]);
   };
 
   const startEdit = (env: Environment) => {
@@ -72,6 +74,17 @@ export const EnvManagerModal: React.FC<EnvManagerModalProps> = ({
     setLevel(env.level);
     setColor(env.color || '#10b981');
     setReadOnlyDefault(env.read_only_default);
+    const entries = Object.entries(env.variables || {}).map(([key, value]) => ({ key, value }));
+    setVarRows(entries);
+  };
+
+  const buildVarsRecord = (): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const row of varRows) {
+      const k = row.key.trim();
+      if (k) out[k] = row.value;
+    }
+    return out;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -80,6 +93,7 @@ export const EnvManagerModal: React.FC<EnvManagerModalProps> = ({
     if (!trimmed) return;
     setSaving(true);
     try {
+      const variables = buildVarsRecord();
       if (editingId) {
         await api.updateEnvironment(editingId, {
           name: trimmed,
@@ -87,6 +101,7 @@ export const EnvManagerModal: React.FC<EnvManagerModalProps> = ({
           color,
           read_only_default: readOnlyDefault,
         });
+        await api.updateEnvironmentVariables(editingId, variables);
         pushToast({ kind: 'success', title: `已更新分组：${trimmed}` });
         onChanged();
       } else {
@@ -97,6 +112,9 @@ export const EnvManagerModal: React.FC<EnvManagerModalProps> = ({
           color,
           read_only_default: readOnlyDefault,
         });
+        if (Object.keys(variables).length > 0) {
+          await api.updateEnvironmentVariables(created.id, variables);
+        }
         pushToast({ kind: 'success', title: `已新建分组：${created.name}` });
         onChanged(created.id);
       }
@@ -293,6 +311,77 @@ export const EnvManagerModal: React.FC<EnvManagerModalProps> = ({
                 />
                 默认只读保护
               </label>
+            </div>
+
+            <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  环境变量（AES-256 加密存储，支持 HTTP <code className="font-mono-code text-[var(--accent)]">{'{{变量名}}'}</code>）
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {!varRows.some((r) => r.key.trim() === 'base_url') && (
+                    <button
+                      type="button"
+                      onClick={() => setVarRows((prev) => [...prev, { key: 'base_url', value: 'http://127.0.0.1:8080' }])}
+                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      + base_url
+                    </button>
+                  )}
+                  {!varRows.some((r) => r.key.trim() === 'token') && (
+                    <button
+                      type="button"
+                      onClick={() => setVarRows((prev) => [...prev, { key: 'token', value: '' }])}
+                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      + token
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setVarRows((prev) => [...prev, { key: '', value: '' }])}
+                    className="inline-flex items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[10px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                  >
+                    <Plus className="h-2.5 w-2.5" />
+                    添加变量
+                  </button>
+                </div>
+              </div>
+              {varRows.length > 0 && (
+                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
+                  {varRows.map((row, idx) => (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <input
+                        value={row.key}
+                        onChange={(e) =>
+                          setVarRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r))
+                          )
+                        }
+                        placeholder="变量名 (如 base_url)"
+                        className="h-7 w-36 shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 font-mono-code text-[11px] outline-none focus:border-[var(--accent)]"
+                      />
+                      <input
+                        value={row.value}
+                        onChange={(e) =>
+                          setVarRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r))
+                          )
+                        }
+                        placeholder="变量值"
+                        className="h-7 flex-1 min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 font-mono-code text-[11px] outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setVarRows((prev) => prev.filter((_, i) => i !== idx))}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end">

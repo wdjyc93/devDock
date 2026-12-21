@@ -209,16 +209,8 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
       {/* Update Dialog */}
       {modalOpen && updateInfo && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
-          onClick={() => {
-            if (updateStatus?.state !== 'restarting') setModalOpen(false);
-          }}
-        >
-          <div
-            className="devdock-glass devdock-pop w-full max-w-md overflow-hidden rounded-xl border border-[var(--border-strong)] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
+          <div className="devdock-glass devdock-pop w-full max-w-md overflow-hidden rounded-xl border border-[var(--border-strong)] shadow-2xl">
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
               <div className="flex items-center gap-2">
                 {updateInfo.has_update ? (

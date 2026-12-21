@@ -12,6 +12,10 @@ import type {
   ESMappingResult,
   Environment,
   GuardDecision,
+  HTTPExecutePayload,
+  HTTPExecuteResult,
+  HTTPHistoryRecord,
+  HTTPSavedRequest,
   JumpServerAsset,
   JumpServerConfigSummary,
   ParsedConnectionPayload,
@@ -159,6 +163,12 @@ export const api = {
     request<{ ok: boolean; read_only: boolean }>(`/api/v1/environments/${envId}/readonly`, {
       method: 'PATCH',
       body: JSON.stringify({ read_only: readOnly }),
+    }),
+
+  updateEnvironmentVariables: (envId: string, variables: Record<string, string>) =>
+    request<Environment>(`/api/v1/environments/${envId}/variables`, {
+      method: 'PUT',
+      body: JSON.stringify({ variables }),
     }),
 
   // Tunnels
@@ -520,4 +530,38 @@ export const api = {
         skipMfaIntercept,
       }
     ),
+
+  // HTTP / API Debugger
+  executeHTTP: (payload: HTTPExecutePayload) =>
+    request<HTTPExecuteResult>('/api/v1/http/execute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listHTTPRequests: () => request<HTTPSavedRequest[]>('/api/v1/http/requests'),
+
+  createHTTPRequest: (payload: Omit<HTTPSavedRequest, 'id' | 'updated_at'>) =>
+    request<HTTPSavedRequest>('/api/v1/http/requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateHTTPRequest: (id: string, payload: Omit<HTTPSavedRequest, 'id' | 'updated_at'>) =>
+    request<HTTPSavedRequest>(`/api/v1/http/requests/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteHTTPRequest: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/http/requests/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  listHTTPHistory: (limit = 50) =>
+    request<HTTPHistoryRecord[]>(`/api/v1/http/history?limit=${limit}`),
+
+  clearHTTPHistory: () =>
+    request<{ ok: boolean }>('/api/v1/http/history', {
+      method: 'DELETE',
+    }),
 };

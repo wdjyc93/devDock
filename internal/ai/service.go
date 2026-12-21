@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,6 +52,12 @@ type ChatMessage struct {
 	Content string `json:"content"`
 }
 
+type ImageAttachment struct {
+	Name     string `json:"name,omitempty"`
+	MimeType string `json:"mime_type"`
+	Data     string `json:"data"`
+}
+
 type StreamRequest struct {
 	Provider          ProviderID        `json:"provider"`
 	CustomPaths       map[string]string `json:"custom_paths,omitempty"`
@@ -57,6 +66,7 @@ type StreamRequest struct {
 	CustomInstruction string            `json:"custom_instruction,omitempty"`
 	Task              string            `json:"task,omitempty"` // chat | sql_gen | sql_fix | es_gen | es_fix | ssh_cmd | editor_analyze
 	Prompt            string            `json:"prompt"`
+	Images            []ImageAttachment `json:"images,omitempty"`
 	Context           string            `json:"context,omitempty"`
 	ConnectionID      string            `json:"connection_id,omitempty"`
 	Scope             string            `json:"scope,omitempty"`         // current | connection
@@ -67,6 +77,7 @@ type StreamRequest struct {
 	QueryEngine       string            `json:"-"` // "mysql" | "es"
 	QueryConnection   string            `json:"-"`
 	QueryRoundResults string            `json:"-"`
+	ImagePaths        []string          `json:"-"` // Server-populated relative paths in sandboxDir
 }
 
 type providerSpec struct {
@@ -465,7 +476,11 @@ func BuildPrompt(req StreamRequest) string {
 			b.WriteString("   支持一次输出 1~5 条独立的 `SELECT`/`SHOW`/`DESCRIBE`/`EXPLAIN`（系统会自动并行/顺序执行并 `LIMIT 50` 脱敏返回结果，请尽量在同一轮合并所需探查以减少轮次）。若上下文涉及泛微 `ecology` 表单，字段中文名通常位于 `workflow_billfield` JOIN `HtmlLabelInfo(id=fieldlabel AND languageid=7)`，选项位于 `workflow_selectitem`。信息足够后请直接给出最终结论或完整 SQL，绝对不要声称没有权限执行查询。\n")
 		}
 	} else {
-		b.WriteString("2. 不要调用任何文件编辑、本地命令执行或浏览工具；直接输出技术分析与可执行代码。\n")
+		if len(req.ImagePaths) > 0 && req.Provider != ProviderCodex && req.Provider != ProviderOllama {
+			b.WriteString("2. 不要调用任何文件编辑、本地命令执行或浏览工具；仅允许使用只读文件查看工具读取下方用户附加的图片文件，直接输出技术分析与可执行代码。\n")
+		} else {
+			b.WriteString("2. 不要调用任何文件编辑、本地命令执行或浏览工具；直接输出技术分析与可执行代码。\n")
+		}
 	}
 	b.WriteString("3. 默认用简洁中文回答，代码段使用标准 Markdown 代码块。\n")
 
@@ -487,6 +502,19 @@ func BuildPrompt(req StreamRequest) string {
 	b.WriteString("\n当前请求：\n")
 	b.WriteString(strings.TrimSpace(req.Prompt))
 	b.WriteString("\n")
+
+	if len(req.ImagePaths) > 0 {
+		if req.Provider == ProviderCodex || req.Provider == ProviderOllama {
+			b.WriteString(fmt.Sprintf("\n[用户随本条消息附加了 %d 张图片，请结合图片内容与上下文作答]\n", len(req.ImagePaths)))
+		} else {
+			b.WriteString("\n--- 用户附加图片 ---\n")
+			b.WriteString("用户随本条消息附带了以下图片文件（位于当前沙箱工作目录，请先调用只读文件查看工具读取图片内容，再结合图片与工作区上下文回答）：\n")
+			for _, rel := range req.ImagePaths {
+				b.WriteString("- " + rel + "\n")
+			}
+			b.WriteString("--- 图片列表结束 ---\n")
+		}
+	}
 
 	if qr := strings.TrimSpace(req.QueryRoundResults); qr != "" {
 		b.WriteString("\n--- DevDock 只读查询实查结果（已由工作台后端安全执行） ---\n")
@@ -697,14 +725,134 @@ func ParseStreamLine(provider ProviderID, line string, emittedSoFar string) (del
 	return "", "", ""
 }
 
+const (
+	maxAIImagesPerReq  = 4
+	maxAIImageBytes    = 6 * 1024 * 1024
+	maxAIImagesTotalSz = 16 * 1024 * 1024
+)
+
+func imageExtForMime(mime string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "image/png":
+		return ".png", true
+	case "image/jpeg", "image/jpg":
+		return ".jpg", true
+	case "image/webp":
+		return ".webp", true
+	case "image/gif":
+		return ".gif", true
+	default:
+		return "", false
+	}
+}
+
+func decodeBase64Image(raw string) ([]byte, string, error) {
+	s := strings.TrimSpace(raw)
+	detectedMime := ""
+	if strings.HasPrefix(s, "data:") {
+		comma := strings.IndexByte(s, ',')
+		if comma < 0 {
+			return nil, "", errors.New("invalid image data URL")
+		}
+		header := s[5:comma]
+		if semi := strings.IndexByte(header, ';'); semi >= 0 {
+			detectedMime = strings.TrimSpace(header[:semi])
+		} else {
+			detectedMime = strings.TrimSpace(header)
+		}
+		s = s[comma+1:]
+	}
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\n", "")
+	if s == "" {
+		return nil, detectedMime, errors.New("empty image payload")
+	}
+	data, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		data, err = base64.RawStdEncoding.DecodeString(s)
+		if err != nil {
+			return nil, detectedMime, fmt.Errorf("invalid base64 image: %w", err)
+		}
+	}
+	return data, detectedMime, nil
+}
+
+func (s *Service) materializeImages(images []ImageAttachment) (relPaths []string, rawBase64 []string, cleanup func(), err error) {
+	cleanup = func() {}
+	if len(images) == 0 {
+		return nil, nil, cleanup, nil
+	}
+	if len(images) > maxAIImagesPerReq {
+		return nil, nil, cleanup, fmt.Errorf("单次最多支持附加 %d 张图片", maxAIImagesPerReq)
+	}
+
+	attDir := filepath.Join(s.sandboxDir, "attachments")
+	if mkErr := os.MkdirAll(attDir, 0o700); mkErr != nil {
+		return nil, nil, cleanup, fmt.Errorf("创建图片临时目录失败: %w", mkErr)
+	}
+
+	var created []string
+	cleanup = func() {
+		for _, p := range created {
+			_ = os.Remove(p)
+		}
+		_ = os.Remove(attDir)
+	}
+
+	var totalBytes int
+	for idx, img := range images {
+		rawBytes, dataMime, decErr := decodeBase64Image(img.Data)
+		if decErr != nil {
+			cleanup()
+			return nil, nil, func() {}, decErr
+		}
+		if len(rawBytes) == 0 || len(rawBytes) > maxAIImageBytes {
+			cleanup()
+			return nil, nil, func() {}, fmt.Errorf("第 %d 张图片大小超出限制（最大 6MB）", idx+1)
+		}
+		totalBytes += len(rawBytes)
+		if totalBytes > maxAIImagesTotalSz {
+			cleanup()
+			return nil, nil, func() {}, errors.New("附加图片总大小超出限制（最大 16MB）")
+		}
+
+		mime := strings.TrimSpace(img.MimeType)
+		if mime == "" {
+			mime = dataMime
+		}
+		ext, ok := imageExtForMime(mime)
+		if !ok {
+			cleanup()
+			return nil, nil, func() {}, fmt.Errorf("不支持的图片格式: %s", mime)
+		}
+
+		var rnd [6]byte
+		_, _ = rand.Read(rnd[:])
+		fileName := fmt.Sprintf("img-%d-%s-%d%s", time.Now().UnixNano(), hex.EncodeToString(rnd[:]), idx, ext)
+		absPath := filepath.Join(attDir, fileName)
+		if wErr := os.WriteFile(absPath, rawBytes, 0o600); wErr != nil {
+			cleanup()
+			return nil, nil, func() {}, fmt.Errorf("写入临时图片失败: %w", wErr)
+		}
+		created = append(created, absPath)
+		relPaths = append(relPaths, filepath.ToSlash(filepath.Join("attachments", fileName)))
+		rawBase64 = append(rawBase64, base64.StdEncoding.EncodeToString(rawBytes))
+	}
+
+	return relPaths, rawBase64, cleanup, nil
+}
+
 func (s *Service) Stream(
 	ctx context.Context,
 	req StreamRequest,
 	onMeta func(p ProviderInfo),
 	onDelta func(text string),
 ) error {
-	if strings.TrimSpace(req.Prompt) == "" {
+	if strings.TrimSpace(req.Prompt) == "" && len(req.Images) == 0 {
 		return errors.New("prompt is required")
+	}
+	if strings.TrimSpace(req.Prompt) == "" && len(req.Images) > 0 {
+		req.Prompt = "请查看我附带的图片，并结合上下文进行分析。"
 	}
 
 	providers, defaultID := s.DetectProviders(ctx, req.CustomPaths)
@@ -728,9 +876,19 @@ func (s *Service) Stream(
 		onMeta(*chosen)
 	}
 
-	fullPrompt := BuildPrompt(req)
+	relPaths, rawBase64, cleanupImages, err := s.materializeImages(req.Images)
+	if err != nil {
+		return err
+	}
+	defer cleanupImages()
+
+	effectiveReq := req
+	effectiveReq.Provider = chosen.ID
+	effectiveReq.ImagePaths = relPaths
+
+	fullPrompt := BuildPrompt(effectiveReq)
 	if chosen.ID == ProviderOllama {
-		return s.streamOllama(ctx, *chosen, req, fullPrompt, onDelta)
+		return s.streamOllama(ctx, *chosen, effectiveReq, fullPrompt, rawBase64, onDelta)
 	}
 
 	if runtime.GOOS == "windows" && (chosen.ID == ProviderAgy || chosen.ID == ProviderGemini) {
@@ -738,7 +896,7 @@ func (s *Service) Stream(
 		fullPrompt = capPromptForWindowsArg(fullPrompt, 28000)
 	}
 
-	args, stdinData := buildCLIInvocation(*chosen, req, fullPrompt)
+	args, stdinData := buildCLIInvocation(*chosen, effectiveReq, fullPrompt)
 	cmd := execPlatformCLI(ctx, chosen.BinaryPath, args...)
 	cmd.Dir = s.sandboxDir
 	cmd.Env = enrichedEnv()
@@ -838,7 +996,11 @@ func buildCLIInvocation(p ProviderInfo, req StreamRequest, fullPrompt string) (a
 			"--verbose",
 			"--include-partial-messages",
 			"--permission-mode", "plan",
-			"--tools", "",
+		}
+		if len(req.ImagePaths) > 0 {
+			args = append(args, "--tools", "Read", "--allowedTools", "Read")
+		} else {
+			args = append(args, "--tools", "")
 		}
 		if model != "" {
 			args = append(args, "--model", model)
@@ -851,6 +1013,9 @@ func buildCLIInvocation(p ProviderInfo, req StreamRequest, fullPrompt string) (a
 			"--skip-git-repo-check",
 			"--sandbox", "read-only",
 			"--json",
+		}
+		for _, imgPath := range req.ImagePaths {
+			args = append(args, "--image", imgPath)
 		}
 		if model != "" {
 			args = append(args, "--model", model)
@@ -876,6 +1041,7 @@ func (s *Service) streamOllama(
 	p ProviderInfo,
 	req StreamRequest,
 	fullPrompt string,
+	rawImages []string,
 	onDelta func(text string),
 ) error {
 	model := strings.TrimSpace(req.Model)
@@ -886,12 +1052,18 @@ func (s *Service) streamOllama(
 		return errors.New("Ollama 已安装但未检测到本地模型，请先运行 `ollama pull <model>` 或在设置中填写模型名")
 	}
 
+	userMsg := map[string]any{
+		"role":    "user",
+		"content": fullPrompt,
+	}
+	if len(rawImages) > 0 {
+		userMsg["images"] = rawImages
+	}
+
 	bodyBytes, err := json.Marshal(map[string]any{
-		"model":  model,
-		"stream": true,
-		"messages": []map[string]string{
-			{"role": "user", "content": fullPrompt},
-		},
+		"model":    model,
+		"stream":   true,
+		"messages": []map[string]any{userMsg},
 	})
 	if err != nil {
 		return err

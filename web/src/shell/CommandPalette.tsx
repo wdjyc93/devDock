@@ -2,13 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Database,
   FileEdit,
-  History,
+  Globe,
   Lock,
-  Moon,
   Plus,
   Search,
   SearchCode,
-  Shield,
   Sparkles,
   Terminal,
   Wrench,
@@ -32,7 +30,7 @@ interface CommandItem {
   title: string;
   subtitle?: string;
   badge?: string;
-  icon: 'sql' | 'redis' | 'es' | 'ssh' | 'editor' | 'tool' | 'env' | 'ai' | 'action';
+  icon: 'sql' | 'redis' | 'es' | 'ssh' | 'http' | 'editor' | 'tool' | 'env' | 'ai' | 'action';
   run: (split: boolean) => void;
 }
 
@@ -57,6 +55,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const moveSelection = (nextIdx: number) => {
+    setSelectedIdx(nextIdx);
+    itemRefs.current[nextIdx]?.scrollIntoView({ block: 'nearest' });
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -172,20 +176,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: () => openNewConnectionModal(null),
       },
       {
+        id: 'act-http',
+        group: '快捷操作',
+        title: '打开 HTTP / API 调试器 (免 CORS)',
+        subtitle: 'Go 后端代理发送请求，支持 {{base_url}}/{{token}} 与 cURL 导入导出',
+        icon: 'http',
+        run: (split) => openTab({ id: 'tab-http', title: 'HTTP / API 调试', kind: 'http' }, split),
+      },
+      {
         id: 'act-editor',
         group: '快捷操作',
         title: '打开文本编辑器 / 草稿本',
         subtitle: '多标签笔记、代码高亮、Markdown 预览与本地文件打开导出',
         icon: 'editor',
         run: (split) => openTab({ id: 'tab-editor', title: '文本编辑器', kind: 'editor' }, split),
-      },
-      {
-        id: 'act-tunnels',
-        group: '快捷操作',
-        title: '打开跳板机与钥匙串管理',
-        subtitle: '配置可复用的 SSH 隧道池',
-        icon: 'action',
-        run: (split) => openTab({ id: 'tab-tunnels', title: '跳板机与钥匙串', kind: 'tunnels' }, split),
       },
       {
         id: 'act-audit',
@@ -259,6 +263,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         return <SearchCode className="h-4 w-4 text-[var(--warning)]" strokeWidth={1.75} />;
       case 'ssh':
         return <Terminal className="h-4 w-4 text-[var(--success)]" strokeWidth={1.75} />;
+      case 'http':
+        return <Globe className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />;
       case 'editor':
         return <FileEdit className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />;
       case 'tool':
@@ -294,10 +300,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setSelectedIdx((i) => Math.min(i + 1, Math.max(items.length - 1, 0)));
+                moveSelection(Math.min(selectedIdx + 1, Math.max(items.length - 1, 0)));
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                setSelectedIdx((i) => Math.max(i - 1, 0));
+                moveSelection(Math.max(selectedIdx - 1, 0));
               } else if (e.key === 'Enter' && items[selectedIdx]) {
                 e.preventDefault();
                 execute(items[selectedIdx], e.shiftKey);
@@ -306,12 +312,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             placeholder="输入连接名、小工具名、环境名或操作..."
             className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
-          <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-muted)]">
-            ESC
-          </kbd>
         </div>
 
-        <div className="max-h-80 overflow-y-auto p-1.5">
+        <div className="max-h-80 overflow-y-auto p-2">
           {items.length === 0 ? (
             <div className="py-8 text-center text-xs text-[var(--text-muted)]">
               没有匹配的结果
@@ -320,6 +323,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             items.map((item, idx) => (
               <button
                 key={item.id}
+                ref={(el) => {
+                  itemRefs.current[idx] = el;
+                }}
                 type="button"
                 onMouseEnter={() => setSelectedIdx(idx)}
                 onClick={(e) => execute(item, e.shiftKey)}
@@ -353,15 +359,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               </button>
             ))
           )}
-        </div>
-
-        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3.5 py-1.5 text-[11px] text-[var(--text-muted)]">
-          <span>↑↓ 选择 · Enter 打开 · Esc 关闭</span>
-          <span className="inline-flex items-center gap-2">
-            <Shield className="h-3 w-3" />
-            <History className="h-3 w-3" />
-            <Moon className="h-3 w-3" />
-          </span>
         </div>
       </div>
     </div>

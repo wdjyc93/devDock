@@ -299,3 +299,59 @@ func riskOf(dangerousReason string) string {
 	}
 	return "write"
 }
+
+// CheckHTTP evaluates HTTP method safety against environment read-only lock and level.
+func CheckHTTP(envLevel string, readOnly bool, method string) Decision {
+	m := strings.ToUpper(strings.TrimSpace(method))
+	if m == "" {
+		m = "GET"
+	}
+	switch m {
+	case "GET", "HEAD", "OPTIONS":
+		return Decision{Action: ActionAllow, Risk: "safe", ReadOnly: true}
+	}
+
+	isDelete := m == "DELETE"
+	risk := "write"
+	if isDelete {
+		risk = "dangerous"
+	}
+
+	if readOnly {
+		if m == "POST" {
+			// POST is often used for read-only search/query APIs; require confirmation rather than hard-blocking.
+			return Decision{
+				Action:   ActionRequireConfirm,
+				Risk:     "write",
+				Reason:   "当前环境已开启只读保护锁，发送 POST 请求前请确认该接口不会修改线上数据",
+				ReadOnly: false,
+			}
+		}
+		return Decision{
+			Action:   ActionBlock,
+			Risk:     risk,
+			Reason:   "当前环境已开启只读保护锁，已拦截 " + m + " 请求；如需执行请先在顶栏解除只读锁",
+			ReadOnly: false,
+		}
+	}
+
+	if strings.EqualFold(envLevel, "prod") {
+		return Decision{
+			Action:   ActionRequireConfirm,
+			Risk:     risk,
+			Reason:   "当前为生产环境（PROD），发送 " + m + " 请求前需要二次确认",
+			ReadOnly: false,
+		}
+	}
+
+	if isDelete {
+		return Decision{
+			Action:   ActionRequireConfirm,
+			Risk:     "dangerous",
+			Reason:   "检测到 DELETE 请求，可能删除远端资源，请确认后发送",
+			ReadOnly: false,
+		}
+	}
+
+	return Decision{Action: ActionAllow, Risk: "write", ReadOnly: false}
+}

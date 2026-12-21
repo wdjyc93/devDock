@@ -1770,14 +1770,8 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
 
       {/* Cell Detail Modal */}
       {cellDetailModal && (
-        <div
-          onClick={() => setCellDetailModal(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl space-y-2.5"
-          >
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-xl rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-mono-code text-xs font-semibold">
                 第 {cellDetailModal.rowIdx + 1} 行 · {cellDetailModal.col}

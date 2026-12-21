@@ -89,6 +89,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/v1/projects", s.handleCreateProject)
 	apiMux.HandleFunc("POST /api/v1/environments", s.handleCreateEnv)
 	apiMux.HandleFunc("PUT /api/v1/environments/{id}", s.handleUpdateEnv)
+	apiMux.HandleFunc("PUT /api/v1/environments/{id}/variables", s.handleUpdateEnvVariables)
 	apiMux.HandleFunc("DELETE /api/v1/environments/{id}", s.handleDeleteEnv)
 	apiMux.HandleFunc("PATCH /api/v1/environments/{id}/readonly", s.handleToggleEnvReadOnly)
 
@@ -167,6 +168,15 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/v1/ai/memory/{id}/sync", s.handleAIMemorySync)
 	apiMux.HandleFunc("PUT /api/v1/ai/memory/{id}/notes", s.handleAIMemoryUpdateNotes)
 	apiMux.HandleFunc("DELETE /api/v1/ai/memory/{id}", s.handleAIMemoryDelete)
+
+	// HTTP / API Debugger (CORS-free proxy + saved requests + history)
+	apiMux.HandleFunc("POST /api/v1/http/execute", s.handleHTTPExecute)
+	apiMux.HandleFunc("GET /api/v1/http/requests", s.handleListHTTPRequests)
+	apiMux.HandleFunc("POST /api/v1/http/requests", s.handleCreateHTTPRequest)
+	apiMux.HandleFunc("PUT /api/v1/http/requests/{id}", s.handleUpdateHTTPRequest)
+	apiMux.HandleFunc("DELETE /api/v1/http/requests/{id}", s.handleDeleteHTTPRequest)
+	apiMux.HandleFunc("GET /api/v1/http/history", s.handleListHTTPHistory)
+	apiMux.HandleFunc("DELETE /api/v1/http/history", s.handleClearHTTPHistory)
 
 	mux.Handle("/api/", s.securityMiddleware(apiMux))
 
@@ -301,11 +311,12 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateEnv(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ProjectID       string `json:"project_id"`
-		Name            string `json:"name"`
-		Level           string `json:"level"`
-		Color           string `json:"color"`
-		ReadOnlyDefault bool   `json:"read_only_default"`
+		ProjectID       string            `json:"project_id"`
+		Name            string            `json:"name"`
+		Level           string            `json:"level"`
+		Color           string            `json:"color"`
+		ReadOnlyDefault bool              `json:"read_only_default"`
+		Variables       map[string]string `json:"variables,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ProjectID == "" || body.Name == "" {
 		writeError(w, http.StatusBadRequest, "project_id and name are required")
@@ -322,16 +333,22 @@ func (s *Server) handleCreateEnv(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if len(body.Variables) > 0 {
+		if updated, uErr := s.store.UpdateEnvironmentVariables(e.ID, body.Variables); uErr == nil {
+			e = updated
+		}
+	}
 	writeJSON(w, http.StatusCreated, e)
 }
 
 func (s *Server) handleUpdateEnv(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		Name            string `json:"name"`
-		Level           string `json:"level"`
-		Color           string `json:"color"`
-		ReadOnlyDefault bool   `json:"read_only_default"`
+		Name            string             `json:"name"`
+		Level           string             `json:"level"`
+		Color           string             `json:"color"`
+		ReadOnlyDefault bool               `json:"read_only_default"`
+		Variables       *map[string]string `json:"variables,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
 		writeError(w, http.StatusBadRequest, "name is required")
@@ -344,6 +361,30 @@ func (s *Server) handleUpdateEnv(w http.ResponseWriter, r *http.Request) {
 		body.Color = "#10b981"
 	}
 	e, err := s.store.UpdateEnvironment(id, strings.TrimSpace(body.Name), body.Level, body.Color, body.ReadOnlyDefault)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if body.Variables != nil {
+		e, err = s.store.UpdateEnvironmentVariables(id, *body.Variables)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
+func (s *Server) handleUpdateEnvVariables(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Variables map[string]string `json:"variables"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	e, err := s.store.UpdateEnvironmentVariables(id, body.Variables)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

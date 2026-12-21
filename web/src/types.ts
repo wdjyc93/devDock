@@ -223,6 +223,7 @@ export type PrimarySection =
   | 'redis'
   | 'es'
   | 'ssh'
+  | 'http'
   | 'editor'
   | 'devtools'
   | 'tunnels'
@@ -315,11 +316,109 @@ export interface UpdateStatus {
 export interface WorkspaceTab {
   id: string;
   title: string;
-  kind: 'hub' | 'sql' | 'redis' | 'es' | 'ssh' | 'editor' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
+  kind: 'hub' | 'sql' | 'redis' | 'es' | 'ssh' | 'http' | 'editor' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
   connectionId?: string;
   tunnelId?: string;
   toolId?: string;
   initialPayload?: string;
+}
+
+export type HTTPMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS';
+export type HTTPBodyType = 'none' | 'json' | 'raw' | 'urlencoded' | 'multipart';
+export type HTTPAuthType = 'none' | 'bearer' | 'basic' | 'apikey';
+
+export interface HTTPKeyValue {
+  key: string;
+  value: string;
+  description?: string;
+  enabled: boolean;
+}
+
+export interface HTTPAuthConfig {
+  type: HTTPAuthType;
+  token?: string;
+  username?: string;
+  password?: string;
+  key?: string;
+  value?: string;
+  in?: 'header' | 'query';
+}
+
+export interface HTTPRequestOptions {
+  timeout_ms?: number;
+  follow_redirects?: boolean;
+  skip_tls_verify?: boolean;
+}
+
+export interface HTTPExecutePayload {
+  env_id?: string;
+  method: HTTPMethod;
+  url: string;
+  params?: HTTPKeyValue[];
+  headers?: HTTPKeyValue[];
+  auth?: HTTPAuthConfig;
+  body_type?: HTTPBodyType;
+  body?: string;
+  form_fields?: HTTPKeyValue[];
+  raw_type?: string;
+  options?: HTTPRequestOptions;
+  confirmed?: boolean;
+}
+
+export interface HTTPResponseCookie {
+  name: string;
+  value: string;
+  domain?: string;
+  path?: string;
+  expires?: string;
+  http_only?: boolean;
+  secure?: boolean;
+}
+
+export interface HTTPExecuteResult {
+  status_code: number;
+  status_text: string;
+  duration_ms: number;
+  ttfb_ms: number;
+  size_bytes: number;
+  resolved_url: string;
+  missing_vars?: string[];
+  headers: HTTPKeyValue[];
+  cookies: HTTPResponseCookie[];
+  content_type: string;
+  body: string;
+  is_binary: boolean;
+  truncated: boolean;
+  request_headers: HTTPKeyValue[];
+}
+
+export interface HTTPSavedRequest {
+  id: string;
+  folder: string;
+  name: string;
+  method: HTTPMethod;
+  url: string;
+  params_json: string;
+  headers_json: string;
+  auth_json: string;
+  body_type: HTTPBodyType;
+  body: string;
+  options_json: string;
+  updated_at: string;
+}
+
+export interface HTTPHistoryRecord {
+  id: string;
+  env_id: string;
+  method: HTTPMethod;
+  url: string;
+  resolved_url: string;
+  status_code: number;
+  duration_ms: number;
+  response_bytes: number;
+  request_json: string;
+  error?: string;
+  created_at: string;
 }
 
 export type AIProviderId = 'auto' | 'agy' | 'claude' | 'codex' | 'gemini' | 'ollama';
@@ -339,6 +438,14 @@ export interface AIProviderInfo {
 export interface AIChatMessage {
   role: 'user' | 'assistant';
   content: string;
+}
+
+export interface AIImageAttachment {
+  id: string;
+  name: string;
+  mime_type: string;
+  data: string;
+  thumb_url?: string;
 }
 
 export interface AIContextPayload {

@@ -278,6 +278,7 @@ func extractLiveEditorSnippet(raw string) string {
 }
 
 func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 24<<20)
 	var req ai.StreamRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request payload")
@@ -488,6 +489,16 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 		taskName = "chat"
 	}
 
+	auditPrompt := strings.TrimSpace(req.Prompt)
+	if len(req.Images) > 0 {
+		prefix := fmt.Sprintf("[图片 x%d]", len(req.Images))
+		if auditPrompt != "" {
+			auditPrompt = prefix + " " + auditPrompt
+		} else {
+			auditPrompt = prefix
+		}
+	}
+
 	if err != nil {
 		status := "error"
 		if errors.Is(err, context.Canceled) {
@@ -499,7 +510,7 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 			ConnectionID: req.ConnectionID,
 			Module:       "ai",
 			Action:       taskName,
-			Summary:      truncate(usedProvider+": "+req.Prompt, 160),
+			Summary:      truncate(usedProvider+": "+auditPrompt, 160),
 			Status:       status,
 			DurationMs:   durMs,
 		})
@@ -510,7 +521,7 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 		ConnectionID: req.ConnectionID,
 		Module:       "ai",
 		Action:       taskName,
-		Summary:      truncate(usedProvider+": "+req.Prompt, 160),
+		Summary:      truncate(usedProvider+": "+auditPrompt, 160),
 		Status:       "ok",
 		DurationMs:   durMs,
 	})

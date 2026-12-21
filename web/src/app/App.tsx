@@ -4,6 +4,7 @@ import {
   Compass,
   Database,
   FileEdit,
+  Globe,
   History,
   LayoutGrid,
   SearchCode,
@@ -41,6 +42,9 @@ const ESWorkspace = lazy(() =>
 );
 const SSHWorkspace = lazy(() =>
   import('@/modules/ssh/SSHWorkspace').then((m) => ({ default: m.SSHWorkspace }))
+);
+const HTTPWorkspace = lazy(() =>
+  import('@/modules/http/HTTPWorkspace').then((m) => ({ default: m.HTTPWorkspace }))
 );
 const TextEditorWorkspace = lazy(() =>
   import('@/modules/editor/TextEditorWorkspace').then((m) => ({ default: m.TextEditorWorkspace }))
@@ -237,6 +241,8 @@ export const App: React.FC = () => {
         return <SearchCode className="h-3.5 w-3.5 text-[var(--warning)] shrink-0" />;
       case 'ssh':
         return <Terminal className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />;
+      case 'http':
+        return <Globe className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />;
       case 'editor':
         return <FileEdit className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />;
       case 'devtools':
@@ -315,6 +321,9 @@ export const App: React.FC = () => {
           env={connEnv}
         />
       );
+    }
+    if (tab.kind === 'http') {
+      return <HTTPWorkspace env={activeEnv} onRefreshBootstrap={() => refetch()} />;
     }
     if (tab.kind === 'editor') {
       return <TextEditorWorkspace />;

@@ -2879,14 +2879,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           const { isJSON, formatted } = tryFormatJSON(cellDetailModal.value);
           const shownText = isJSON && cellViewMode === 'pretty' ? formatted : cellDetailModal.value;
           return (
-            <div
-              onClick={() => setCellDetailModal(null)}
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-            >
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="flex max-h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl"
-              >
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+              <div className="flex max-h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl">
                 <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono-code text-xs font-medium text-[var(--accent)]">

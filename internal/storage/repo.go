@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -164,6 +165,25 @@ func (s *Store) UpdateEnvironment(id, name, level, color string, readOnly bool) 
 		`UPDATE environments SET name = ?, level = ?, color = ?, read_only_default = ? WHERE id = ?`,
 		name, level, color, ro, id,
 	); err != nil {
+		return Environment{}, err
+	}
+	return s.GetEnvironment(id)
+}
+
+func (s *Store) UpdateEnvironmentVariables(id string, vars map[string]string) (Environment, error) {
+	clean := make(map[string]string, len(vars))
+	for k, v := range vars {
+		key := strings.TrimSpace(k)
+		if key == "" {
+			continue
+		}
+		clean[key] = v
+	}
+	enc, err := s.cipher.EncryptJSON(clean)
+	if err != nil {
+		return Environment{}, err
+	}
+	if _, err := s.db.Exec(`UPDATE environments SET variables_encrypted = ? WHERE id = ?`, enc, id); err != nil {
 		return Environment{}, err
 	}
 	return s.GetEnvironment(id)
@@ -682,4 +702,156 @@ func (s *Store) SaveIntegration(provider string, cfg any, encSecret []byte) erro
 
 func (s *Store) EncryptSecretJSON(v any) ([]byte, error) {
 	return s.cipher.EncryptJSON(v)
+}
+
+// --- HTTP Requests & History ---
+
+func (s *Store) ListHTTPRequests() ([]HTTPRequestRecord, error) {
+	rows, err := s.db.Query(
+		`SELECT id, folder, name, method, url, params_json, headers_json, auth_json, body_type, body, options_json, updated_at
+		 FROM http_requests ORDER BY updated_at DESC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HTTPRequestRecord
+	for rows.Next() {
+		var r HTTPRequestRecord
+		if err := rows.Scan(&r.ID, &r.Folder, &r.Name, &r.Method, &r.URL, &r.ParamsJSON, &r.HeadersJSON, &r.AuthJSON, &r.BodyType, &r.Body, &r.OptionsJSON, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if out == nil {
+		out = []HTTPRequestRecord{}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CreateHTTPRequest(in HTTPRequestRecord) (HTTPRequestRecord, error) {
+	if in.ID == "" {
+		in.ID = newID("http")
+	}
+	if in.Method == "" {
+		in.Method = "GET"
+	}
+	if in.ParamsJSON == "" {
+		in.ParamsJSON = "[]"
+	}
+	if in.HeadersJSON == "" {
+		in.HeadersJSON = "[]"
+	}
+	if in.AuthJSON == "" {
+		in.AuthJSON = "{}"
+	}
+	if in.BodyType == "" {
+		in.BodyType = "none"
+	}
+	if in.OptionsJSON == "" {
+		in.OptionsJSON = "{}"
+	}
+	in.UpdatedAt = time.Now().UTC()
+	_, err := s.db.Exec(
+		`INSERT INTO http_requests (id, folder, name, method, url, params_json, headers_json, auth_json, body_type, body, options_json, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		in.ID, in.Folder, in.Name, in.Method, in.URL, in.ParamsJSON, in.HeadersJSON, in.AuthJSON, in.BodyType, in.Body, in.OptionsJSON, in.UpdatedAt,
+	)
+	return in, err
+}
+
+func (s *Store) UpdateHTTPRequest(id string, in HTTPRequestRecord) (HTTPRequestRecord, error) {
+	if in.Method == "" {
+		in.Method = "GET"
+	}
+	if in.ParamsJSON == "" {
+		in.ParamsJSON = "[]"
+	}
+	if in.HeadersJSON == "" {
+		in.HeadersJSON = "[]"
+	}
+	if in.AuthJSON == "" {
+		in.AuthJSON = "{}"
+	}
+	if in.BodyType == "" {
+		in.BodyType = "none"
+	}
+	if in.OptionsJSON == "" {
+		in.OptionsJSON = "{}"
+	}
+	now := time.Now().UTC()
+	res, err := s.db.Exec(
+		`UPDATE http_requests
+		 SET folder = ?, name = ?, method = ?, url = ?, params_json = ?, headers_json = ?, auth_json = ?, body_type = ?, body = ?, options_json = ?, updated_at = ?
+		 WHERE id = ?`,
+		in.Folder, in.Name, in.Method, in.URL, in.ParamsJSON, in.HeadersJSON, in.AuthJSON, in.BodyType, in.Body, in.OptionsJSON, now, id,
+	)
+	if err != nil {
+		return HTTPRequestRecord{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return HTTPRequestRecord{}, sql.ErrNoRows
+	}
+	in.ID = id
+	in.UpdatedAt = now
+	return in, nil
+}
+
+func (s *Store) DeleteHTTPRequest(id string) error {
+	_, err := s.db.Exec(`DELETE FROM http_requests WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) AppendHTTPHistory(entry HTTPHistoryRecord) error {
+	if entry.ID == "" {
+		entry.ID = newID("hhist")
+	}
+	if entry.CreatedAt.IsZero() {
+		entry.CreatedAt = time.Now().UTC()
+	}
+	if entry.RequestJSON == "" {
+		entry.RequestJSON = "{}"
+	}
+	if _, err := s.db.Exec(
+		`INSERT INTO http_history (id, env_id, method, url, resolved_url, status_code, duration_ms, response_bytes, request_json, error, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		entry.ID, entry.EnvID, entry.Method, entry.URL, entry.ResolvedURL, entry.StatusCode, entry.DurationMs, entry.ResponseBytes, entry.RequestJSON, entry.Error, entry.CreatedAt,
+	); err != nil {
+		return err
+	}
+	// Retain latest 60 entries
+	_, _ = s.db.Exec(`DELETE FROM http_history WHERE id NOT IN (SELECT id FROM http_history ORDER BY created_at DESC LIMIT 60)`)
+	return nil
+}
+
+func (s *Store) ListHTTPHistory(limit int) ([]HTTPHistoryRecord, error) {
+	if limit <= 0 || limit > 60 {
+		limit = 50
+	}
+	rows, err := s.db.Query(
+		`SELECT id, env_id, method, url, resolved_url, status_code, duration_ms, response_bytes, request_json, error, created_at
+		 FROM http_history ORDER BY created_at DESC LIMIT ?`,
+		limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HTTPHistoryRecord
+	for rows.Next() {
+		var r HTTPHistoryRecord
+		if err := rows.Scan(&r.ID, &r.EnvID, &r.Method, &r.URL, &r.ResolvedURL, &r.StatusCode, &r.DurationMs, &r.ResponseBytes, &r.RequestJSON, &r.Error, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if out == nil {
+		out = []HTTPHistoryRecord{}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ClearHTTPHistory() error {
+	_, err := s.db.Exec(`DELETE FROM http_history`)
+	return err
 }

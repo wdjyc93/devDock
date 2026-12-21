@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUp,
   BookmarkCheck,
@@ -9,13 +10,14 @@ import {
   ChevronRight,
   Copy,
   CornerDownLeft,
+  ImagePlus,
   RefreshCw,
   Sparkles,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
-import type { AIChatMessage, AIProviderId, AISchemaMemorySummary } from '@/types';
+import type { AIChatMessage, AIImageAttachment, AIProviderId, AISchemaMemorySummary } from '@/types';
 import { api } from '@/lib/api';
 import { formatShortcut } from '@/lib/platform';
 import {
@@ -26,10 +28,18 @@ import {
 } from '@/lib/aiStream';
 import { useWorkspaceStore } from '@/stores/workspace';
 
+interface ChatTurnImage {
+  name?: string;
+  mime_type: string;
+  previewUrl: string;
+  thumbUrl?: string;
+}
+
 interface ChatTurn {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  images?: ChatTurnImage[];
   contextLabel?: string;
   meta?: AIStreamMeta;
   toolEvents?: AIToolEvent[];
@@ -43,6 +53,7 @@ interface QueuedPromptItem {
   id: string;
   bucketKey: string;
   prompt: string;
+  images?: AIImageAttachment[];
   task: string;
   contextText?: string;
 }
@@ -51,6 +62,96 @@ const AI_DRAWER_WIDTH_KEY = 'devdock.layout.aiDrawerWidth';
 const AI_SCOPE_KEY = 'devdock.ai.scope.v1';
 const AI_HISTORY_PREFIX = 'devdock.ai.chatHistory.v1.';
 const DEFAULT_DRAWER_WIDTH = 430;
+const MAX_AI_IMAGES = 4;
+const MAX_AI_IMAGE_BYTES = 5 * 1024 * 1024;
+const DIRECT_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+function readFileAsDataUrl(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('无法解析该图片格式'));
+    img.src = src;
+  });
+}
+
+function estimateDataUrlBytes(dataUrl: string): number {
+  const idx = dataUrl.indexOf(',');
+  if (idx < 0) return dataUrl.length;
+  return Math.floor(((dataUrl.length - idx - 1) * 3) / 4);
+}
+
+async function prepareImageAttachment(file: File): Promise<AIImageAttachment> {
+  const rawDataUrl = await readFileAsDataUrl(file);
+  const img = await loadImageElement(rawDataUrl);
+  const srcW = img.naturalWidth || img.width || 1;
+  const srcH = img.naturalHeight || img.height || 1;
+
+  // Compact high-clarity preview for localStorage chat history persistence
+  const thumbMax = 960;
+  const thumbScale = Math.min(1, thumbMax / Math.max(srcW, srcH));
+  const thumbW = Math.max(1, Math.round(srcW * thumbScale));
+  const thumbH = Math.max(1, Math.round(srcH * thumbScale));
+  const thumbCanvas = document.createElement('canvas');
+  thumbCanvas.width = thumbW;
+  thumbCanvas.height = thumbH;
+  const thumbCtx = thumbCanvas.getContext('2d');
+  let thumbUrl = rawDataUrl;
+  if (thumbCtx) {
+    thumbCtx.drawImage(img, 0, 0, thumbW, thumbH);
+    thumbUrl = thumbCanvas.toDataURL('image/jpeg', 0.82);
+  }
+
+  let finalMime = file.type.toLowerCase();
+  let finalData = rawDataUrl;
+  const maxDim = 1920;
+  const needResize = Math.max(srcW, srcH) > maxDim;
+  const needConvert = !DIRECT_IMAGE_MIMES.has(finalMime);
+  const tooLarge = estimateDataUrlBytes(rawDataUrl) > 2 * 1024 * 1024;
+
+  if (needResize || needConvert || (tooLarge && finalMime !== 'image/gif')) {
+    const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+    const w = Math.max(1, Math.round(srcW * scale));
+    const h = Math.max(1, Math.round(srcH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(img, 0, 0, w, h);
+      // Keep PNG for crisp UI screenshots unless size exceeds threshold
+      const pngData = canvas.toDataURL('image/png');
+      if (estimateDataUrlBytes(pngData) <= 2.5 * 1024 * 1024) {
+        finalMime = 'image/png';
+        finalData = pngData;
+      } else {
+        finalMime = 'image/jpeg';
+        finalData = canvas.toDataURL('image/jpeg', 0.88);
+      }
+    }
+  }
+
+  if (estimateDataUrlBytes(finalData) > MAX_AI_IMAGE_BYTES) {
+    throw new Error(`图片「${file.name || '截图'}」压缩后仍超过 5MB`);
+  }
+
+  return {
+    id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name: file.name || `screenshot-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.png`,
+    mime_type: finalMime,
+    data: finalData,
+    thumb_url: thumbUrl,
+  };
+}
 
 function readSavedScope(): 'connection' | 'current' {
   try {
@@ -75,13 +176,34 @@ function loadSavedTurns(bucketKey: string): ChatTurn[] {
 }
 
 function saveTurns(bucketKey: string, turns: ChatTurn[]) {
+  const clean = turns
+    .filter((t) => t.content.trim() || (t.images && t.images.length > 0) || t.error)
+    .slice(-30)
+    .map((t) =>
+      t.images && t.images.length > 0
+        ? {
+            ...t,
+            images: t.images.map((im) => {
+              const persisted = im.thumbUrl || im.previewUrl;
+              return {
+                name: im.name,
+                mime_type: im.mime_type,
+                // Keep compact previewUrl if small enough; avoid blowing localStorage quota
+                previewUrl: persisted.length > 180 * 1024 ? '' : persisted,
+              };
+            }),
+          }
+        : t
+    );
   try {
-    const clean = turns
-      .filter((t) => t.content.trim() || t.error)
-      .slice(-30);
     localStorage.setItem(AI_HISTORY_PREFIX + bucketKey, JSON.stringify(clean));
   } catch {
-    // ignore
+    try {
+      const stripped = clean.map((t) => (t.images ? { ...t, images: undefined } : t));
+      localStorage.setItem(AI_HISTORY_PREFIX + bucketKey, JSON.stringify(stripped));
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -223,6 +345,9 @@ export const AIDrawer: React.FC = () => {
   };
 
   const [input, setInput] = useState('');
+  const [pendingImages, setPendingImages] = useState<AIImageAttachment[]>([]);
+  const [dragOverComposer, setDragOverComposer] = useState(false);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [lastMeta, setLastMeta] = useState<AIStreamMeta | null>(null);
@@ -245,6 +370,7 @@ export const AIDrawer: React.FC = () => {
   queuedPromptsRef.current = queuedPrompts;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const scrollToBottom = () => {
     requestAnimationFrame(() => {
@@ -376,9 +502,73 @@ export const AIDrawer: React.FC = () => {
     setStreaming(false);
   };
 
-  const runPrompt = async (promptText: string, task = 'chat', overrideContextText?: string) => {
+  const addImageFiles = async (files: File[]) => {
+    const imageFiles = files.filter(
+      (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(f.name)
+    );
+    if (imageFiles.length === 0) return;
+
+    const remaining = MAX_AI_IMAGES - pendingImages.length;
+    if (remaining <= 0) {
+      pushToast({ kind: 'info', title: `单次最多附加 ${MAX_AI_IMAGES} 张图片` });
+      return;
+    }
+
+    const targets = imageFiles.slice(0, remaining);
+    if (imageFiles.length > remaining) {
+      pushToast({ kind: 'info', title: `最多附加 ${MAX_AI_IMAGES} 张图片，已截取前 ${remaining} 张` });
+    }
+
+    const prepared: AIImageAttachment[] = [];
+    for (const file of targets) {
+      try {
+        prepared.push(await prepareImageAttachment(file));
+      } catch (err) {
+        pushToast({ kind: 'error', title: '添加图片失败', detail: (err as Error).message });
+      }
+    }
+    if (prepared.length > 0) {
+      setPendingImages((prev) => [...prev, ...prepared].slice(0, MAX_AI_IMAGES));
+    }
+  };
+
+  const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files: File[] = [];
+    const items = e.clipboardData?.items;
+    if (items) {
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) files.push(file);
+        }
+      }
+    }
+    if (files.length === 0 && e.clipboardData?.files) {
+      for (let i = 0; i < e.clipboardData.files.length; i++) {
+        const file = e.clipboardData.files[i];
+        if (file.type.startsWith('image/')) {
+          files.push(file);
+        }
+      }
+    }
+    if (files.length === 0) return;
+
+    const plainText = e.clipboardData?.getData('text/plain') || '';
+    if (!plainText) {
+      e.preventDefault();
+    }
+    void addImageFiles(files);
+  };
+
+  const runPrompt = async (
+    promptText: string,
+    task = 'chat',
+    overrideContextText?: string,
+    attachments: AIImageAttachment[] = []
+  ) => {
     const trimmed = promptText.trim();
-    if (!trimmed) return;
+    if (!trimmed && attachments.length === 0) return;
     manualStopRef.current = false;
     if (abortRef.current) {
       markActiveRunInterrupted('已按新指令中断');
@@ -398,10 +588,20 @@ export const AIDrawer: React.FC = () => {
     let recordedThinkingMs: number | undefined;
 
     const history: AIChatMessage[] = currentTurns
-      .filter((t) => (t.content.trim() || t.toolEvents?.some((ev) => ev.phase === 'done')) && !t.error)
+      .filter(
+        (t) =>
+          (t.content.trim() ||
+            (t.images && t.images.length > 0) ||
+            t.toolEvents?.some((ev) => ev.phase === 'done')) &&
+          !t.error
+      )
       .slice(-8)
       .map((t) => {
         let msgContent = t.content;
+        if (t.images && t.images.length > 0) {
+          const tag = `[附带 ${t.images.length} 张图片]`;
+          msgContent = msgContent.trim() ? `${tag} ${msgContent}` : tag;
+        }
         if (t.role === 'assistant' && t.toolEvents && t.toolEvents.length > 0) {
           const doneLabels = t.toolEvents
             .filter((ev) => ev.phase === 'done' && !ev.id.endsWith('-prep'))
@@ -431,17 +631,29 @@ export const AIDrawer: React.FC = () => {
         ? `${aiContext.label}${aiContext.connectionId ? (scope === 'connection' ? ' · 全连接' : ' · 当前库') : ''}`
         : undefined;
 
+    const turnImages: ChatTurnImage[] | undefined =
+      attachments.length > 0
+        ? attachments.map((im) => ({
+            name: im.name,
+            mime_type: im.mime_type,
+            previewUrl: im.data,
+            thumbUrl: im.thumb_url,
+          }))
+        : undefined;
+
     updateBucketTurns(targetBucket, (prev) => [
       ...prev,
       {
         id: userTurnId,
         role: 'user',
         content: trimmed,
+        images: turnImages,
         contextLabel: scopeTag,
       },
       { id: assistantTurnId, role: 'assistant', content: '', startedAt },
     ]);
     setInput('');
+    setPendingImages([]);
     setNowMs(startedAt);
     setStreaming(true);
     scrollToBottom();
@@ -456,6 +668,14 @@ export const AIDrawer: React.FC = () => {
           custom_instruction: settings.aiCustomInstruction,
           task,
           prompt: trimmed,
+          images:
+            attachments.length > 0
+              ? attachments.map((im) => ({
+                  name: im.name,
+                  mime_type: im.mime_type,
+                  data: im.data,
+                }))
+              : undefined,
           context: ctxText,
           connection_id: includeContext ? aiContext?.connectionId : undefined,
           scope: activeScope,
@@ -547,7 +767,7 @@ export const AIDrawer: React.FC = () => {
           const [nextItem, ...rest] = queuedPromptsRef.current;
           setQueuedPrompts(rest);
           setTimeout(() => {
-            void runPrompt(nextItem.prompt, nextItem.task, nextItem.contextText);
+            void runPrompt(nextItem.prompt, nextItem.task, nextItem.contextText, nextItem.images ?? []);
           }, 30);
         }
       }
@@ -556,9 +776,10 @@ export const AIDrawer: React.FC = () => {
 
   const handleComposerSend = (forceInterrupt = false) => {
     const trimmed = input.trim();
-    if (!trimmed) return;
+    const imagesToSend = pendingImages;
+    if (!trimmed && imagesToSend.length === 0) return;
     if (!streaming || forceInterrupt || settings.aiSendWhileBusy === 'interrupt') {
-      void runPrompt(trimmed);
+      void runPrompt(trimmed, 'chat', undefined, imagesToSend);
       return;
     }
     const ctxText = includeContext && aiContext ? aiContext.text : undefined;
@@ -568,11 +789,13 @@ export const AIDrawer: React.FC = () => {
         id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         bucketKey: historyBucketKey,
         prompt: trimmed,
+        images: imagesToSend.length > 0 ? imagesToSend : undefined,
         task: 'chat',
         contextText: ctxText,
       },
     ]);
     setInput('');
+    setPendingImages([]);
   };
 
   useEffect(() => {
@@ -593,11 +816,14 @@ export const AIDrawer: React.FC = () => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         useWorkspaceStore.getState().toggleAIDrawer();
+      } else if (e.key === 'Escape' && previewImage) {
+        e.preventDefault();
+        setPreviewImage(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [previewImage]);
 
   const activeProviderLabel = useMemo(() => {
     if (settings.aiProvider === 'auto') {
@@ -930,13 +1156,43 @@ export const AIDrawer: React.FC = () => {
         ) : (
           turns.map((turn) =>
             turn.role === 'user' ? (
-              <div key={turn.id} className="flex flex-col items-end gap-1">
-                <div
-                  title={turn.contextLabel ? `上下文：${turn.contextLabel}` : undefined}
-                  className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[var(--accent-soft)] border border-[var(--accent)]/20 px-3.5 py-2 text-[12.5px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words"
-                >
-                  {turn.content}
-                </div>
+              <div key={turn.id} className="flex flex-col items-end gap-1.5">
+                {turn.images && turn.images.length > 0 && (
+                  <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
+                    {turn.images.map((im, idx) =>
+                      im.previewUrl ? (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setPreviewImage(im.previewUrl)}
+                          title={im.name || '点击查看大图'}
+                          className="h-16 w-16 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] shadow-xs transition-transform hover:scale-[1.02] cursor-pointer"
+                        >
+                          <img
+                            src={im.previewUrl}
+                            alt={im.name || '附件图片'}
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                      ) : (
+                        <span
+                          key={idx}
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[10.5px] text-[var(--text-muted)]"
+                        >
+                          [图片 {im.name || idx + 1}]
+                        </span>
+                      )
+                    )}
+                  </div>
+                )}
+                {turn.content && (
+                  <div
+                    title={turn.contextLabel ? `上下文：${turn.contextLabel}` : undefined}
+                    className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[var(--accent-soft)] border border-[var(--accent)]/20 px-3.5 py-2 text-[12.5px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words"
+                  >
+                    {turn.content}
+                  </div>
+                )}
               </div>
             ) : (
               <div key={turn.id} className="group flex flex-col gap-2">
@@ -1204,8 +1460,9 @@ export const AIDrawer: React.FC = () => {
                   <span className="shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono-code text-[10px] font-medium text-[var(--accent)]">
                     待发送 {idx + 1}
                   </span>
-                  <span className="truncate text-[var(--text-secondary)]" title={q.prompt}>
-                    {q.prompt}
+                  <span className="truncate text-[var(--text-secondary)]" title={q.prompt || '[图片]'}>
+                    {q.images && q.images.length > 0 ? `[图片×${q.images.length}] ` : ''}
+                    {q.prompt || '仅图片提问'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
@@ -1213,7 +1470,7 @@ export const AIDrawer: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setQueuedPrompts((prev) => prev.filter((item) => item.id !== q.id));
-                      void runPrompt(q.prompt, q.task, q.contextText);
+                      void runPrompt(q.prompt, q.task, q.contextText, q.images ?? []);
                     }}
                     title="立刻打断当前回答并发送这条指令"
                     className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 cursor-pointer"
@@ -1233,12 +1490,67 @@ export const AIDrawer: React.FC = () => {
             ))}
           </div>
         )}
-        <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 pt-2.5 pb-2 transition-colors focus-within:border-[var(--text-muted)]">
+        <div
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types?.includes('Files')) {
+              e.preventDefault();
+              setDragOverComposer(true);
+            }
+          }}
+          onDragLeave={() => setDragOverComposer(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOverComposer(false);
+            const dropped = Array.from(e.dataTransfer?.files ?? []);
+            if (dropped.length > 0) {
+              void addImageFiles(dropped);
+            }
+          }}
+          className={`rounded-xl border bg-[var(--bg-canvas)] px-3 pt-2.5 pb-2 transition-colors focus-within:border-[var(--text-muted)] ${
+            dragOverComposer
+              ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/20'
+              : 'border-[var(--border-strong)]'
+          }`}
+        >
+          {pendingImages.length > 0 && (
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              {pendingImages.map((img) => (
+                <div
+                  key={img.id}
+                  className="group relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setPreviewImage(img.data)}
+                    title={`${img.name}（点击查看大图）`}
+                    className="h-full w-full cursor-pointer"
+                  >
+                    <img
+                      src={img.data}
+                      alt={img.name}
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPendingImages((prev) => prev.filter((item) => item.id !== img.id))
+                    }
+                    title="移除图片"
+                    className="absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-black/60 text-white opacity-85 transition-opacity hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <textarea
             ref={inputRef}
             rows={2}
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onPaste={handleComposerPaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -1250,12 +1562,34 @@ export const AIDrawer: React.FC = () => {
                 ? settings.aiSendWhileBusy === 'queue'
                   ? '生成中：输入补充问题后按 Enter 加入待发队列...'
                   : '生成中：输入新条件后按 Enter 可直接打断并继续...'
-                : '提问表结构定位、SQL / DSL 编写或报错排查...'
+                : '提问表结构定位、SQL / DSL 编写或报错排查，支持粘贴截图...'
             }
             className="w-full resize-none bg-transparent text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const selected = Array.from(e.target.files ?? []);
+              e.target.value = '';
+              if (selected.length > 0) {
+                void addImageFiles(selected);
+              }
+            }}
+          />
           <div className="mt-1.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                title="添加图片（也可直接 Cmd/Ctrl+V 粘贴或拖入截图）"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+              >
+                <ImagePlus className="h-3.5 w-3.5" />
+              </button>
               <select
                 aria-label="切换本机 AI CLI"
                 value={settings.aiProvider}
@@ -1289,7 +1623,7 @@ export const AIDrawer: React.FC = () => {
                   <Square className="h-2.5 w-2.5 fill-current" />
                   <span>停止</span>
                 </button>
-                {input.trim() && (
+                {(input.trim() || pendingImages.length > 0) && (
                   <button
                     type="button"
                     onClick={() => handleComposerSend()}
@@ -1308,7 +1642,7 @@ export const AIDrawer: React.FC = () => {
             ) : (
               <button
                 type="button"
-                disabled={!input.trim()}
+                disabled={!input.trim() && pendingImages.length === 0}
                 onClick={() => handleComposerSend()}
                 title="发送 (Enter)"
                 className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
@@ -1319,6 +1653,30 @@ export const AIDrawer: React.FC = () => {
           </div>
         </div>
       </div>
+      {previewImage &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/75 p-6 backdrop-blur-xs"
+            onClick={() => setPreviewImage(null)}
+          >
+            <div className="relative flex max-h-[90vh] max-w-[90vw] items-center justify-center" onClick={(e) => e.stopPropagation()}>
+              <img
+                src={previewImage}
+                alt="图片预览"
+                className="max-h-[88vh] max-w-[88vw] w-auto h-auto rounded-xl border border-white/15 object-contain shadow-2xl"
+              />
+              <button
+                type="button"
+                onClick={() => setPreviewImage(null)}
+                title="关闭预览 (Esc)"
+                className="absolute -top-3 -right-3 flex h-7 w-7 items-center justify-center rounded-full bg-black/80 text-white border border-white/20 hover:bg-black cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
     </aside>
   );
 };

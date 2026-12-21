@@ -155,3 +155,54 @@ func TestCapPromptForWindowsArg(t *testing.T) {
 		t.Fatalf("expected <= 4000 UTF-16 units, got %d", units)
 	}
 }
+
+func TestImageMaterializeAndPrompt(t *testing.T) {
+	svc := NewService(t.TempDir())
+	// Minimal 1x1 PNG encoded in base64 data URL
+	pngB64 := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+	rels, rawB64, cleanup, err := svc.materializeImages([]ImageAttachment{
+		{Name: "shot.png", MimeType: "image/png", Data: pngB64},
+	})
+	if err != nil {
+		t.Fatalf("materializeImages failed: %v", err)
+	}
+	if len(rels) != 1 || len(rawB64) != 1 {
+		t.Fatalf("unexpected image counts: rels=%v raw=%d", rels, len(rawB64))
+	}
+	absPath := filepath.Join(svc.sandboxDir, filepath.FromSlash(rels[0]))
+	if _, err := os.Stat(absPath); err != nil {
+		t.Fatalf("expected materialized image at %s: %v", absPath, err)
+	}
+
+	// Prompt includes attachment instructions for agy/claude, and Codex receives --image
+	agyPrompt := BuildPrompt(StreamRequest{
+		Provider:   ProviderAgy,
+		Prompt:     "看下报错截图",
+		ImagePaths: rels,
+	})
+	if !strings.Contains(agyPrompt, rels[0]) || !strings.Contains(agyPrompt, "只读文件查看工具") {
+		t.Fatalf("expected agy prompt to mention image path, got: %s", agyPrompt)
+	}
+
+	codexArgs, _ := buildCLIInvocation(ProviderInfo{ID: ProviderCodex}, StreamRequest{ImagePaths: rels}, "hi")
+	joinedCodex := strings.Join(codexArgs, " ")
+	if !strings.Contains(joinedCodex, "--image "+rels[0]) {
+		t.Fatalf("expected codex args to include --image %s, got %v", rels[0], codexArgs)
+	}
+
+	claudeArgs, _ := buildCLIInvocation(ProviderInfo{ID: ProviderClaude}, StreamRequest{ImagePaths: rels}, "hi")
+	joinedClaude := strings.Join(claudeArgs, " ")
+	if !strings.Contains(joinedClaude, "--tools Read") || !strings.Contains(joinedClaude, "--allowedTools Read") {
+		t.Fatalf("expected claude args to allow Read tool for images, got %v", claudeArgs)
+	}
+
+	cleanup()
+	if _, err := os.Stat(absPath); !os.IsNotExist(err) {
+		t.Fatalf("expected cleanup to remove %s", absPath)
+	}
+
+	// Reject invalid mime
+	if _, _, _, err := svc.materializeImages([]ImageAttachment{{MimeType: "image/svg+xml", Data: pngB64}}); err == nil {
+		t.Fatalf("expected error for unsupported svg mime")
+	}
+}
