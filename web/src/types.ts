@@ -68,6 +68,8 @@ export interface ConnectionConfig {
   jumpserver_asset_name?: string;
   jumpserver_account?: string;
   jumpserver_protocol?: string;
+  jumpserver_token_expires_at?: string;
+  jumpserver_token_reusable?: boolean;
 }
 
 export interface SFTPEntry {
@@ -384,6 +386,7 @@ export interface JumpServerConfigSummary {
   default_env_id?: string;
   skip_tls_verify?: boolean;
   proxy_url?: string;
+  prefer_reusable?: boolean;
   key_id_masked?: string;
   has_secret?: boolean;
 }

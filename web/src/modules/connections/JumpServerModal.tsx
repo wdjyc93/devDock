@@ -51,6 +51,7 @@ export const JumpServerModal: React.FC<JumpServerModalProps> = ({
   const [secretKey, setSecretKey] = useState('');
   const [skipTLS, setSkipTLS] = useState(true);
   const [proxyURL, setProxyURL] = useState('');
+  const [preferReusable, setPreferReusable] = useState(true);
   const [savingCfg, setSavingCfg] = useState(false);
   const [testingCfg, setTestingCfg] = useState(false);
   const [profileHint, setProfileHint] = useState('');
@@ -103,6 +104,7 @@ export const JumpServerModal: React.FC<JumpServerModalProps> = ({
         setBaseURL(res.base_url || 'https://jumpserver.xjjk.com');
         setSkipTLS(res.skip_tls_verify ?? true);
         setProxyURL(res.proxy_url || '');
+        setPreferReusable(res.configured ? Boolean(res.prefer_reusable) : true);
         setEditingCfg(!res.configured);
         if (res.configured) {
           void fetchAssets('');
@@ -148,6 +150,7 @@ export const JumpServerModal: React.FC<JumpServerModalProps> = ({
         base_url: baseURL.trim(),
         skip_tls_verify: skipTLS,
         proxy_url: proxyURL.trim(),
+        prefer_reusable: preferReusable,
         key_id: keyID.trim() || undefined,
         secret_key: secretKey.trim() || undefined,
       });
@@ -351,6 +354,7 @@ export const JumpServerModal: React.FC<JumpServerModalProps> = ({
                       </div>
                       <div className="text-[11px] text-[var(--text-muted)] font-mono-code">
                         Key: {cfgSummary.key_id_masked}
+                        {cfgSummary.prefer_reusable ? ' · 优先申请可复用令牌' : ''}
                         {profileHint ? ` · ${profileHint}` : ''}
                       </div>
                     </div>
@@ -454,15 +458,29 @@ export const JumpServerModal: React.FC<JumpServerModalProps> = ({
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={skipTLS}
-                        onChange={(e) => setSkipTLS(e.target.checked)}
-                        className="rounded accent-[var(--accent)]"
-                      />
-                      跳过内网自签名证书校验
-                    </label>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={skipTLS}
+                          onChange={(e) => setSkipTLS(e.target.checked)}
+                          className="rounded accent-[var(--accent)]"
+                        />
+                        跳过内网自签名证书校验
+                      </label>
+                      <label
+                        title="若 JumpServer 服务端允许可复用连接令牌，可获得更长有效期；服务端禁用时会自动降级为普通令牌"
+                        className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer select-none"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={preferReusable}
+                          onChange={(e) => setPreferReusable(e.target.checked)}
+                          className="rounded accent-[var(--accent)]"
+                        />
+                        优先申请可复用令牌
+                      </label>
+                    </div>
                     <button
                       type="button"
                       disabled={savingCfg}

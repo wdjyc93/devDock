@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowRight,
   ClipboardPaste,
+  Clock,
   Copy,
   Database,
   KeyRound,
@@ -16,13 +17,44 @@ import {
   Shield,
   Terminal,
   Trash2,
-  X,
   Zap,
 } from 'lucide-react';
 import type { Connection, Environment, SSHTunnel } from '@/types';
-import { ApiError, api } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { JumpServerModal } from './JumpServerModal';
+
+function formatTokenTTL(
+  expiresAt: string | undefined,
+  reusable: boolean | undefined,
+  nowMs: number
+): { label: string; tone: 'ok' | 'warn' | 'expired' } | null {
+  if (!expiresAt) {
+    return reusable ? { label: '可复用令牌', tone: 'ok' } : null;
+  }
+  const ts = Date.parse(expiresAt);
+  if (!Number.isFinite(ts)) return null;
+  const diffSec = Math.floor((ts - nowMs) / 1000);
+  if (diffSec <= 0) {
+    return { label: '令牌已过期', tone: 'expired' };
+  }
+  if (diffSec >= 86400) {
+    const days = Math.floor(diffSec / 86400);
+    return { label: `${reusable ? '可复用 · ' : ''}剩 ${days} 天`, tone: 'ok' };
+  }
+  if (diffSec >= 3600) {
+    const hours = Math.floor(diffSec / 3600);
+    const mins = Math.floor((diffSec % 3600) / 60);
+    return { label: `${reusable ? '可复用 · ' : ''}剩 ${hours}h${mins}m`, tone: 'ok' };
+  }
+  const mins = Math.floor(diffSec / 60);
+  const secs = diffSec % 60;
+  const clock = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return {
+    label: `${reusable ? '可复用 · ' : ''}剩 ${clock}`,
+    tone: diffSec < 60 ? 'warn' : 'ok',
+  };
+}
 
 interface ConnectionHubProps {
   connections: Connection[];
@@ -56,9 +88,20 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
   const [jmsModalOpen, setJmsModalOpen] = useState(false);
   const [jmsModalTab, setJmsModalTab] = useState<'assets' | 'paste'>('assets');
   const [jmsPasteTargetId, setJmsPasteTargetId] = useState<string | null>(null);
-  const [mfaPromptConn, setMfaPromptConn] = useState<Connection | null>(null);
-  const [mfaInputCode, setMfaInputCode] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const ctxRef = useRef<HTMLDivElement | null>(null);
+
+  const hasExpiringJumpServerToken = useMemo(
+    () => connections.some((c) => Boolean(c.config.jumpserver_token_expires_at)),
+    [connections]
+  );
+
+  useEffect(() => {
+    if (!hasExpiringJumpServerToken) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [hasExpiringJumpServerToken]);
 
   const {
     openTab,
@@ -180,28 +223,21 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
     }
   };
 
-  const handleRefreshJumpServer = async (c: Connection, mfaCode = '') => {
+  const handleRefreshJumpServer = async (c: Connection) => {
     setRefreshingJmsId(c.id);
     try {
-      await api.jumpServerRefreshConnection(c.id, mfaCode);
-      setMfaPromptConn(null);
-      setMfaInputCode('');
+      await api.jumpServerRefreshConnection(c.id, '');
       pushToast({
         kind: 'success',
         title: `已刷新「${c.name}」的 JumpServer 连接令牌`,
       });
       onRefresh();
     } catch (e) {
-      if (e instanceof ApiError && e.mfaRequired) {
-        setMfaPromptConn(c);
-        setMfaInputCode('');
-      } else {
-        pushToast({
-          kind: 'error',
-          title: '刷新 JumpServer 令牌失败',
-          detail: (e as Error).message,
-        });
-      }
+      pushToast({
+        kind: 'error',
+        title: '刷新 JumpServer 令牌失败',
+        detail: (e as Error).message,
+      });
     } finally {
       setRefreshingJmsId(null);
     }
@@ -506,6 +542,46 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                           JumpServer
                         </span>
                       )}
+                      {c.config.jumpserver_asset_id &&
+                        (() => {
+                          const ttl = formatTokenTTL(
+                            c.config.jumpserver_token_expires_at,
+                            c.config.jumpserver_token_reusable,
+                            nowMs
+                          );
+                          if (!ttl) return null;
+                          return (
+                            <span
+                              title={
+                                c.config.jumpserver_token_expires_at
+                                  ? `过期时间：${new Date(c.config.jumpserver_token_expires_at).toLocaleString()}`
+                                  : undefined
+                              }
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono-code text-[10.5px] tabular-nums ${
+                                ttl.tone === 'expired'
+                                  ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                                  : ttl.tone === 'warn'
+                                    ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                                    : 'bg-[var(--success-soft)] text-[var(--success)]'
+                              }`}
+                            >
+                              <Clock className="h-3 w-3" />
+                              {ttl.label}
+                            </span>
+                          );
+                        })()}
+                      {badge && (
+                        <span
+                          className={`max-w-36 truncate rounded-md px-2 py-1 font-mono-code text-[10.5px] tabular-nums ${
+                            badge.ok
+                              ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                              : 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                          }`}
+                          title={badge.label}
+                        >
+                          {badge.label}
+                        </span>
+                      )}
                     </div>
                     {c.config.notes && (
                       <p className="mt-2 text-[11px] text-[var(--text-muted)] line-clamp-1">
@@ -521,31 +597,19 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                     <button
                       type="button"
                       onClick={() => handleOpen(c, false)}
-                      className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
                     >
                       <span>进入工作区</span>
                       <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
                     </button>
-                    <div className="flex items-center gap-1.5">
-                      {badge && (
-                        <span
-                          className={`max-w-28 truncate rounded px-1.5 py-0.5 font-mono-code text-[10px] tabular-nums ${
-                            badge.ok
-                              ? 'bg-[var(--success-soft)] text-[var(--success)]'
-                              : 'bg-[var(--danger-soft)] text-[var(--danger)]'
-                          }`}
-                          title={badge.label}
-                        >
-                          {badge.label}
-                        </span>
-                      )}
+                    <div className="flex shrink-0 items-center gap-1.5">
                       {c.config.jumpserver_asset_id && (
                         <button
                           type="button"
                           disabled={refreshingJmsId === c.id}
                           onClick={() => void handleRefreshJumpServer(c)}
                           title="通过 JumpServer API 一键签发新连接令牌（支持 MFA）"
-                          className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 cursor-pointer transition-colors"
+                          className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 cursor-pointer transition-colors"
                         >
                           <RefreshCw
                             className={`h-3 w-3 ${refreshingJmsId === c.id ? 'animate-spin' : ''}`}
@@ -558,7 +622,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                         disabled={testingId === c.id}
                         onClick={() => handleTest(c)}
                         title="测试连接与延迟"
-                        className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                        className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
                       >
                         <Activity className="h-3 w-3" />
                         {testingId === c.id ? '测速中' : '测速'}
@@ -816,64 +880,6 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
         onClose={() => setJmsModalOpen(false)}
         onDone={onRefresh}
       />
-
-      {/* Quick MFA verification modal when refreshing JumpServer token */}
-      {mfaPromptConn && (
-        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
-          <div className="devdock-glass devdock-pop w-full max-w-sm overflow-hidden rounded-xl border border-[var(--border-strong)] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-[var(--accent)]" />
-                <span className="text-sm font-semibold text-[var(--text-primary)]">
-                  输入 JumpServer MFA 验证码
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMfaPromptConn(null)}
-                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="space-y-3 p-4 text-xs">
-              <p className="text-[var(--text-secondary)]">
-                正在刷新 <span className="font-semibold text-[var(--text-primary)]">{mfaPromptConn.name}</span> 的临时连接凭证，请输入手机 Authenticator 的 6 位动态码：
-              </p>
-              <input
-                autoFocus
-                maxLength={8}
-                value={mfaInputCode}
-                onChange={(e) => setMfaInputCode(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && mfaInputCode.trim()) {
-                    void handleRefreshJumpServer(mfaPromptConn, mfaInputCode);
-                  }
-                }}
-                placeholder="6 位数字验证码"
-                className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 font-mono-code text-sm tracking-widest outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2.5">
-              <button
-                type="button"
-                onClick={() => setMfaPromptConn(null)}
-                className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs text-[var(--text-secondary)] cursor-pointer"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={!mfaInputCode.trim() || refreshingJmsId === mfaPromptConn.id}
-                onClick={() => void handleRefreshJumpServer(mfaPromptConn, mfaInputCode)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer"
-              >
-                {refreshingJmsId === mfaPromptConn.id ? '校验中...' : '确认并刷新令牌'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

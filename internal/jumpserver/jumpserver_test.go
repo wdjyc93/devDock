@@ -203,3 +203,52 @@ func TestJumpServerClientURLDecode(t *testing.T) {
 		t.Fatalf("unexpected v4 client-url creds: %+v", creds)
 	}
 }
+
+func TestJumpServerPreferReusableFallbackAndExpiry(t *testing.T) {
+	attempts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/authentication/connection-token/":
+			attempts++
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if _, has := body["is_reusable"]; has {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"detail": "is_reusable is not allowed"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":           "tok-short-1",
+				"value":        "sec-1",
+				"date_expired": "2026-12-21T02:25:00Z",
+				"is_reusable":  false,
+			})
+		case "/api/v1/authentication/connection-token/tok-short-1/client-url/":
+			raw, _ := json.Marshal(map[string]any{
+				"endpoint": map[string]any{"host": "jumpserver.xjjk.com", "port": 5525},
+				"token":    map[string]any{"id": "tok-short-1", "value": "sec-1"},
+			})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"url": "jms://" + base64.StdEncoding.EncodeToString(raw),
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	cli, err := NewClient(Config{BaseURL: srv.URL, PreferReusable: true}, Secret{KeyID: "k", SecretKey: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, err := cli.IssueConnectionToken(context.Background(), "asset-1", "dev", "mysql", "")
+	if err != nil {
+		t.Fatalf("expected fallback to succeed, got: %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("expected 2 attempts (reusable + fallback), got %d", attempts)
+	}
+	if creds.DateExpired != "2026-12-21T02:25:00Z" || creds.IsReusable {
+		t.Fatalf("unexpected expiry/reusable fields: %+v", creds)
+	}
+}

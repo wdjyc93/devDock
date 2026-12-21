@@ -13,7 +13,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, registerJumpServerRefreshedListener } from '@/lib/api';
 import type { Environment, WorkspaceTab } from '@/types';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { EnvTopBar } from '@/shell/EnvTopBar';
@@ -25,6 +25,7 @@ import { CommandPalette } from '@/shell/CommandPalette';
 import { StatusBar } from '@/shell/StatusBar';
 import { ToastHost } from '@/shell/ToastHost';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { JumpServerMFADialog } from '@/components/JumpServerMFADialog';
 import { SettingsModal } from '@/components/SettingsModal';
 import { ConnectionHub } from '@/modules/connections/ConnectionHub';
 import { ConnectionModal } from '@/modules/connections/ConnectionModal';
@@ -85,6 +86,13 @@ export const App: React.FC = () => {
     openTab,
     enqueueEditorFiles,
   } = useWorkspaceStore();
+
+  useEffect(() => {
+    registerJumpServerRefreshedListener(() => {
+      void queryClient.invalidateQueries({ queryKey: ['bootstrap'] });
+    });
+    return () => registerJumpServerRefreshedListener(null);
+  }, [queryClient]);
 
   // Receive files opened directly from macOS Finder ("Open With DevDock")
   useEffect(() => {
@@ -512,6 +520,7 @@ export const App: React.FC = () => {
 
       <ToastHost />
       <ConfirmDialog />
+      <JumpServerMFADialog onRefreshed={() => void refetch()} />
       <SettingsModal dataDir={data.data_dir} version={data.version} />
 
       {/* Tab right-click context menu */}

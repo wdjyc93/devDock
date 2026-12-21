@@ -24,7 +24,7 @@ func (s *Server) getJumpServerConfig() (jumpserver.Config, jumpserver.Secret, bo
 }
 
 func (s *Server) getOrCreateJumpServerClient(cfg jumpserver.Config, sec jumpserver.Secret) (*jumpserver.Client, error) {
-	sig := fmt.Sprintf("%s|%s|%s|%v|%s", strings.TrimRight(cfg.BaseURL, "/"), sec.KeyID, sec.SecretKey, cfg.SkipTLSVerify, strings.TrimSpace(cfg.ProxyURL))
+	sig := fmt.Sprintf("%s|%s|%s|%v|%s|%v", strings.TrimRight(cfg.BaseURL, "/"), sec.KeyID, sec.SecretKey, cfg.SkipTLSVerify, strings.TrimSpace(cfg.ProxyURL), cfg.PreferReusable)
 	s.jmsMu.Lock()
 	defer s.jmsMu.Unlock()
 	if s.jmsClient != nil && s.jmsClientSig == sig {
@@ -73,6 +73,7 @@ func (s *Server) handleJumpServerGetConfig(w http.ResponseWriter, r *http.Reques
 		"default_env_id":  cfg.DefaultEnvID,
 		"skip_tls_verify": cfg.SkipTLSVerify,
 		"proxy_url":       cfg.ProxyURL,
+		"prefer_reusable": cfg.PreferReusable,
 		"key_id_masked":   maskedKeyID,
 		"has_secret":      hasSecret && sec.SecretKey != "",
 	})
@@ -80,12 +81,13 @@ func (s *Server) handleJumpServerGetConfig(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) handleJumpServerSaveConfig(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		BaseURL       string `json:"base_url"`
-		DefaultEnvID  string `json:"default_env_id"`
-		SkipTLSVerify bool   `json:"skip_tls_verify"`
-		ProxyURL      string `json:"proxy_url"`
-		KeyID         string `json:"key_id"`
-		SecretKey     string `json:"secret_key"`
+		BaseURL        string `json:"base_url"`
+		DefaultEnvID   string `json:"default_env_id"`
+		SkipTLSVerify  bool   `json:"skip_tls_verify"`
+		ProxyURL       string `json:"proxy_url"`
+		PreferReusable bool   `json:"prefer_reusable"`
+		KeyID          string `json:"key_id"`
+		SecretKey      string `json:"secret_key"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -114,10 +116,11 @@ func (s *Server) handleJumpServerSaveConfig(w http.ResponseWriter, r *http.Reque
 	}
 
 	cfg := jumpserver.Config{
-		BaseURL:       baseURL,
-		DefaultEnvID:  body.DefaultEnvID,
-		SkipTLSVerify: body.SkipTLSVerify,
-		ProxyURL:      strings.TrimSpace(body.ProxyURL),
+		BaseURL:        baseURL,
+		DefaultEnvID:   body.DefaultEnvID,
+		SkipTLSVerify:  body.SkipTLSVerify,
+		ProxyURL:       strings.TrimSpace(body.ProxyURL),
+		PreferReusable: body.PreferReusable,
 	}
 	enc, err := s.store.EncryptSecretJSON(newSec)
 	if err != nil {
@@ -326,16 +329,18 @@ func (s *Server) handleJumpServerImport(w http.ResponseWriter, r *http.Request) 
 		}
 
 		connCfg := storage.ConnectionConfig{
-			Host:                creds.Host,
-			Port:                creds.Port,
-			Username:            creds.Username,
-			Database:            dbName,
-			ReadOnly:            true,
-			Notes:               fmt.Sprintf("JumpServer: %s (%s)", item.AssetName, account),
-			JumpServerAssetID:   item.AssetID,
-			JumpServerAssetName: item.AssetName,
-			JumpServerAccount:   account,
-			JumpServerProtocol:  proto,
+			Host:                     creds.Host,
+			Port:                     creds.Port,
+			Username:                 creds.Username,
+			Database:                 dbName,
+			ReadOnly:                 true,
+			Notes:                    fmt.Sprintf("JumpServer: %s (%s)", item.AssetName, account),
+			JumpServerAssetID:        item.AssetID,
+			JumpServerAssetName:      item.AssetName,
+			JumpServerAccount:        account,
+			JumpServerProtocol:       proto,
+			JumpServerTokenExpiresAt: creds.DateExpired,
+			JumpServerTokenReusable:  creds.IsReusable,
 		}
 		if item.Type == "ssh" {
 			connCfg.AuthType = "password"
@@ -388,41 +393,48 @@ func (s *Server) handleJumpServerImport(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-func (s *Server) handleJumpServerRefreshConnection(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	var body struct {
-		MFACode string `json:"mfa_code"`
+func (s *Server) lockJumpServerConn(connID string) *sync.Mutex {
+	s.jmsRefreshMu.Lock()
+	defer s.jmsRefreshMu.Unlock()
+	if s.jmsRefreshLocks == nil {
+		s.jmsRefreshLocks = make(map[string]*sync.Mutex)
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	mu, ok := s.jmsRefreshLocks[connID]
+	if !ok {
+		mu = &sync.Mutex{}
+		s.jmsRefreshLocks[connID] = mu
+	}
+	return mu
+}
 
-	conn, oldSec, err := s.store.GetConnectionWithSecret(id)
+func (s *Server) refreshJumpServerConnection(ctx context.Context, connID, mfaCode string) (storage.Connection, storage.ConnectionSecret, error) {
+	mu := s.lockJumpServerConn(connID)
+	mu.Lock()
+	defer mu.Unlock()
+
+	conn, oldSec, err := s.store.GetConnectionWithSecret(connID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "连接不存在")
-		return
+		return storage.Connection{}, storage.ConnectionSecret{}, err
 	}
 	if conn.Config.JumpServerAssetID == "" {
-		writeError(w, http.StatusBadRequest, "该连接未绑定 JumpServer 资产，请使用「粘贴更新凭证」")
-		return
+		return storage.Connection{}, storage.ConnectionSecret{}, errors.New("该连接未绑定 JumpServer 资产，请使用「粘贴更新凭证」")
+	}
+	// If another concurrent request just refreshed this connection within 3s, reuse it instead of issuing duplicate tokens.
+	if strings.TrimSpace(mfaCode) == "" && time.Since(conn.UpdatedAt) < 3*time.Second {
+		return conn, oldSec, nil
 	}
 
 	cfg, sec, exists, _, err := s.getJumpServerConfig()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+		return storage.Connection{}, storage.ConnectionSecret{}, err
 	}
 	if !exists || sec.KeyID == "" || sec.SecretKey == "" {
-		writeError(w, http.StatusBadRequest, "请先在 JumpServer 接入配置中保存 Access Key")
-		return
+		return storage.Connection{}, storage.ConnectionSecret{}, errors.New("请先在 JumpServer 接入配置中保存 Access Key")
 	}
-
 	cli, err := s.getOrCreateJumpServerClient(cfg, sec)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return storage.Connection{}, storage.ConnectionSecret{}, err
 	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
 
 	proto := conn.Config.JumpServerProtocol
 	if proto == "" {
@@ -433,18 +445,9 @@ func (s *Server) handleJumpServerRefreshConnection(w http.ResponseWriter, r *htt
 		account = conn.Config.Username
 	}
 
-	creds, err := cli.IssueConnectionToken(ctx, conn.Config.JumpServerAssetID, account, proto, body.MFACode)
+	creds, err := cli.IssueConnectionToken(ctx, conn.Config.JumpServerAssetID, account, proto, mfaCode)
 	if err != nil {
-		var mfaErr *jumpserver.MFARequiredError
-		if errors.As(err, &mfaErr) {
-			writeJSON(w, http.StatusPreconditionRequired, map[string]any{
-				"mfa_required": true,
-				"error":        mfaErr.Error(),
-			})
-			return
-		}
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
+		return storage.Connection{}, storage.ConnectionSecret{}, err
 	}
 
 	nextCfg := conn.Config
@@ -454,6 +457,8 @@ func (s *Server) handleJumpServerRefreshConnection(w http.ResponseWriter, r *htt
 	if nextCfg.Database == "" && creds.Database != "" {
 		nextCfg.Database = creds.Database
 	}
+	nextCfg.JumpServerTokenExpiresAt = creds.DateExpired
+	nextCfg.JumpServerTokenReusable = creds.IsReusable
 
 	updated, err := s.store.UpdateConnection(conn.ID, storage.ConnectionInput{
 		EnvID:      conn.EnvID,
@@ -467,11 +472,110 @@ func (s *Server) handleJumpServerRefreshConnection(w http.ResponseWriter, r *htt
 		Passphrase: oldSec.Passphrase,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		return storage.Connection{}, storage.ConnectionSecret{}, err
+	}
+
+	nextSec := oldSec
+	nextSec.Password = creds.Password
+	s.evictAllDrivers(conn.ID)
+	return updated, nextSec, nil
+}
+
+func isJumpServerAuthOrTokenError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return isJumpServerAuthMessage(err.Error())
+}
+
+func isJumpServerAuthMessage(msg string) bool {
+	lower := strings.ToLower(msg)
+	for _, pat := range []string{
+		"access denied",
+		"token expired",
+		"token invalid",
+		"invalid token",
+		"token is invalid",
+		"connection token",
+		"wrongpass",
+		"invalid username-password",
+		"authentication failed",
+		"unable to authenticate",
+		"noauth",
+		"err auth",
+		"auth failed",
+	} {
+		if strings.Contains(lower, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) writeJumpServerMFARequired(w http.ResponseWriter, conn storage.Connection, msg string) {
+	writeJSON(w, http.StatusPreconditionRequired, map[string]any{
+		"mfa_required":               true,
+		"jumpserver_connection_id":   conn.ID,
+		"jumpserver_connection_name": conn.Name,
+		"error":                      msg,
+	})
+}
+
+// tryRenewJumpServerOnError silently refreshes an expired JumpServer token when an auth error occurs.
+// If MFA is required, it writes a 428 JSON challenge and sets written=true.
+func (s *Server) tryRenewJumpServerOnError(
+	w http.ResponseWriter,
+	ctx context.Context,
+	conn storage.Connection,
+	sec storage.ConnectionSecret,
+	opErr error,
+) (storage.Connection, storage.ConnectionSecret, bool, bool) {
+	if conn.Config.JumpServerAssetID == "" || !isJumpServerAuthOrTokenError(opErr) {
+		return conn, sec, false, false
+	}
+	rcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	upConn, upSec, rerr := s.refreshJumpServerConnection(rcCtx, conn.ID, "")
+	if rerr != nil {
+		var mfaErr *jumpserver.MFARequiredError
+		if errors.As(rerr, &mfaErr) {
+			s.writeJumpServerMFARequired(w, conn, "JumpServer 连接令牌已过期，请输入 MFA 动态码自动续期")
+			return conn, sec, false, true
+		}
+		return conn, sec, false, false
+	}
+	w.Header().Set("X-DevDock-JumpServer-Refreshed", "1")
+	return upConn, upSec, true, false
+}
+
+func (s *Server) handleJumpServerRefreshConnection(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		MFACode string `json:"mfa_code"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+
+	conn, _, err := s.store.GetConnectionWithSecret(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "连接不存在")
 		return
 	}
 
-	s.evictAllDrivers(conn.ID)
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
+	updated, _, err := s.refreshJumpServerConnection(ctx, id, body.MFACode)
+	if err != nil {
+		var mfaErr *jumpserver.MFARequiredError
+		if errors.As(err, &mfaErr) {
+			s.writeJumpServerMFARequired(w, conn, mfaErr.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	w.Header().Set("X-DevDock-JumpServer-Refreshed", "1")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"connection": updated,

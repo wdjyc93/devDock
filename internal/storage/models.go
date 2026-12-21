@@ -68,10 +68,12 @@ type ConnectionConfig struct {
 	ReadOnly      bool   `json:"read_only,omitempty"`
 	Notes         string `json:"notes,omitempty"`
 
-	JumpServerAssetID   string `json:"jumpserver_asset_id,omitempty"`
-	JumpServerAssetName string `json:"jumpserver_asset_name,omitempty"`
-	JumpServerAccount   string `json:"jumpserver_account,omitempty"`
-	JumpServerProtocol  string `json:"jumpserver_protocol,omitempty"`
+	JumpServerAssetID        string `json:"jumpserver_asset_id,omitempty"`
+	JumpServerAssetName      string `json:"jumpserver_asset_name,omitempty"`
+	JumpServerAccount        string `json:"jumpserver_account,omitempty"`
+	JumpServerProtocol       string `json:"jumpserver_protocol,omitempty"`
+	JumpServerTokenExpiresAt string `json:"jumpserver_token_expires_at,omitempty"`
+	JumpServerTokenReusable  bool   `json:"jumpserver_token_reusable,omitempty"`
 }
 
 type ConnectionSecret struct {

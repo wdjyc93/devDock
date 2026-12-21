@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net/http"
 	"strconv"
@@ -32,9 +33,11 @@ type Server struct {
 	esMgr        *esdriver.Manager
 	aiSvc        *ai.Service
 	uiFS         fs.FS
-	jmsMu        sync.Mutex
-	jmsClient    *jumpserver.Client
-	jmsClientSig string
+	jmsMu           sync.Mutex
+	jmsClient       *jumpserver.Client
+	jmsClientSig    string
+	jmsRefreshMu    sync.Mutex
+	jmsRefreshLocks map[string]*sync.Mutex
 }
 
 func NewServer(cfg config.Config, store *storage.Store, tunnels *tunnel.Pool, sqlMgr *sqldriver.Manager, redisMgr *redisdriver.Manager, sshMgr *sshdriver.Manager, esMgr *esdriver.Manager, aiSvc *ai.Service, uiFS fs.FS) *Server {
@@ -599,24 +602,65 @@ func (s *Server) handleTestRawConnection(w http.ResponseWriter, r *http.Request)
 	s.runConnectionTest(w, r.Context(), conn, sec)
 }
 
-func (s *Server) runConnectionTest(w http.ResponseWriter, ctx context.Context, conn storage.Connection, sec storage.ConnectionSecret) {
+func (s *Server) execDriverTest(ctx context.Context, conn storage.Connection, sec storage.ConnectionSecret) (any, bool, string) {
 	tctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	switch conn.Type {
 	case "mysql":
-		writeJSON(w, http.StatusOK, s.sqlMgr.Test(tctx, conn, sec))
+		res := s.sqlMgr.Test(tctx, conn, sec)
+		return res, res.OK, res.Message
 	case "redis":
-		writeJSON(w, http.StatusOK, s.redis.Test(tctx, conn, sec))
+		res := s.redis.Test(tctx, conn, sec)
+		return res, res.OK, res.Message
 	case "ssh":
-		writeJSON(w, http.StatusOK, s.sshMgr.Test(tctx, conn, sec))
+		res := s.sshMgr.Test(tctx, conn, sec)
+		return res, res.OK, res.Message
 	case "es":
-		writeJSON(w, http.StatusOK, s.esMgr.Test(tctx, conn, sec))
+		res := s.esMgr.Test(tctx, conn, sec)
+		return res, res.OK, res.Message
 	default:
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":      false,
-			"message": "当前仅支持 MySQL、Redis、SSH 与 ES/OpenSearch 连接，不支持类型：" + conn.Type,
-		})
+		msg := "当前仅支持 MySQL、Redis、SSH 与 ES/OpenSearch 连接，不支持类型：" + conn.Type
+		return map[string]any{"ok": false, "message": msg}, false, msg
 	}
+}
+
+func (s *Server) runConnectionTest(w http.ResponseWriter, ctx context.Context, conn storage.Connection, sec storage.ConnectionSecret) {
+	payload, ok, msg := s.execDriverTest(ctx, conn, sec)
+	if !ok && conn.ID != "" && conn.Config.JumpServerAssetID != "" && isJumpServerAuthMessage(msg) {
+		upConn, upSec, renewed, written := s.tryRenewJumpServerOnError(w, ctx, conn, sec, errors.New(msg))
+		if written {
+			return
+		}
+		if renewed {
+			payload, _, _ = s.execDriverTest(ctx, upConn, upSec)
+		}
+	}
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func callWithJumpServerRenew[T any](
+	s *Server,
+	w http.ResponseWriter,
+	ctx context.Context,
+	conn storage.Connection,
+	sec storage.ConnectionSecret,
+	fn func(storage.Connection, storage.ConnectionSecret) (T, error),
+) (T, bool, error) {
+	res, err := fn(conn, sec)
+	if err == nil {
+		return res, false, nil
+	}
+	upConn, upSec, renewed, written := s.tryRenewJumpServerOnError(w, ctx, conn, sec, err)
+	if written {
+		var zero T
+		return zero, true, nil
+	}
+	if renewed {
+		res, err = fn(upConn, upSec)
+		return res, false, err
+	}
+	var zero T
+	return zero, false, err
 }
 
 // --- SQL Endpoints ---
@@ -627,7 +671,12 @@ func (s *Server) handleSQLDatabases(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	dbs, err := s.sqlMgr.ListDatabases(r.Context(), conn, sec)
+	dbs, written, err := callWithJumpServerRenew(s, w, r.Context(), conn, sec, func(c storage.Connection, sc storage.ConnectionSecret) ([]string, error) {
+		return s.sqlMgr.ListDatabases(r.Context(), c, sc)
+	})
+	if written {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -642,7 +691,12 @@ func (s *Server) handleSQLTables(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	db := r.URL.Query().Get("database")
-	tables, err := s.sqlMgr.ListTables(r.Context(), conn, sec, db)
+	tables, written, err := callWithJumpServerRenew(s, w, r.Context(), conn, sec, func(c storage.Connection, sc storage.ConnectionSecret) ([]sqldriver.TableInfo, error) {
+		return s.sqlMgr.ListTables(r.Context(), c, sc, db)
+	})
+	if written {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -657,7 +711,12 @@ func (s *Server) handleSQLColumns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	db := r.URL.Query().Get("database")
-	columns, err := s.sqlMgr.ListColumns(r.Context(), conn, sec, db)
+	columns, written, err := callWithJumpServerRenew(s, w, r.Context(), conn, sec, func(c storage.Connection, sc storage.ConnectionSecret) (map[string][]sqldriver.ColumnInfo, error) {
+		return s.sqlMgr.ListColumns(r.Context(), c, sc, db)
+	})
+	if written {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -672,7 +731,12 @@ func (s *Server) handleSQLRoutines(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	db := r.URL.Query().Get("database")
-	routines, err := s.sqlMgr.ListRoutines(r.Context(), conn, sec, db)
+	routines, written, err := callWithJumpServerRenew(s, w, r.Context(), conn, sec, func(c storage.Connection, sc storage.ConnectionSecret) ([]sqldriver.RoutineInfo, error) {
+		return s.sqlMgr.ListRoutines(r.Context(), c, sc, db)
+	})
+	if written {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -692,7 +756,12 @@ func (s *Server) handleSQLSchema(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "table parameter is required")
 		return
 	}
-	schema, err := s.sqlMgr.GetTableSchema(r.Context(), conn, sec, db, table)
+	schema, written, err := callWithJumpServerRenew(s, w, r.Context(), conn, sec, func(c storage.Connection, sc storage.ConnectionSecret) (sqldriver.TableSchema, error) {
+		return s.sqlMgr.GetTableSchema(r.Context(), c, sc, db, table)
+	})
+	if written {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -758,7 +827,12 @@ func (s *Server) handleSQLExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := s.sqlMgr.Execute(r.Context(), conn, sec, body.Database, body.SQL, body.Limit)
+	res, written, err := callWithJumpServerRenew(s, w, r.Context(), conn, sec, func(c storage.Connection, sc storage.ConnectionSecret) (sqldriver.ExecResult, error) {
+		return s.sqlMgr.Execute(r.Context(), c, sc, body.Database, body.SQL, body.Limit)
+	})
+	if written {
+		return
+	}
 	if err != nil {
 		s.store.AppendAudit(storage.AuditLog{
 			EnvID:        conn.EnvID,
@@ -793,7 +867,12 @@ func (s *Server) handleRedisInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	db, _ := strconv.Atoi(r.URL.Query().Get("db"))
-	info, err := s.redis.Info(r.Context(), conn, sec, db)
+	info, written, err := callWithJumpServerRenew(s, w, r.Context(), conn, sec, func(c storage.Connection, sc storage.ConnectionSecret) (redisdriver.InfoSummary, error) {
+		return s.redis.Info(r.Context(), c, sc, db)
+	})
+	if written {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -812,7 +891,12 @@ func (s *Server) handleRedisScanKeys(w http.ResponseWriter, r *http.Request) {
 	cursor, _ := strconv.ParseUint(r.URL.Query().Get("cursor"), 10, 64)
 	count, _ := strconv.ParseInt(r.URL.Query().Get("count"), 10, 64)
 
-	res, err := s.redis.ScanKeys(r.Context(), conn, sec, db, pattern, cursor, count)
+	res, written, err := callWithJumpServerRenew(s, w, r.Context(), conn, sec, func(c storage.Connection, sc storage.ConnectionSecret) (redisdriver.ScanResult, error) {
+		return s.redis.ScanKeys(r.Context(), c, sc, db, pattern, cursor, count)
+	})
+	if written {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -828,7 +912,12 @@ func (s *Server) handleRedisGetKey(w http.ResponseWriter, r *http.Request) {
 	}
 	db, _ := strconv.Atoi(r.URL.Query().Get("db"))
 	key := r.URL.Query().Get("key")
-	detail, err := s.redis.GetKey(r.Context(), conn, sec, db, key)
+	detail, written, err := callWithJumpServerRenew(s, w, r.Context(), conn, sec, func(c storage.Connection, sc storage.ConnectionSecret) (redisdriver.KeyDetail, error) {
+		return s.redis.GetKey(r.Context(), c, sc, db, key)
+	})
+	if written {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -987,11 +1076,22 @@ func (s *Server) handleRedisCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out, dur, err := s.redis.ExecCommand(r.Context(), conn, sec, body.DB, args)
+	type cmdOut struct {
+		out string
+		dur int64
+	}
+	res, written, err := callWithJumpServerRenew(s, w, r.Context(), conn, sec, func(c storage.Connection, sc storage.ConnectionSecret) (cmdOut, error) {
+		o, d, e := s.redis.ExecCommand(r.Context(), c, sc, body.DB, args)
+		return cmdOut{out: o, dur: d}, e
+	})
+	if written {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	out, dur := res.out, res.dur
 	s.store.AppendAudit(storage.AuditLog{
 		EnvID:        conn.EnvID,
 		ConnectionID: conn.ID,

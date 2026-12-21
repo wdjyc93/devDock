@@ -45,18 +45,66 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export type JumpServerMFAHandler = (
+  connId: string,
+  connName: string
+) => Promise<{ ok: boolean; connection: Connection }>;
+
+let globalMFAHandler: JumpServerMFAHandler | null = null;
+let globalJumpServerRefreshedListener: (() => void) | null = null;
+const inflightMFARefreshes = new Map<string, Promise<{ ok: boolean; connection: Connection }>>();
+
+export function registerJumpServerMFAHandler(handler: JumpServerMFAHandler | null) {
+  globalMFAHandler = handler;
+}
+
+export function registerJumpServerRefreshedListener(listener: (() => void) | null) {
+  globalJumpServerRefreshedListener = listener;
+}
+
+interface RequestOptions extends RequestInit {
+  skipMfaIntercept?: boolean;
+}
+
+async function request<T>(path: string, init?: RequestOptions): Promise<T> {
+  const { skipMfaIntercept, ...fetchInit } = init || {};
   const res = await fetch(path, {
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
-      ...(init?.headers || {}),
+      ...(fetchInit.headers || {}),
     },
-    ...init,
+    ...fetchInit,
   });
+
+  if (res.headers.get('X-DevDock-JumpServer-Refreshed') === '1') {
+    globalJumpServerRefreshedListener?.();
+  }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (
+      !skipMfaIntercept &&
+      res.status === 428 &&
+      data.mfa_required &&
+      data.jumpserver_connection_id &&
+      globalMFAHandler
+    ) {
+      const connId = String(data.jumpserver_connection_id);
+      const connName = String(data.jumpserver_connection_name || 'JumpServer 连接');
+      let inflight = inflightMFARefreshes.get(connId);
+      if (!inflight) {
+        inflight = globalMFAHandler(connId, connName).finally(() => {
+          inflightMFARefreshes.delete(connId);
+        });
+        inflightMFARefreshes.set(connId, inflight);
+      }
+      const refreshed = await inflight;
+      if (path.includes('/integrations/jumpserver/connections/') && path.endsWith('/refresh')) {
+        return refreshed as unknown as T;
+      }
+      return request<T>(path, { ...init, skipMfaIntercept: true });
+    }
     throw new ApiError(
       data.error || `请求失败 (${res.status})`,
       res.status,
@@ -412,6 +460,7 @@ export const api = {
     default_env_id?: string;
     skip_tls_verify?: boolean;
     proxy_url?: string;
+    prefer_reusable?: boolean;
     key_id?: string;
     secret_key?: string;
   }) =>
@@ -462,12 +511,13 @@ export const api = {
       }
     ),
 
-  jumpServerRefreshConnection: (connectionId: string, mfaCode = '') =>
+  jumpServerRefreshConnection: (connectionId: string, mfaCode = '', skipMfaIntercept = false) =>
     request<{ ok: boolean; connection: Connection }>(
       `/api/v1/integrations/jumpserver/connections/${encodeURIComponent(connectionId)}/refresh`,
       {
         method: 'POST',
         body: JSON.stringify({ mfa_code: mfaCode }),
+        skipMfaIntercept,
       }
     ),
 };

@@ -23,10 +23,11 @@ import (
 
 // Config stores non-secret JumpServer integration metadata.
 type Config struct {
-	BaseURL       string `json:"base_url"`
-	DefaultEnvID  string `json:"default_env_id,omitempty"`
-	SkipTLSVerify bool   `json:"skip_tls_verify,omitempty"`
-	ProxyURL      string `json:"proxy_url,omitempty"`
+	BaseURL        string `json:"base_url"`
+	DefaultEnvID   string `json:"default_env_id,omitempty"`
+	SkipTLSVerify  bool   `json:"skip_tls_verify,omitempty"`
+	ProxyURL       string `json:"proxy_url,omitempty"`
+	PreferReusable bool   `json:"prefer_reusable,omitempty"`
 }
 
 // Secret stores encrypted JumpServer API Access Key credentials.
@@ -65,13 +66,15 @@ type Asset struct {
 }
 
 type TokenCredentials struct {
-	TokenID  string `json:"token_id"`
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	Username string `json:"username"`
-	Password string `json:"password"`
-	Database string `json:"database,omitempty"`
-	Protocol string `json:"protocol,omitempty"`
+	TokenID     string `json:"token_id"`
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	Username    string `json:"username"`
+	Password    string `json:"password"`
+	Database    string `json:"database,omitempty"`
+	Protocol    string `json:"protocol,omitempty"`
+	DateExpired string `json:"date_expired,omitempty"`
+	IsReusable  bool   `json:"is_reusable,omitempty"`
 }
 
 // MFARequiredError indicates JumpServer requires a 6-digit OTP/MFA verification code before issuing a connection token.
@@ -89,10 +92,11 @@ func (e *MFARequiredError) Error() string {
 
 // Client talks to JumpServer v2/v3/v4 REST API using official HTTPSignature (HMAC-SHA256) + stateful CookieJar.
 type Client struct {
-	baseURL    string
-	keyID      string
-	secretKey  string
-	httpClient *http.Client
+	baseURL        string
+	keyID          string
+	secretKey      string
+	preferReusable bool
+	httpClient     *http.Client
 }
 
 func NewClient(cfg Config, sec Secret) (*Client, error) {
@@ -128,9 +132,10 @@ func NewClient(cfg Config, sec Secret) (*Client, error) {
 		},
 	}
 	return &Client{
-		baseURL:   base,
-		keyID:     strings.TrimSpace(sec.KeyID),
-		secretKey: strings.TrimSpace(sec.SecretKey),
+		baseURL:        base,
+		keyID:          strings.TrimSpace(sec.KeyID),
+		secretKey:      strings.TrimSpace(sec.SecretKey),
+		preferReusable: cfg.PreferReusable,
 		httpClient: &http.Client{
 			Timeout:   20 * time.Second,
 			Jar:       jar,
@@ -365,10 +370,20 @@ func (c *Client) IssueConnectionToken(ctx context.Context, assetID, account, pro
 		"protocol":       proto,
 		"connect_method": connectMethod,
 	}
+	if c.preferReusable {
+		payload["is_reusable"] = true
+	}
 
 	status, raw, err := c.doSigned(ctx, http.MethodPost, "/api/v1/authentication/connection-token/", payload)
 	if err != nil {
 		return TokenCredentials{}, err
+	}
+	if c.preferReusable && status == http.StatusBadRequest && !isMFAChallenge(raw) {
+		delete(payload, "is_reusable")
+		status, raw, err = c.doSigned(ctx, http.MethodPost, "/api/v1/authentication/connection-token/", payload)
+		if err != nil {
+			return TokenCredentials{}, err
+		}
 	}
 
 	// Detect MFA / confirm requirement in JumpServer error payload
@@ -394,11 +409,13 @@ func (c *Client) IssueConnectionToken(ctx context.Context, assetID, account, pro
 	defaultHost := parsedURL.Hostname()
 
 	creds := TokenCredentials{
-		TokenID:  tokenID,
-		Host:     defaultHost,
-		Username: tokenID,
-		Password: tokenSecret,
-		Protocol: proto,
+		TokenID:     tokenID,
+		Host:        defaultHost,
+		Username:    tokenID,
+		Password:    tokenSecret,
+		Protocol:    proto,
+		DateExpired: normalizeTimestamp(pickStr(tokenObj, "date_expired")),
+		IsReusable:  pickBool(tokenObj, "is_reusable"),
 	}
 
 	// Resolve runtime host/port/username/secret from client-url (JumpServer v3/v4 jms:// payload) or secret-info fallback
@@ -419,6 +436,14 @@ func (c *Client) IssueConnectionToken(ctx context.Context, assetID, account, pro
 			}
 			if db := pickStr(detail, "database"); db != "" {
 				creds.Database = db
+			}
+			if creds.DateExpired == "" {
+				if exp := normalizeTimestamp(pickStr(detail, "date_expired")); exp != "" {
+					creds.DateExpired = exp
+				}
+			}
+			if !creds.IsReusable && pickBool(detail, "is_reusable") {
+				creds.IsReusable = true
 			}
 			resolved = creds.Port > 0
 		}
@@ -495,6 +520,12 @@ func (c *Client) fetchClientURLInfo(ctx context.Context, tokenID string) (map[st
 		}
 		if v := pickStr(tok, "value"); v != "" {
 			out["password"] = v
+		}
+		if exp := pickStr(tok, "date_expired"); exp != "" {
+			out["date_expired"] = exp
+		}
+		if _, has := tok["is_reusable"]; has {
+			out["is_reusable"] = pickBool(tok, "is_reusable")
 		}
 	}
 	if pickStr(out, "username") == "" {
@@ -704,6 +735,51 @@ func pickStr(m map[string]any, keys ...string) string {
 			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
 				return strings.TrimSpace(s)
 			}
+		}
+	}
+	return ""
+}
+
+func pickBool(m map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		if v, ok := m[k]; ok && v != nil {
+			switch b := v.(type) {
+			case bool:
+				return b
+			case string:
+				return strings.EqualFold(strings.TrimSpace(b), "true")
+			case float64:
+				return b != 0
+			}
+		}
+	}
+	return false
+}
+
+func normalizeTimestamp(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05.999999Z07:00",
+		"2006-01-02 15:04:05 -0700 MST",
+		"2006-01-02 15:04:05 -0700",
+		"2006/01/02 15:04:05 -0700",
+		"2006-01-02 15:04:05",
+		"2006/01/02 15:04:05",
+	}
+	for _, layout := range layouts {
+		if layout == "2006-01-02 15:04:05" || layout == "2006/01/02 15:04:05" {
+			if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+				return t.UTC().Format(time.RFC3339)
+			}
+			continue
+		}
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC().Format(time.RFC3339)
 		}
 	}
 	return ""
