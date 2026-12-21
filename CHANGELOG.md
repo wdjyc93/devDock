@@ -2,6 +2,22 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.6 (2026-12-21)
+
+- **Windows 本机 AI CLI 探测与执行全面修复**：
+  - 优先扫描 Antigravity CLI（`agy.exe`）官方默认目录 `%LOCALAPPDATA%\agy\bin`，并补充 `scoop`、`WinGet`、`WindowsApps`、`Chocolatey`、`fnm`、`.claude\local`、`.cargo\bin` 及去引号后的注册表 `Path`。
+  - 自定义路径支持自动去引号、展开 `%ENVVAR%` / `~`、填目录自动识别及省略 `.exe` 后缀；多 Provider 改为并发探测以消除冷启动超时。
+  - 自动解包 npm/pnpm `.cmd` 包装器直调 `node.exe`，支持 `.ps1`，并对超长命令行参数增加 UTF-16 安全截断保护。
+- **Windows WebView2 桌面壳与交互增强**：
+  - 支持应用内深浅色皮肤切换实时同步 Win32 标题栏与 WebView2 背景色，消除启动白屏闪烁；优化高分屏工作区尺寸计算与多屏 `WM_DPICHANGED` 缩放适配。
+  - 自动拦截外部链接改由系统默认浏览器打开，自动放行剪贴板读取权限以优化 SSH 终端粘贴，支持右键「打开方式」或命令行参数直接打开本地文本文件。
+- **JumpServer 系统代理、自更新与前端快捷键适配**：
+  - JumpServer 客户端新增 Windows 注册表系统代理（`Internet Settings`）及绕过规则自动识别。
+  - Windows 自更新脚本补充 UTF-8 BOM（修复中文路径乱码）、目录写权限前置校验、隐藏后台 PowerShell 窗口与优雅退出替换流程；新增原生 PowerShell 构建脚本 `scripts/build-win.ps1`。
+  - 前端全局快捷键提示按系统自适应显示（Windows 显示 `Ctrl+` / `Alt+/`，macOS 保持 `⌘`），设置页补充 Windows `agy` 一键安装提示。
+
+---
+
 ## v0.2.5 (2026-12-21)
 
 - **Windows 自动更新替换重试与窗口自动弹出**：
