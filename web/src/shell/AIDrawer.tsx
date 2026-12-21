@@ -35,7 +35,16 @@ interface ChatTurn {
   toolEvents?: AIToolEvent[];
   startedAt?: number;
   thinkingMs?: number;
+  interrupted?: boolean;
   error?: string;
+}
+
+interface QueuedPromptItem {
+  id: string;
+  bucketKey: string;
+  prompt: string;
+  task: string;
+  contextText?: string;
 }
 
 const AI_DRAWER_WIDTH_KEY = 'devdock.layout.aiDrawerWidth';
@@ -115,9 +124,17 @@ function renderInlineMarkdown(line: string): React.ReactNode[] {
 }
 
 const RichMarkdownText: React.FC<{ text: string }> = ({ text }) => {
-  const lines = text.split(/\r?\n/);
+  const normalized = text.replace(/\r?\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const rawLines = normalized.split('\n');
+  const lines: string[] = [];
+  for (const line of rawLines) {
+    if (!line.trim()) {
+      if (lines.length === 0 || !lines[lines.length - 1].trim()) continue;
+    }
+    lines.push(line);
+  }
   return (
-    <div className="space-y-1.5 text-[12.5px] leading-[1.6] text-[var(--text-primary)]">
+    <div className="space-y-1 text-[12.5px] leading-[1.6] text-[var(--text-primary)]">
       {lines.map((line, idx) => {
         const trimmed = line.trim();
         if (!trimmed) return <div key={idx} className="h-1" />;
@@ -212,6 +229,7 @@ export const AIDrawer: React.FC = () => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [savedTurnIds, setSavedTurnIds] = useState<Record<string, boolean>>({});
   const [expandedToolTurns, setExpandedToolTurns] = useState<Record<string, boolean>>({});
+  const [queuedPrompts, setQueuedPrompts] = useState<QueuedPromptItem[]>([]);
 
   // Persistent Schema Memory state
   const [memory, setMemory] = useState<AISchemaMemorySummary | null>(null);
@@ -221,6 +239,10 @@ export const AIDrawer: React.FC = () => {
   const [savingNotes, setSavingNotes] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const activeRunRef = useRef<{ bucketKey: string; turnId: string; startedAt: number } | null>(null);
+  const manualStopRef = useRef(false);
+  const queuedPromptsRef = useRef<QueuedPromptItem[]>([]);
+  queuedPromptsRef.current = queuedPrompts;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -325,10 +347,43 @@ export const AIDrawer: React.FC = () => {
     }
   };
 
+  const markActiveRunInterrupted = (reasonLabel = '已中断') => {
+    const active = activeRunRef.current;
+    if (!active) return;
+    activeRunRef.current = null;
+    const elapsed = Math.max(0, Date.now() - active.startedAt);
+    updateBucketTurns(active.bucketKey, (prev) =>
+      prev.map((t) => {
+        if (t.id !== active.turnId) return t;
+        const nextTools = t.toolEvents?.map((ev) =>
+          ev.phase === 'running' ? { ...ev, phase: 'error' as const, summary: reasonLabel } : ev
+        );
+        return {
+          ...t,
+          toolEvents: nextTools,
+          interrupted: true,
+          thinkingMs: t.thinkingMs ?? elapsed,
+        };
+      })
+    );
+  };
+
+  const stopCurrentRun = () => {
+    manualStopRef.current = true;
+    markActiveRunInterrupted('已手动停止');
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setStreaming(false);
+  };
+
   const runPrompt = async (promptText: string, task = 'chat', overrideContextText?: string) => {
     const trimmed = promptText.trim();
     if (!trimmed) return;
-    abortRef.current?.abort();
+    manualStopRef.current = false;
+    if (abortRef.current) {
+      markActiveRunInterrupted('已按新指令中断');
+      abortRef.current.abort();
+    }
 
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -339,12 +394,26 @@ export const AIDrawer: React.FC = () => {
     const userTurnId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const assistantTurnId = `a-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const startedAt = Date.now();
+    activeRunRef.current = { bucketKey: targetBucket, turnId: assistantTurnId, startedAt };
     let recordedThinkingMs: number | undefined;
 
     const history: AIChatMessage[] = currentTurns
-      .filter((t) => t.content.trim() && !t.error)
+      .filter((t) => (t.content.trim() || t.toolEvents?.some((ev) => ev.phase === 'done')) && !t.error)
       .slice(-8)
-      .map((t) => ({ role: t.role, content: t.content }));
+      .map((t) => {
+        let msgContent = t.content;
+        if (t.role === 'assistant' && t.toolEvents && t.toolEvents.length > 0) {
+          const doneLabels = t.toolEvents
+            .filter((ev) => ev.phase === 'done' && !ev.id.endsWith('-prep'))
+            .slice(-6)
+            .map((ev) => `- ${ev.label}${ev.summary ? ` (${ev.summary})` : ''}`);
+          if (doneLabels.length > 0) {
+            const prefix = `[已执行的只读查询记录:\n${doneLabels.join('\n')}]\n`;
+            msgContent = prefix + msgContent;
+          }
+        }
+        return { role: t.role, content: msgContent.trim() };
+      });
 
     const ctxText =
       overrideContextText !== undefined
@@ -457,21 +526,53 @@ export const AIDrawer: React.FC = () => {
         );
       }
     } finally {
-      if (recordedThinkingMs === undefined) {
-        const tMs = Math.max(0, Date.now() - startedAt);
-        updateBucketTurns(targetBucket, (prev) =>
-          prev.map((t) =>
-            t.id === assistantTurnId && t.thinkingMs === undefined
-              ? { ...t, thinkingMs: tMs }
-              : t
-          )
-        );
-      }
-      setStreaming(false);
       if (abortRef.current === ctrl) {
+        if (recordedThinkingMs === undefined) {
+          const tMs = Math.max(0, Date.now() - startedAt);
+          updateBucketTurns(targetBucket, (prev) =>
+            prev.map((t) =>
+              t.id === assistantTurnId && t.thinkingMs === undefined
+                ? { ...t, thinkingMs: tMs }
+                : t
+            )
+          );
+        }
+        if (activeRunRef.current?.turnId === assistantTurnId) {
+          activeRunRef.current = null;
+        }
         abortRef.current = null;
+        setStreaming(false);
+
+        if (!manualStopRef.current && !ctrl.signal.aborted && queuedPromptsRef.current.length > 0) {
+          const [nextItem, ...rest] = queuedPromptsRef.current;
+          setQueuedPrompts(rest);
+          setTimeout(() => {
+            void runPrompt(nextItem.prompt, nextItem.task, nextItem.contextText);
+          }, 30);
+        }
       }
     }
+  };
+
+  const handleComposerSend = (forceInterrupt = false) => {
+    const trimmed = input.trim();
+    if (!trimmed) return;
+    if (!streaming || forceInterrupt || settings.aiSendWhileBusy === 'interrupt') {
+      void runPrompt(trimmed);
+      return;
+    }
+    const ctxText = includeContext && aiContext ? aiContext.text : undefined;
+    setQueuedPrompts((prev) => [
+      ...prev,
+      {
+        id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        bucketKey: historyBucketKey,
+        prompt: trimmed,
+        task: 'chat',
+        contextText: ctxText,
+      },
+    ]);
+    setInput('');
   };
 
   useEffect(() => {
@@ -1060,6 +1161,10 @@ export const AIDrawer: React.FC = () => {
                         </div>
                       )
                     )
+                  ) : turn.interrupted ? (
+                    <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11px] text-[var(--text-muted)]">
+                      已中断
+                    </div>
                   ) : !turn.error ? (
                     <div className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
                       <span className="h-2 w-2 rounded-full bg-[var(--accent)] animate-pulse" />
@@ -1069,6 +1174,10 @@ export const AIDrawer: React.FC = () => {
                       </span>
                     </div>
                   ) : null}
+
+                  {turn.interrupted && turn.content && (
+                    <div className="text-[10.5px] text-[var(--text-muted)]">· 已按新指示中断继续</div>
+                  )}
 
                   {turn.error && (
                     <div className="rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] p-2.5 font-mono-code text-[11px] text-[var(--danger)] break-words">
@@ -1083,7 +1192,47 @@ export const AIDrawer: React.FC = () => {
       </div>
 
       {/* Unified Rounded Composer Card */}
-      <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3 shrink-0">
+      <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3 shrink-0 space-y-2">
+        {queuedPrompts.length > 0 && (
+          <div className="space-y-1">
+            {queuedPrompts.map((q, idx) => (
+              <div
+                key={q.id}
+                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px]"
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono-code text-[10px] font-medium text-[var(--accent)]">
+                    待发送 {idx + 1}
+                  </span>
+                  <span className="truncate text-[var(--text-secondary)]" title={q.prompt}>
+                    {q.prompt}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQueuedPrompts((prev) => prev.filter((item) => item.id !== q.id));
+                      void runPrompt(q.prompt, q.task, q.contextText);
+                    }}
+                    title="立刻打断当前回答并发送这条指令"
+                    className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 cursor-pointer"
+                  >
+                    插队发送
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQueuedPrompts((prev) => prev.filter((item) => item.id !== q.id))}
+                    title="移除这条待发消息"
+                    className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 pt-2.5 pb-2 transition-colors focus-within:border-[var(--text-muted)]">
           <textarea
             ref={inputRef}
@@ -1093,12 +1242,16 @@ export const AIDrawer: React.FC = () => {
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                if (!streaming && input.trim()) {
-                  void runPrompt(input);
-                }
+                handleComposerSend();
               }
             }}
-            placeholder="提问表结构定位、SQL / DSL 编写或报错排查..."
+            placeholder={
+              streaming
+                ? settings.aiSendWhileBusy === 'queue'
+                  ? '生成中：输入补充问题后按 Enter 加入待发队列...'
+                  : '生成中：输入新条件后按 Enter 可直接打断并继续...'
+                : '提问表结构定位、SQL / DSL 编写或报错排查...'
+            }
             className="w-full resize-none bg-transparent text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
           <div className="mt-1.5 flex items-center justify-between gap-2">
@@ -1126,23 +1279,37 @@ export const AIDrawer: React.FC = () => {
               )}
             </div>
             {streaming ? (
-              <button
-                type="button"
-                onClick={() => {
-                  abortRef.current?.abort();
-                  setStreaming(false);
-                }}
-                title="停止生成"
-                className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--danger-soft)] px-2.5 text-[11px] font-medium text-[var(--danger)] hover:bg-[var(--danger)]/20 cursor-pointer"
-              >
-                <Square className="h-2.5 w-2.5 fill-current" />
-                <span>停止</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={stopCurrentRun}
+                  title="停止生成"
+                  className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--danger-soft)] px-2.5 text-[11px] font-medium text-[var(--danger)] hover:bg-[var(--danger)]/20 cursor-pointer"
+                >
+                  <Square className="h-2.5 w-2.5 fill-current" />
+                  <span>停止</span>
+                </button>
+                {input.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => handleComposerSend()}
+                    title={
+                      settings.aiSendWhileBusy === 'queue'
+                        ? '加入待发队列，本轮结束后发送 (Enter)'
+                        : '打断当前查询并立刻按新指令继续 (Enter)'
+                    }
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer transition-colors"
+                  >
+                    <ArrowUp className="h-3 w-3 stroke-[2.2]" />
+                    <span>{settings.aiSendWhileBusy === 'queue' ? '排队' : '插话'}</span>
+                  </button>
+                )}
+              </div>
             ) : (
               <button
                 type="button"
                 disabled={!input.trim()}
-                onClick={() => void runPrompt(input)}
+                onClick={() => handleComposerSend()}
                 title="发送 (Enter)"
                 className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
               >

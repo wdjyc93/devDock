@@ -317,8 +317,55 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 	var usedProvider string
 	var metaSent bool
 	var roundResults strings.Builder
-	var lastVisibleEndsWithNL = true
+	var hasVisibleText bool
+	var trailingNLs int
 	var needSepBeforeNextText bool
+
+	emitVisibleDelta := func(raw string) {
+		text := raw
+		if needSepBeforeNextText {
+			text = strings.TrimLeft(text, "\r\n")
+			if text == "" {
+				return
+			}
+			if hasVisibleText && trailingNLs < 2 {
+				sep := strings.Repeat("\n", 2-trailingNLs)
+				sendEvent("delta", map[string]any{"text": sep})
+				trailingNLs = 2
+			}
+			needSepBeforeNextText = false
+		}
+		if text == "" {
+			return
+		}
+		// Avoid emitting excess consecutive blank lines around stripped query blocks.
+		if trailingNLs >= 2 && strings.TrimLeft(text, "\r\n") != text {
+			text = strings.TrimLeft(text, "\r\n")
+			if text == "" {
+				return
+			}
+		}
+		hasVisibleText = true
+		nonNL := false
+		tailCount := 0
+		for i := len(text) - 1; i >= 0; i-- {
+			if text[i] == '\n' {
+				tailCount++
+			} else if text[i] != '\r' {
+				nonNL = true
+				break
+			}
+		}
+		if nonNL {
+			trailingNLs = tailCount
+		} else {
+			trailingNLs += tailCount
+		}
+		if trailingNLs > 2 {
+			trailingNLs = 2
+		}
+		sendEvent("delta", map[string]any{"text": text})
+	}
 
 	var err error
 	for round := 0; round <= aiMaxQueryRounds; round++ {
@@ -365,22 +412,12 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 				roundRaw.WriteString(chunk)
 				visible := filter.Write(chunk)
 				if visible != "" {
-					if needSepBeforeNextText && !strings.HasPrefix(visible, "\n") {
-						sendEvent("delta", map[string]any{"text": "\n\n"})
-					}
-					needSepBeforeNextText = false
-					lastVisibleEndsWithNL = strings.HasSuffix(visible, "\n")
-					sendEvent("delta", map[string]any{"text": visible})
+					emitVisibleDelta(visible)
 				}
 			},
 		)
 		if rem := filter.Flush(); rem != "" {
-			if needSepBeforeNextText && !strings.HasPrefix(rem, "\n") {
-				sendEvent("delta", map[string]any{"text": "\n\n"})
-			}
-			needSepBeforeNextText = false
-			lastVisibleEndsWithNL = strings.HasSuffix(rem, "\n")
-			sendEvent("delta", map[string]any{"text": rem})
+			emitVisibleDelta(rem)
 		}
 		if prepSent {
 			sendEvent("tool", map[string]any{
@@ -440,7 +477,7 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 		}
 
 		req.QueryRoundResults = truncateUTF8BytesLocal(roundResults.String(), aiTotalRoundBytes)
-		if !lastVisibleEndsWithNL {
+		if hasVisibleText {
 			needSepBeforeNextText = true
 		}
 	}

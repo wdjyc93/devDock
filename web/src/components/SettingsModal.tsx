@@ -531,6 +531,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                   </select>
                 </div>
 
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      生成中发送消息时
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      AI 正在查库或思考时再次发送：立刻打断重查，或加入队列等待本轮完成。
+                    </div>
+                  </div>
+                  <select
+                    aria-label="生成中发送消息时的默认行为"
+                    value={settings.aiSendWhileBusy}
+                    onChange={(e) =>
+                      updateSettings({
+                        aiSendWhileBusy: e.target.value as 'interrupt' | 'queue',
+                      })
+                    }
+                    className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none cursor-pointer"
+                  >
+                    <option value="interrupt" className="bg-[var(--bg-panel)]">
+                      立刻打断并发送（推荐）
+                    </option>
+                    <option value="queue" className="bg-[var(--bg-panel)]">
+                      加入队列等待本轮结束
+                    </option>
+                  </select>
+                </div>
+
                 {/* Detected CLIs */}
                 <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">

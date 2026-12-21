@@ -13,6 +13,7 @@ const SETTINGS_STORAGE_KEY = 'devdock.settings.v1';
 
 export type ThemePresetId = DevDockThemePreset;
 export type AccentPresetId = 'blue' | 'emerald' | 'violet' | 'amber';
+export type AISendWhileBusyMode = 'interrupt' | 'queue';
 
 export interface AppSettings {
   theme: 'dark' | 'light';
@@ -32,6 +33,7 @@ export interface AppSettings {
   aiEffort: '' | 'low' | 'medium' | 'high';
   aiCustomPaths: Record<string, string>;
   aiCustomInstruction: string;
+  aiSendWhileBusy: AISendWhileBusyMode;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -52,6 +54,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   aiEffort: '',
   aiCustomPaths: {},
   aiCustomInstruction: '',
+  aiSendWhileBusy: 'interrupt',
 };
 
 function loadSavedSettings(): AppSettings {
@@ -130,6 +133,7 @@ function loadSavedSettings(): AppSettings {
           : {},
       aiCustomInstruction:
         typeof parsed.aiCustomInstruction === 'string' ? parsed.aiCustomInstruction : '',
+      aiSendWhileBusy: parsed.aiSendWhileBusy === 'queue' ? 'queue' : 'interrupt',
     };
   } catch {
     return DEFAULT_SETTINGS;
