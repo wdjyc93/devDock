@@ -14,8 +14,6 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
-	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -117,13 +115,8 @@ func NewClient(cfg Config, sec Secret) (*Client, error) {
 		if parsed, perr := url.Parse(p); perr == nil {
 			proxyFn = http.ProxyURL(parsed)
 		}
-	} else if macProxy := detectMacOSSystemProxy(); macProxy != nil {
-		proxyFn = func(req *http.Request) (*url.URL, error) {
-			if envProxy, err := http.ProxyFromEnvironment(req); err == nil && envProxy != nil {
-				return envProxy, nil
-			}
-			return macProxy, nil
-		}
+	} else if sysProxyFn := detectSystemProxyFunc(); sysProxyFn != nil {
+		proxyFn = sysProxyFn
 	}
 	tr := &http.Transport{
 		Proxy: proxyFn,
@@ -144,39 +137,89 @@ func NewClient(cfg Config, sec Secret) (*Client, error) {
 	}, nil
 }
 
-func detectMacOSSystemProxy() *url.URL {
-	if runtime.GOOS != "darwin" {
+func parseWindowsProxyServer(raw string) *url.URL {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "scutil", "--proxy").Output()
-	if err != nil {
+	if !strings.Contains(trimmed, "=") {
+		cand := trimmed
+		if !strings.Contains(cand, "://") {
+			cand = "http://" + cand
+		}
+		if u, err := url.Parse(cand); err == nil && u.Host != "" {
+			return u
+		}
 		return nil
 	}
-	kv := map[string]string{}
-	for _, line := range strings.Split(string(out), "\n") {
-		parts := strings.SplitN(line, ":", 2)
-		if len(parts) == 2 {
-			kv[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
+	byScheme := map[string]string{}
+	for _, entry := range strings.Split(trimmed, ";") {
+		parts := strings.SplitN(strings.TrimSpace(entry), "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		k := strings.ToLower(strings.TrimSpace(parts[0]))
+		v := strings.TrimSpace(parts[1])
+		if k != "" && v != "" {
+			byScheme[k] = v
 		}
 	}
-	if kv["HTTPSEnable"] == "1" && kv["HTTPSProxy"] != "" && kv["HTTPSPort"] != "" {
-		if u, err := url.Parse(fmt.Sprintf("http://%s:%s", kv["HTTPSProxy"], kv["HTTPSPort"])); err == nil {
-			return u
+	for _, key := range []string{"https", "http", "socks"} {
+		val := byScheme[key]
+		if val == "" {
+			continue
 		}
-	}
-	if kv["HTTPEnable"] == "1" && kv["HTTPProxy"] != "" && kv["HTTPPort"] != "" {
-		if u, err := url.Parse(fmt.Sprintf("http://%s:%s", kv["HTTPProxy"], kv["HTTPPort"])); err == nil {
-			return u
+		cand := val
+		if !strings.Contains(cand, "://") {
+			if key == "socks" {
+				cand = "socks5://" + cand
+			} else {
+				cand = "http://" + cand
+			}
 		}
-	}
-	if kv["SOCKSEnable"] == "1" && kv["SOCKSProxy"] != "" && kv["SOCKSPort"] != "" {
-		if u, err := url.Parse(fmt.Sprintf("socks5://%s:%s", kv["SOCKSProxy"], kv["SOCKSPort"])); err == nil {
+		if u, err := url.Parse(cand); err == nil && u.Host != "" {
 			return u
 		}
 	}
 	return nil
+}
+
+func parseWindowsProxyOverrides(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ";") {
+		if t := strings.ToLower(strings.TrimSpace(part)); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func shouldBypassWindowsProxy(host string, overrides []string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" {
+		return false
+	}
+	if h == "localhost" || h == "127.0.0.1" || h == "::1" {
+		return true
+	}
+	for _, rule := range overrides {
+		if rule == "<local>" {
+			if !strings.Contains(h, ".") {
+				return true
+			}
+			continue
+		}
+		if rule == h {
+			return true
+		}
+		if strings.HasPrefix(rule, "*.") && strings.HasSuffix(h, rule[1:]) {
+			return true
+		}
+		if strings.HasSuffix(rule, "*") && strings.HasPrefix(h, strings.TrimSuffix(rule, "*")) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) doSigned(ctx context.Context, method, apiPath string, body any) (int, []byte, error) {

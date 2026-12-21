@@ -252,3 +252,22 @@ func TestJumpServerPreferReusableFallbackAndExpiry(t *testing.T) {
 		t.Fatalf("unexpected expiry/reusable fields: %+v", creds)
 	}
 }
+
+func TestParseWindowsProxyServerAndOverrides(t *testing.T) {
+	if u := parseWindowsProxyServer("127.0.0.1:7890"); u == nil || u.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("unexpected simple proxy: %v", u)
+	}
+	if u := parseWindowsProxyServer("http=127.0.0.1:7890;https=127.0.0.1:7891;socks=127.0.0.1:7892"); u == nil || u.String() != "http://127.0.0.1:7891" {
+		t.Fatalf("expected https proxy preferred, got %v", u)
+	}
+	if u := parseWindowsProxyServer("socks=127.0.0.1:1080"); u == nil || u.String() != "socks5://127.0.0.1:1080" {
+		t.Fatalf("expected socks5 proxy, got %v", u)
+	}
+	rules := parseWindowsProxyOverrides("localhost;127.*;*.corp.local;<local>")
+	if !shouldBypassWindowsProxy("127.0.0.1", rules) || !shouldBypassWindowsProxy("api.corp.local", rules) || !shouldBypassWindowsProxy("intranet", rules) {
+		t.Fatalf("expected local/corp hosts to bypass proxy")
+	}
+	if shouldBypassWindowsProxy("jumpserver.example.com", rules) {
+		t.Fatalf("expected external host to use proxy")
+	}
+}

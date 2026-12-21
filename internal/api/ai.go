@@ -21,7 +21,7 @@ func (s *Server) handleAIProviders(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("custom_paths"); raw != "" {
 		_ = json.Unmarshal([]byte(raw), &customPaths)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 
 	list, defID := s.aiSvc.DetectProviders(ctx, customPaths)

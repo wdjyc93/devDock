@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { syncDevDockMonacoTheme, type DevDockThemePreset } from '@/lib/monacoTheme';
+import { postNativeWindowMessage } from '@/lib/platform';
 import type {
   AIContextPayload,
   AIPendingRequest,
@@ -155,14 +156,7 @@ export function applyVisualSettings(settings: AppSettings) {
   root.style.setProperty('--font-mono', settings.editorFontFamily);
   syncDevDockMonacoTheme(effectiveTheme, settings.themePreset);
 
-  const win = window as unknown as {
-    webkit?: {
-      messageHandlers?: {
-        devdockWindow?: { postMessage: (payload: unknown) => void };
-      };
-    };
-  };
-  win.webkit?.messageHandlers?.devdockWindow?.postMessage({
+  postNativeWindowMessage({
     action: 'setTheme',
     theme: effectiveTheme,
     preset: settings.themePreset,

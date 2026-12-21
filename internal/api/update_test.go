@@ -56,3 +56,22 @@ func TestExtractChangelogSection(t *testing.T) {
 		t.Fatalf("unexpected section: %q", got)
 	}
 }
+
+func TestBuildWindowsUpdateScript(t *testing.T) {
+	script := buildWindowsUpdateScript(
+		`C:\Users\张三\.devdock\update.log`,
+		`C:\Temp\devdock-new.exe`,
+		`D:\工具\DevDock's App\devdock.exe`,
+		`C:\Temp\devdock-upd`,
+		12345,
+	)
+	if !strings.Contains(script, "$pidToWait = 12345") {
+		t.Fatalf("missing pid in script: %s", script)
+	}
+	if !strings.Contains(script, `'D:\工具\DevDock''s App\devdock.exe'`) {
+		t.Fatalf("expected single quote escaping in script: %s", script)
+	}
+	if !strings.Contains(script, "-WorkingDirectory $dstDir") || !strings.Contains(script, "Move-Item -LiteralPath $dst -Destination $backup") {
+		t.Fatalf("expected safe backup/retry replacement in script: %s", script)
+	}
+}

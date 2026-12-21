@@ -12,10 +12,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf16"
 )
 
 type ProviderID string
@@ -122,22 +125,33 @@ func NewService(dataDir string) *Service {
 	return &Service{sandboxDir: sandbox}
 }
 
-// buildSearchPaths gathers user CLI directories that macOS GUI .app bundles omit from default PATH.
+// buildSearchPaths gathers user CLI directories that GUI apps omit from default PATH.
 func buildSearchPaths() []string {
 	seen := make(map[string]bool)
 	var dirs []string
 	add := func(d string) {
-		d = strings.TrimSpace(d)
-		if d == "" || seen[d] {
+		d = strings.Trim(strings.TrimSpace(d), "\"")
+		if d == "" {
 			return
 		}
-		if info, err := os.Stat(d); err == nil && info.IsDir() {
-			seen[d] = true
-			dirs = append(dirs, d)
+		clean := filepath.Clean(d)
+		key := clean
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(clean)
+		}
+		if seen[key] {
+			return
+		}
+		if info, err := os.Stat(clean); err == nil && info.IsDir() {
+			seen[key] = true
+			dirs = append(dirs, clean)
 		}
 	}
 
 	home, _ := os.UserHomeDir()
+	for _, p := range platformSearchPaths(home) {
+		add(p)
+	}
 	if home != "" {
 		add(filepath.Join(home, ".local", "bin"))
 		add(filepath.Join(home, ".gemini", "bin"))
@@ -166,9 +180,6 @@ func buildSearchPaths() []string {
 	} else if runtime.GOOS == "linux" {
 		add("/usr/local/bin")
 	}
-	for _, p := range platformSearchPaths(home) {
-		add(p)
-	}
 
 	for _, part := range filepath.SplitList(os.Getenv("PATH")) {
 		add(part)
@@ -183,14 +194,60 @@ func candidateExtensionsForOS(goos string) []string {
 	return []string{""}
 }
 
-func resolveBinary(name string, customPath string) string {
-	if cp := strings.TrimSpace(customPath); cp != "" {
-		if info, err := os.Stat(cp); err == nil && !info.IsDir() {
-			return cp
+var winEnvVarRe = regexp.MustCompile(`%([A-Za-z_][A-Za-z0-9_() -]*)%`)
+
+func expandCustomPath(raw string, goos string) string {
+	cp := strings.TrimSpace(raw)
+	cp = strings.Trim(cp, "\"'")
+	cp = strings.TrimSpace(cp)
+	if cp == "" {
+		return ""
+	}
+	if goos == "windows" && strings.Contains(cp, "%") {
+		cp = winEnvVarRe.ReplaceAllStringFunc(cp, func(match string) string {
+			name := match[1 : len(match)-1]
+			if val := os.Getenv(name); val != "" {
+				return val
+			}
+			return match
+		})
+	}
+	if cp == "~" || strings.HasPrefix(cp, "~/") || strings.HasPrefix(cp, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if cp == "~" {
+				cp = home
+			} else {
+				cp = filepath.Join(home, cp[2:])
+			}
 		}
 	}
-	dirs := buildSearchPaths()
-	exts := candidateExtensionsForOS(runtime.GOOS)
+	return filepath.Clean(cp)
+}
+
+func resolveBinaryInDirs(name string, customPath string, goos string, dirs []string) string {
+	exts := candidateExtensionsForOS(goos)
+	if cp := expandCustomPath(customPath, goos); cp != "" {
+		if info, err := os.Stat(cp); err == nil {
+			if !info.IsDir() {
+				return cp
+			}
+			// User pasted a directory path (e.g. %LOCALAPPDATA%\agy\bin) instead of the binary file.
+			for _, ext := range exts {
+				cand := filepath.Join(cp, name+ext)
+				if fi, ferr := os.Stat(cand); ferr == nil && !fi.IsDir() {
+					return cand
+				}
+			}
+		} else if goos == "windows" && filepath.Ext(cp) == "" {
+			// User omitted .exe/.cmd/.bat extension on Windows.
+			for _, ext := range exts {
+				cand := cp + ext
+				if fi, ferr := os.Stat(cand); ferr == nil && !fi.IsDir() {
+					return cand
+				}
+			}
+		}
+	}
 	for _, d := range dirs {
 		for _, ext := range exts {
 			cand := filepath.Join(d, name+ext)
@@ -199,10 +256,63 @@ func resolveBinary(name string, customPath string) string {
 			}
 		}
 	}
-	if lp, err := exec.LookPath(name); err == nil {
-		return lp
+	if goos == runtime.GOOS {
+		if lp, err := exec.LookPath(name); err == nil {
+			if info, serr := os.Stat(lp); serr == nil && !info.IsDir() {
+				return lp
+			}
+		}
 	}
 	return ""
+}
+
+func resolveBinary(name string, customPath string) string {
+	return resolveBinaryInDirs(name, customPath, runtime.GOOS, buildSearchPaths())
+}
+
+var nodeCmdShimRe = regexp.MustCompile(`(?i)"%(?:dp0%|~dp0)[\\/]+([^"]+\.(?:[cm]?js))"`)
+
+func extractNodeScriptFromCmdShim(shimDir string, content string) string {
+	matches := nodeCmdShimRe.FindStringSubmatch(content)
+	if len(matches) < 2 {
+		return ""
+	}
+	rel := strings.TrimSpace(matches[1])
+	if rel == "" {
+		return ""
+	}
+	rel = filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/"))
+	return filepath.Clean(filepath.Join(shimDir, rel))
+}
+
+func capPromptForWindowsArg(prompt string, maxUTF16 int) string {
+	if maxUTF16 <= 0 || len(prompt) <= maxUTF16/2 {
+		return prompt
+	}
+	runes := []rune(prompt)
+	if len(utf16.Encode(runes)) <= maxUTF16 {
+		return prompt
+	}
+	const suffix = "\n...(内容超出 Windows 命令行上限，已自动截断尾部上下文)"
+	suffixUnits := len(utf16.Encode([]rune(suffix)))
+	budget := maxUTF16 - suffixUnits
+	if budget <= 0 {
+		return ""
+	}
+	units := 0
+	cut := 0
+	for i, r := range runes {
+		w := 1
+		if r > 0xFFFF {
+			w = 2
+		}
+		if units+w > budget {
+			break
+		}
+		units += w
+		cut = i + 1
+	}
+	return string(runes[:cut]) + suffix
 }
 
 func enrichedEnv() []string {
@@ -226,7 +336,7 @@ func enrichedEnv() []string {
 }
 
 func probeVersion(ctx context.Context, binPath string) string {
-	vctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	vctx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
 	defer cancel()
 	cmd := execPlatformCLI(vctx, binPath, "--version")
 	cmd.Env = enrichedEnv()
@@ -234,7 +344,13 @@ func probeVersion(ctx context.Context, binPath string) string {
 	if err != nil && len(raw) == 0 {
 		return ""
 	}
-	line := strings.TrimSpace(strings.Split(string(raw), "\n")[0])
+	line := ""
+	for _, candidate := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+			line = trimmed
+			break
+		}
+	}
 	if len(line) > 80 {
 		line = line[:80]
 	}
@@ -274,42 +390,51 @@ func probeOllamaModels(ctx context.Context) []string {
 }
 
 func (s *Service) DetectProviders(ctx context.Context, customPaths map[string]string) ([]ProviderInfo, ProviderID) {
-	list := make([]ProviderInfo, 0, len(orderedSpecs))
-	var defaultID ProviderID
-	for _, spec := range orderedSpecs {
-		custom := ""
-		if customPaths != nil {
-			custom = customPaths[string(spec.id)]
-		}
-		binPath := resolveBinary(spec.binary, custom)
-		info := ProviderInfo{
-			ID:        spec.id,
-			Name:      spec.name,
-			Binary:    spec.binary,
-			Priority:  spec.prio,
-			Note:      spec.note,
-			Available: binPath != "",
-		}
-		if binPath != "" {
-			info.BinaryPath = binPath
-			info.Version = probeVersion(ctx, binPath)
-			if spec.id == ProviderOllama {
-				info.Models = probeOllamaModels(ctx)
+	list := make([]ProviderInfo, len(orderedSpecs))
+	dirs := buildSearchPaths()
+
+	var wg sync.WaitGroup
+	for i, spec := range orderedSpecs {
+		wg.Add(1)
+		go func(idx int, sp providerSpec) {
+			defer wg.Done()
+			custom := ""
+			if customPaths != nil {
+				custom = customPaths[string(sp.id)]
 			}
-			if defaultID == "" {
-				defaultID = spec.id
+			binPath := resolveBinaryInDirs(sp.binary, custom, runtime.GOOS, dirs)
+			info := ProviderInfo{
+				ID:        sp.id,
+				Name:      sp.name,
+				Binary:    sp.binary,
+				Priority:  sp.prio,
+				Note:      sp.note,
+				Available: binPath != "",
 			}
-		} else if spec.id == ProviderOllama {
-			if models := probeOllamaModels(ctx); len(models) > 0 {
-				info.Available = true
-				info.Models = models
-				info.BinaryPath = "http://127.0.0.1:11434"
-				if defaultID == "" {
-					defaultID = spec.id
+			if binPath != "" {
+				info.BinaryPath = binPath
+				info.Version = probeVersion(ctx, binPath)
+				if sp.id == ProviderOllama {
+					info.Models = probeOllamaModels(ctx)
+				}
+			} else if sp.id == ProviderOllama {
+				if models := probeOllamaModels(ctx); len(models) > 0 {
+					info.Available = true
+					info.Models = models
+					info.BinaryPath = "http://127.0.0.1:11434"
 				}
 			}
+			list[idx] = info
+		}(i, spec)
+	}
+	wg.Wait()
+
+	var defaultID ProviderID
+	for _, info := range list {
+		if info.Available {
+			defaultID = info.ID
+			break
 		}
-		list = append(list, info)
 	}
 	return list, defaultID
 }
@@ -606,6 +731,11 @@ func (s *Service) Stream(
 	fullPrompt := BuildPrompt(req)
 	if chosen.ID == ProviderOllama {
 		return s.streamOllama(ctx, *chosen, req, fullPrompt, onDelta)
+	}
+
+	if runtime.GOOS == "windows" && (chosen.ID == ProviderAgy || chosen.ID == ProviderGemini) {
+		// Prevent Windows CreateProcessW 32,767 UTF-16 char command-line overflow while keeping user prompt at the top.
+		fullPrompt = capPromptForWindowsArg(fullPrompt, 28000)
 	}
 
 	args, stdinData := buildCLIInvocation(*chosen, req, fullPrompt)

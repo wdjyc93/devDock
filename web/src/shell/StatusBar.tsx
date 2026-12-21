@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { Environment, TunnelStatus, UpdateCheckResult, UpdateStatus } from '@/types';
 import { api } from '@/lib/api';
+import { formatShortcut } from '@/lib/platform';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 interface StatusBarProps {
@@ -166,7 +167,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             className="hidden sm:inline-flex items-center gap-1 text-[var(--text-muted)]"
           >
             <Terminal className="h-3 w-3" strokeWidth={1.75} />
-            ⌘K 命令面板 · ⌘Enter 执行 · ⌘J AI 助手
+            {formatShortcut('K')} 命令面板 · {formatShortcut('Enter')} 执行 · {formatShortcut('J')} AI 助手
           </span>
 
           {updateInfo?.has_update ? (

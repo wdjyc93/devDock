@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Editor from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
 import { DEVDOCK_MONACO_BASE_OPTIONS, getDevDockMonacoTheme } from '@/lib/monaco';
+import { formatShortcut, IS_MAC } from '@/lib/platform';
 import {
   AlertTriangle,
   ArrowDown,
@@ -2009,8 +2010,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               {running
                 ? '运行中...'
                 : hasSelection
-                  ? '运行选中 (⌘Enter)'
-                  : '运行 (⌘Enter)'}
+                  ? `运行选中 (${formatShortcut('Enter')})`
+                  : `运行 (${formatShortcut('Enter')})`}
             </button>
 
             <button
@@ -2064,7 +2065,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               type="button"
               disabled={savingQuery}
               onClick={handleSaveButtonClick}
-              title="保存查询 (⌘S)"
+              title={`保存查询 (${formatShortcut('S')})`}
               className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
             >
               <Save className="h-3.5 w-3.5" />
@@ -2375,19 +2376,19 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
                 <span className="inline-flex items-center gap-1.5">
                   <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)]">
-                    ⌘Enter
+                    {formatShortcut('Enter')}
                   </kbd>
                   <span>执行 SQL（框选仅运行选中）</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)]">
-                    ⌥/
+                    {IS_MAC ? '⌥/' : 'Alt+/'}
                   </kbd>
                   <span>字段与表名补全</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)]">
-                    ⌘S
+                    {formatShortcut('S')}
                   </kbd>
                   <span>保存脚本 · 点击左侧表打开独立预览</span>
                 </span>

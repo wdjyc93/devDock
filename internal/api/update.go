@@ -413,11 +413,19 @@ func (s *Server) handleApplyUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		appPath := detectAppBundlePath()
 		if err := ensureDirWritable(filepath.Dir(appPath)); err != nil {
 			writeError(w, http.StatusForbidden, "当前安装目录不可写，请手动下载更新："+err.Error())
 			return
+		}
+	case "windows":
+		if targetExe, err := os.Executable(); err == nil {
+			if err := ensureDirWritable(filepath.Dir(targetExe)); err != nil {
+				writeError(w, http.StatusForbidden, "当前程序目录不可写，请将 DevDock 移至用户目录或手动下载更新："+err.Error())
+				return
+			}
 		}
 	}
 
@@ -574,9 +582,14 @@ func (s *Server) downloadAndInstallUpdate(version, dlURL, assetName string, expe
 		st.Message = "正在替换并重启 DevDock..."
 	})
 
-	// Give the frontend a short window to poll the "restarting" status before exit.
+	// Give the frontend a short window to poll the "restarting" status before exiting cleanly.
 	if runtime.GOOS == "windows" {
 		time.Sleep(1200 * time.Millisecond)
+		if s.onShutdown != nil {
+			s.onShutdown()
+			// Fallback hard exit if graceful shutdown stalls so the updater can replace the exe.
+			time.Sleep(3 * time.Second)
+		}
 		os.Exit(0)
 	}
 }
@@ -678,24 +691,18 @@ rm -rf "$TMPDIR" || true
 	return cmd.Start()
 }
 
-func launchWindowsUpdater(tmpDir, newExePath, logPath string) error {
-	targetExe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	pid := os.Getpid()
-	scriptPath := filepath.Join(tmpDir, "apply-update.ps1")
-
+func buildWindowsUpdateScript(logPath, newExePath, targetExe, tmpDir string, pid int) string {
 	psEscape := func(s string) string {
 		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 	}
-
-	script := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 $log = %s
 $pidToWait = %d
 $src = %s
 $dst = %s
 $tmpDir = %s
+$dstDir = Split-Path -Parent $dst
+$backup = "$dst.old"
 
 Start-Transcript -Path $log -Append | Out-Null
 Write-Output "=== DevDock Windows update started $(Get-Date) ==="
@@ -705,24 +712,35 @@ for ($i = 0; $i -lt 40; $i++) {
   Start-Sleep -Milliseconds 300
 }
 
-$copied = $false
-for ($j = 0; $j -lt 15; $j++) {
+$replaced = $false
+for ($attempt = 1; $attempt -le 15; $attempt++) {
   try {
-    Copy-Item -Path $src -Destination $dst -Force
-    $copied = $true
+    if (Test-Path -LiteralPath $backup) {
+      Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $dst) {
+      Move-Item -LiteralPath $dst -Destination $backup -Force
+    }
+    Copy-Item -LiteralPath $src -Destination $dst -Force
+    $replaced = $true
     break
   } catch {
-    Write-Output "Copy attempt $($j + 1) waiting for file unlock: $($_.Exception.Message)"
+    Write-Output "Replace attempt $attempt waiting for file unlock: $($_.Exception.Message)"
+    if (-not (Test-Path -LiteralPath $dst) -and (Test-Path -LiteralPath $backup)) {
+      Move-Item -LiteralPath $backup -Destination $dst -Force -ErrorAction SilentlyContinue
+    }
     Start-Sleep -Milliseconds 400
   }
 }
-if (-not $copied) {
+
+if (-not $replaced) {
   throw "无法覆盖目标文件 $dst，请手动用 $src 替换后双击启动。"
 }
 
-$workDir = Split-Path -Parent $dst
-Start-Process -FilePath $dst -WorkingDirectory $workDir -WindowStyle Normal
-Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+Start-Process -FilePath $dst -WorkingDirectory $dstDir -WindowStyle Normal
+Start-Sleep -Milliseconds 800
+Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 Stop-Transcript | Out-Null
 `,
 		psEscape(logPath),
@@ -731,12 +749,28 @@ Stop-Transcript | Out-Null
 		psEscape(targetExe),
 		psEscape(tmpDir),
 	)
+}
 
-	if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
+func launchWindowsUpdater(tmpDir, newExePath, logPath string) error {
+	targetExe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if resolved, rerr := filepath.EvalSymlinks(targetExe); rerr == nil && resolved != "" {
+		targetExe = resolved
+	}
+	pid := os.Getpid()
+	scriptPath := filepath.Join(tmpDir, "apply-update.ps1")
+
+	// Prepend UTF-8 BOM so Windows PowerShell 5.1 parses non-ASCII/Chinese paths accurately.
+	utf8BOM := []byte{0xEF, 0xBB, 0xBF}
+	scriptBytes := append(utf8BOM, []byte(buildWindowsUpdateScript(logPath, newExePath, targetExe, tmpDir, pid))...)
+	if err := os.WriteFile(scriptPath, scriptBytes, 0o644); err != nil {
 		return err
 	}
 
-	cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath)
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath)
+	hideExecWindow(cmd)
 	return cmd.Start()
 }
 

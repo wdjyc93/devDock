@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { DEVDOCK_MONACO_BASE_OPTIONS, getDevDockMonacoTheme } from '@/lib/monaco';
 import { ApiError, api } from '@/lib/api';
+import { formatShortcut } from '@/lib/platform';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { GuardConfirmDialog } from '@/components/GuardConfirmDialog';
 import type {
@@ -104,7 +105,7 @@ function healthDotClass(health: string): string {
 
 function makeDefaultDSL(indexName?: string): string {
   const target = indexName ? `${indexName}/_search` : '_search';
-  return `// 提示：可将光标停在任意请求块内按 ⌘Enter 运行当前块\nGET _cluster/health\n\nGET _cat/indices?v&s=store.size:desc\n\nPOST ${target}\n{\n  "query": {\n    "match_all": {}\n  },\n  "size": 20\n}`;
+  return `// 提示：可将光标停在任意请求块内按 ${formatShortcut('Enter')} 运行当前块\nGET _cluster/health\n\nGET _cat/indices?v&s=store.size:desc\n\nPOST ${target}\n{\n  "query": {\n    "match_all": {}\n  },\n  "size": 20\n}`;
 }
 
 function makeDSLTemplates(indexName: string) {
@@ -1206,7 +1207,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
               className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer transition-colors"
             >
               <Play className="h-3 w-3 fill-current" />
-              {running ? '请求中...' : '运行当前块 (⌘Enter)'}
+              {running ? '请求中...' : `运行当前块 (${formatShortcut('Enter')})`}
             </button>
 
             {activeBlock && (
@@ -1230,7 +1231,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
               type="button"
               disabled={savingQuery}
               onClick={() => void handleSaveDSL()}
-              title="保存 DSL (⌘S)"
+              title={`保存 DSL (${formatShortcut('S')})`}
               className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
             >
               <Save className="h-3.5 w-3.5" />
@@ -1641,7 +1642,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
               <div className="flex h-full flex-col items-center justify-center gap-1.5 text-xs text-[var(--text-muted)]">
                 <div className="flex items-center gap-1.5">
                   <Activity className="h-3.5 w-3.5" />
-                  <span>将光标置于任意 DSL 请求块内，按 ⌘Enter 即可执行</span>
+                  <span>将光标置于任意 DSL 请求块内，按 {formatShortcut('Enter')} 即可执行</span>
                 </div>
                 <span className="text-[11px]">支持 Elasticsearch 7/8 与 OpenSearch，自动复用 SSH 隧道与只读保护</span>
               </div>

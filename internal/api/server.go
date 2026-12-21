@@ -38,6 +38,11 @@ type Server struct {
 	jmsClientSig    string
 	jmsRefreshMu    sync.Mutex
 	jmsRefreshLocks map[string]*sync.Mutex
+	onShutdown      func()
+}
+
+func (s *Server) SetShutdownFunc(fn func()) {
+	s.onShutdown = fn
 }
 
 func NewServer(cfg config.Config, store *storage.Store, tunnels *tunnel.Pool, sqlMgr *sqldriver.Manager, redisMgr *redisdriver.Manager, sshMgr *sshdriver.Manager, esMgr *esdriver.Manager, aiSvc *ai.Service, uiFS fs.FS) *Server {

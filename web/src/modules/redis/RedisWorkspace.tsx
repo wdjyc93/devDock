@@ -27,6 +27,7 @@ import type {
   RedisKeySummary,
 } from '@/types';
 import { ApiError, api } from '@/lib/api';
+import { formatShortcut } from '@/lib/platform';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { GuardConfirmDialog } from '@/components/GuardConfirmDialog';
 
@@ -996,7 +997,7 @@ export const RedisWorkspace: React.FC<RedisWorkspaceProps> = ({ connection, env 
                       type="button"
                       disabled={saving}
                       onClick={() => handleSaveKey(false)}
-                      title="保存修改 (⌘S)"
+                      title={`保存修改 (${formatShortcut('S')})`}
                       className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
                     >
                       <Save className="h-3.5 w-3.5" />

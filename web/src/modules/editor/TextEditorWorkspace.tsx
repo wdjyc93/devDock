@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { formatShortcut, IS_MAC } from '@/lib/platform';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 interface EditorDocument {
@@ -753,7 +754,7 @@ export const TextEditorWorkspace: React.FC = () => {
     }
     pushToast({
       kind: 'success',
-      title: `已从访达打开 ${incoming.map((f) => f.name).join('、')}`,
+      title: `${IS_MAC ? '已从访达打开' : '已打开本地文件'} ${incoming.map((f) => f.name).join('、')}`,
     });
   }, [pendingEditorFiles, clearPendingEditorFiles, activeDocId, pushToast]);
 
@@ -1279,7 +1280,7 @@ export const TextEditorWorkspace: React.FC = () => {
           <button
             type="button"
             onClick={() => void handleExportFile()}
-            title="导出 / 另存为本地文件 (⌘S)"
+            title={`导出 / 另存为本地文件 (${formatShortcut('S')})`}
             className="inline-flex h-7 items-center gap-1 rounded bg-[var(--accent)] px-2.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
@@ -1302,7 +1303,7 @@ export const TextEditorWorkspace: React.FC = () => {
           <button
             type="button"
             onClick={triggerFindReplace}
-            title="查找与替换 (⌘F)"
+            title={`查找与替换 (${formatShortcut('F')})`}
             className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <Search className="h-3.5 w-3.5" />

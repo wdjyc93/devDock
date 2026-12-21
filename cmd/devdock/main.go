@@ -123,6 +123,7 @@ func main() {
 		<-sigCh
 		triggerDone()
 	}()
+	srv.SetShutdownFunc(triggerDone)
 
 	if parentPID > 0 {
 		go func() {
@@ -137,7 +138,7 @@ func main() {
 		}()
 	}
 
-	runDesktopUI(actualAddr, cfg.SessionToken, cfg.DataDir, headless, doneCh, triggerDone)
+	runDesktopUI(actualAddr, cfg.SessionToken, cfg.DataDir, headless, flag.Args(), doneCh, triggerDone)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { AIChatMessage, AIProviderId, AISchemaMemorySummary } from '@/types';
 import { api } from '@/lib/api';
+import { formatShortcut } from '@/lib/platform';
 import {
   splitMarkdownSegments,
   streamAIChat,
@@ -622,7 +623,7 @@ export const AIDrawer: React.FC = () => {
           </button>
           <button
             type="button"
-            title="关闭 AI 助手 (⌘J)"
+            title={`关闭 AI 助手 (${formatShortcut('J')})`}
             onClick={closeAIDrawer}
             className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
           >

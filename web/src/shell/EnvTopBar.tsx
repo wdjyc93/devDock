@@ -9,6 +9,7 @@ import {
   Layers,
 } from 'lucide-react';
 import type { Environment, Project } from '@/types';
+import { formatShortcut } from '@/lib/platform';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 interface EnvTopBarProps {
@@ -187,7 +188,7 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
           <span className="truncate">搜索连接、小工具、切换环境...</span>
         </span>
         <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-muted)]">
-          ⌘K
+          {formatShortcut('K')}
         </kbd>
       </button>
 
@@ -196,7 +197,7 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
         <button
           type="button"
           onClick={toggleAIDrawer}
-          title="打开/收起本机 CLI AI 助手 (⌘J)"
+          title={`打开/收起本机 CLI AI 助手 (${formatShortcut('J')})`}
           className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
             aiDrawerOpen
               ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'

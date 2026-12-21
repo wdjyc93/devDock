@@ -5,12 +5,16 @@ package main
 import (
 	_ "embed"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
@@ -33,12 +37,14 @@ var (
 	procSetProcessDpiAwarenessContext = winUser32.NewProc("SetProcessDpiAwarenessContext")
 	procSetProcessDPIAware            = winUser32.NewProc("SetProcessDPIAware")
 	procGetDpiForWindow               = winUser32.NewProc("GetDpiForWindow")
+	procGetDpiForSystem               = winUser32.NewProc("GetDpiForSystem")
 	procRegisterClassExW              = winUser32.NewProc("RegisterClassExW")
 	procCreateWindowExW               = winUser32.NewProc("CreateWindowExW")
 	procShowWindow                    = winUser32.NewProc("ShowWindow")
 	procUpdateWindow                  = winUser32.NewProc("UpdateWindow")
 	procSetForegroundWindow           = winUser32.NewProc("SetForegroundWindow")
 	procBringWindowToTop              = winUser32.NewProc("BringWindowToTop")
+	procSetWindowPos                  = winUser32.NewProc("SetWindowPos")
 	procDestroyWindow                 = winUser32.NewProc("DestroyWindow")
 	procDefWindowProcW                = winUser32.NewProc("DefWindowProcW")
 	procGetMessageW                   = winUser32.NewProc("GetMessageW")
@@ -47,6 +53,7 @@ var (
 	procPostMessageW                  = winUser32.NewProc("PostMessageW")
 	procPostQuitMessage               = winUser32.NewProc("PostQuitMessage")
 	procGetSystemMetrics              = winUser32.NewProc("GetSystemMetrics")
+	procSystemParametersInfoW         = winUser32.NewProc("SystemParametersInfoW")
 	procLoadCursorW                   = winUser32.NewProc("LoadCursorW")
 	procCreateIconFromResourceEx      = winUser32.NewProc("CreateIconFromResourceEx")
 	procSendMessageW                  = winUser32.NewProc("SendMessageW")
@@ -56,29 +63,37 @@ var (
 )
 
 const (
-	coinitApartmentThreaded = 0x2
-	wsOverlappedWindow      = 0x00CF0000
-	swShow                  = 5
-	idcArrow                = 32512
-	smCxScreen              = 0
-	smCyScreen              = 1
-	wmDestroy               = 0x0002
-	wmMove                  = 0x0003
-	wmSize                  = 0x0005
-	wmSetFocus              = 0x0007
-	wmClose                 = 0x0010
-	wmGetMinMaxInfo         = 0x0024
-	wmSetIcon               = 0x0080
-	wmMoving                = 0x0216
-	iconSmall               = 0
-	iconBig                 = 1
-	mbYesNo                 = 0x00000004
-	mbIconError               = 0x00000010
-	mbIconInformation         = 0x00000040
-	idYes                   = 6
-	dwmwaUseImmersiveDark   = 20
-	colorWindow             = 5
-	lrDefaultColor          = 0x00000000
+	coinitApartmentThreaded     = 0x2
+	wsOverlappedWindow          = 0x00CF0000
+	swShow                      = 5
+	idcArrow                    = 32512
+	smCxScreen                  = 0
+	smCyScreen                  = 1
+	spiGetWorkArea              = 0x0030
+	wmDestroy                   = 0x0002
+	wmMove                      = 0x0003
+	wmSize                      = 0x0005
+	wmSetFocus                  = 0x0007
+	wmClose                     = 0x0010
+	wmGetMinMaxInfo             = 0x0024
+	wmSetIcon                   = 0x0080
+	wmMoving                    = 0x0216
+	wmDpiChanged                = 0x02E0
+	swpNoZOrder                 = 0x0004
+	swpNoActivate               = 0x0010
+	swpFrameChanged             = 0x0020
+	swpNoMove                   = 0x0002
+	swpNoSize                   = 0x0001
+	iconSmall                   = 0
+	iconBig                     = 1
+	mbYesNo                     = 0x00000004
+	mbIconError                 = 0x00000010
+	mbIconInformation           = 0x00000040
+	idYes                       = 6
+	dwmwaUseImmersiveDarkLegacy = 19
+	dwmwaUseImmersiveDark       = 20
+	colorWindow                 = 5
+	lrDefaultColor              = 0x00000000
 )
 
 type winWndClassExW struct {
@@ -101,6 +116,13 @@ type winPoint struct {
 	Y int32
 }
 
+type winRect struct {
+	Left   int32
+	Top    int32
+	Right  int32
+	Bottom int32
+}
+
 type winMinMaxInfo struct {
 	PtReserved     winPoint
 	PtMaxSize      winPoint
@@ -118,13 +140,26 @@ type winMsg struct {
 	Pt      winPoint
 }
 
+type winBridgeMessage struct {
+	Action string `json:"action"`
+	Theme  string `json:"theme"`
+	Preset string `json:"preset"`
+	URL    string `json:"url"`
+}
+
+type pendingLocalFile struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
 var (
 	activeChromium *edge.Chromium
 	activeOnClosed func()
 	activeMainHWND uintptr
 )
 
-func runDesktopUI(addr string, sessionToken string, dataDir string, headless bool, doneCh <-chan struct{}, onClosed func()) {
+func runDesktopUI(addr string, sessionToken string, dataDir string, headless bool, openFilePaths []string, doneCh <-chan struct{}, onClosed func()) {
 	if headless {
 		<-doneCh
 		return
@@ -189,29 +224,36 @@ func runDesktopUI(addr string, sessionToken string, dataDir string, headless boo
 		return
 	}
 
-	screenW, _, _ := procGetSystemMetrics.Call(smCxScreen)
-	screenH, _, _ := procGetSystemMetrics.Call(smCyScreen)
-	winW := int32(1380)
-	winH := int32(880)
-	if screenW > 0 && int32(screenW) < winW+80 {
-		winW = int32(screenW) - 80
+	workArea := primaryWorkArea()
+	workW := workArea.Right - workArea.Left
+	workH := workArea.Bottom - workArea.Top
+	scale := systemDPIScale()
+
+	winW := int32(float64(1380) * scale)
+	winH := int32(float64(880) * scale)
+	maxW := workW - 40
+	maxH := workH - 40
+	if maxW > 0 && winW > maxW {
+		winW = maxW
 	}
-	if screenH > 0 && int32(screenH) < winH+80 {
-		winH = int32(screenH) - 80
+	if maxH > 0 && winH > maxH {
+		winH = maxH
 	}
-	if winW < 960 {
-		winW = 960
+	minW := clampMinTrack(int32(960*scale), workW)
+	minH := clampMinTrack(int32(640*scale), workH)
+	if winW < minW {
+		winW = minW
 	}
-	if winH < 640 {
-		winH = 640
+	if winH < minH {
+		winH = minH
 	}
-	posX := (int32(screenW) - winW) / 2
-	posY := (int32(screenH) - winH) / 2
-	if posX < 0 {
-		posX = 40
+	posX := workArea.Left + (workW-winW)/2
+	posY := workArea.Top + (workH-winH)/2
+	if posX < workArea.Left {
+		posX = workArea.Left
 	}
-	if posY < 0 {
-		posY = 40
+	if posY < workArea.Top {
+		posY = workArea.Top
 	}
 
 	hwnd, _, _ := procCreateWindowExW.Call(
@@ -243,7 +285,8 @@ func runDesktopUI(addr string, sessionToken string, dataDir string, headless boo
 	if smallIcon != 0 {
 		_, _, _ = procSendMessageW.Call(hwnd, wmSetIcon, iconSmall, uintptr(smallIcon))
 	}
-	applyWindowsTitleBarTheme(hwnd)
+	initialDark := isWindowsDarkTheme()
+	applyWindowsTitleBarDark(hwnd, initialDark)
 
 	_, _, _ = procShowWindow.Call(hwnd, swShow)
 	_, _, _ = procUpdateWindow.Call(hwnd)
@@ -255,11 +298,15 @@ func runDesktopUI(addr string, sessionToken string, dataDir string, headless boo
 
 	chromium := edge.NewChromium()
 	chromium.DataPath = wvDataDir
+	chromium.SetPermission(edge.CoreWebView2PermissionKindClipboardRead, edge.CoreWebView2PermissionStateAllow)
 	chromium.SetErrorCallback(func(cbErr error) {
 		if cbErr != nil {
 			log.Printf("[WebView2] %v", cbErr)
 		}
 	})
+	chromium.MessageCallback = func(message string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2WebMessageReceivedEventArgs) {
+		handleWebViewBridgeMessage(hwnd, chromium, message)
+	}
 	activeChromium = chromium
 
 	go func() {
@@ -270,11 +317,13 @@ func runDesktopUI(addr string, sessionToken string, dataDir string, headless boo
 	}()
 
 	chromium.Embed(hwnd)
+	applyWebViewBackground(chromium, initialDark, "")
 	if settings, sErr := chromium.GetSettings(); sErr == nil && settings != nil {
 		_ = settings.PutIsStatusBarEnabled(false)
 		_ = settings.PutAreDefaultContextMenusEnabled(true)
 		_ = settings.PutAreDevToolsEnabled(true)
 	}
+	chromium.Init(buildWindowsInitScript(loadPendingLocalFiles(openFilePaths)))
 	chromium.Resize()
 	chromium.Navigate(launchURL)
 
@@ -301,8 +350,26 @@ func devdockWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		if lParam != 0 {
 			mmi := (*winMinMaxInfo)(unsafe.Pointer(lParam))
 			scale := windowDPIScale(hwnd)
-			mmi.PtMinTrackSize.X = int32(960 * scale)
-			mmi.PtMinTrackSize.Y = int32(640 * scale)
+			wa := primaryWorkArea()
+			mmi.PtMinTrackSize.X = clampMinTrack(int32(960*scale), wa.Right-wa.Left)
+			mmi.PtMinTrackSize.Y = clampMinTrack(int32(640*scale), wa.Bottom-wa.Top)
+		}
+		return 0
+	case wmDpiChanged:
+		if lParam != 0 {
+			suggested := (*winRect)(unsafe.Pointer(lParam))
+			_, _, _ = procSetWindowPos.Call(
+				hwnd,
+				0,
+				uintptr(suggested.Left),
+				uintptr(suggested.Top),
+				uintptr(suggested.Right-suggested.Left),
+				uintptr(suggested.Bottom-suggested.Top),
+				swpNoZOrder|swpNoActivate,
+			)
+			if activeChromium != nil {
+				activeChromium.Resize()
+			}
 		}
 		return 0
 	case wmSize:
@@ -337,6 +404,123 @@ func devdockWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	return ret
 }
 
+func handleWebViewBridgeMessage(hwnd uintptr, chromium *edge.Chromium, raw string) {
+	var msg winBridgeMessage
+	if err := json.Unmarshal([]byte(raw), &msg); err != nil {
+		return
+	}
+	switch msg.Action {
+	case "setTheme":
+		isDark := strings.ToLower(strings.TrimSpace(msg.Theme)) != "light"
+		applyWindowsTitleBarDark(hwnd, isDark)
+		applyWebViewBackground(chromium, isDark, msg.Preset)
+	case "openExternal":
+		u, err := url.Parse(strings.TrimSpace(msg.URL))
+		if err != nil {
+			return
+		}
+		scheme := strings.ToLower(u.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return
+		}
+		openExternalURL(u.String())
+	}
+}
+
+func applyWebViewBackground(chromium *edge.Chromium, isDark bool, preset string) {
+	if chromium == nil {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case "daylight":
+		chromium.SetBackgroundColour(236, 238, 242, 255)
+	case "graphite":
+		chromium.SetBackgroundColour(24, 25, 28, 255)
+	case "aurora":
+		chromium.SetBackgroundColour(8, 13, 22, 255)
+	default:
+		if isDark {
+			chromium.SetBackgroundColour(9, 9, 11, 255)
+		} else {
+			chromium.SetBackgroundColour(236, 238, 242, 255)
+		}
+	}
+}
+
+func loadPendingLocalFiles(paths []string) []pendingLocalFile {
+	const maxFileSize = 5 * 1024 * 1024
+	var files []pendingLocalFile
+	for _, raw := range paths {
+		p := strings.Trim(strings.TrimSpace(raw), "\"")
+		if p == "" {
+			continue
+		}
+		info, err := os.Stat(p)
+		if err != nil || info.IsDir() || info.Size() > maxFileSize {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil || !utf8.Valid(data) {
+			continue
+		}
+		files = append(files, pendingLocalFile{
+			Name:    filepath.Base(p),
+			Path:    p,
+			Content: string(data),
+		})
+	}
+	return files
+}
+
+func buildWindowsInitScript(files []pendingLocalFile) string {
+	var b strings.Builder
+	b.WriteString(`(function(){
+  try {
+    document.documentElement.dataset.devdockNative = 'windows';
+    var isExternal = function(href) {
+      if (!href) return false;
+      try {
+        var u = new URL(href, window.location.href);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+        var h = u.hostname.toLowerCase();
+        return h !== '127.0.0.1' && h !== 'localhost';
+      } catch (e) { return false; }
+    };
+    var openExt = function(href) {
+      if (window.chrome && window.chrome.webview) {
+        window.chrome.webview.postMessage(JSON.stringify({ action: 'openExternal', url: href }));
+        return true;
+      }
+      return false;
+    };
+    document.addEventListener('click', function(ev) {
+      var el = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+      if (!el) return;
+      var href = el.getAttribute('href');
+      if (isExternal(href) && openExt(new URL(href, window.location.href).href)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    }, true);
+    var origOpen = window.open;
+    window.open = function(url) {
+      if (typeof url === 'string' && isExternal(url) && openExt(new URL(url, window.location.href).href)) {
+        return null;
+      }
+      return origOpen ? origOpen.apply(window, arguments) : null;
+    };
+  } catch (e) {}
+})();`)
+	if len(files) > 0 {
+		if raw, err := json.Marshal(files); err == nil {
+			b.WriteString("\n(function(){var f=")
+			b.Write(raw)
+			b.WriteString(";window.__devdockPendingFiles=(window.__devdockPendingFiles||[]).concat(f);})();")
+		}
+	}
+	return b.String()
+}
+
 func enablePerMonitorDPI() {
 	if procSetProcessDpiAwarenessContext.Find() == nil {
 		// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == -4
@@ -351,9 +535,9 @@ func enablePerMonitorDPI() {
 	}
 }
 
-func windowDPIScale(hwnd uintptr) float64 {
-	if procGetDpiForWindow.Find() == nil && hwnd != 0 {
-		dpi, _, _ := procGetDpiForWindow.Call(hwnd)
+func systemDPIScale() float64 {
+	if procGetDpiForSystem.Find() == nil {
+		dpi, _, _ := procGetDpiForSystem.Call()
 		if dpi >= 96 {
 			return float64(dpi) / 96.0
 		}
@@ -361,19 +545,65 @@ func windowDPIScale(hwnd uintptr) float64 {
 	return 1.0
 }
 
-func applyWindowsTitleBarTheme(hwnd uintptr) {
-	if procDwmSetWindowAttribute.Find() != nil {
-		return
-	}
-	// Follow Windows AppsUseLightTheme setting when dark theme is active.
-	dark := int32(0)
-	if k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE); err == nil {
-		defer k.Close()
-		if val, _, gerr := k.GetIntegerValue("AppsUseLightTheme"); gerr == nil && val == 0 {
-			dark = 1
+func windowDPIScale(hwnd uintptr) float64 {
+	if procGetDpiForWindow.Find() == nil && hwnd != 0 {
+		dpi, _, _ := procGetDpiForWindow.Call(hwnd)
+		if dpi >= 96 {
+			return float64(dpi) / 96.0
 		}
 	}
-	_, _, _ = procDwmSetWindowAttribute.Call(hwnd, dwmwaUseImmersiveDark, uintptr(unsafe.Pointer(&dark)), unsafe.Sizeof(dark))
+	return systemDPIScale()
+}
+
+func primaryWorkArea() winRect {
+	var r winRect
+	if procSystemParametersInfoW.Find() == nil {
+		ok, _, _ := procSystemParametersInfoW.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&r)), 0)
+		if ok != 0 && r.Right > r.Left && r.Bottom > r.Top {
+			return r
+		}
+	}
+	w, _, _ := procGetSystemMetrics.Call(smCxScreen)
+	h, _, _ := procGetSystemMetrics.Call(smCyScreen)
+	return winRect{Left: 0, Top: 0, Right: int32(w), Bottom: int32(h)}
+}
+
+func clampMinTrack(desired, workSpan int32) int32 {
+	if desired < 640 {
+		desired = 640
+	}
+	if workSpan > 0 && desired > workSpan-40 {
+		clamped := workSpan - 40
+		if clamped >= 480 {
+			return clamped
+		}
+	}
+	return desired
+}
+
+func isWindowsDarkTheme() bool {
+	if k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE); err == nil {
+		defer k.Close()
+		if val, _, gerr := k.GetIntegerValue("AppsUseLightTheme"); gerr == nil {
+			return val == 0
+		}
+	}
+	return true
+}
+
+func applyWindowsTitleBarDark(hwnd uintptr, isDark bool) {
+	if hwnd == 0 || procDwmSetWindowAttribute.Find() != nil {
+		return
+	}
+	dark := int32(0)
+	if isDark {
+		dark = 1
+	}
+	hr, _, _ := procDwmSetWindowAttribute.Call(hwnd, dwmwaUseImmersiveDark, uintptr(unsafe.Pointer(&dark)), unsafe.Sizeof(dark))
+	if int32(hr) < 0 {
+		_, _, _ = procDwmSetWindowAttribute.Call(hwnd, dwmwaUseImmersiveDarkLegacy, uintptr(unsafe.Pointer(&dark)), unsafe.Sizeof(dark))
+	}
+	_, _, _ = procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpNoActivate|swpFrameChanged)
 }
 
 func createIconFromPNG(pngData []byte, w, h int32) windows.Handle {

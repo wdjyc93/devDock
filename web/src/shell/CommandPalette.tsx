@@ -15,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { Connection, Environment } from '@/types';
+import { formatShortcut } from '@/lib/platform';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { DEVTOOLS_CATALOG } from '@/modules/devtools/catalog';
 
@@ -157,7 +158,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'act-ai',
         group: '快捷操作',
-        title: '打开 AI 助手 (本机 CLI · ⌘J)',
+        title: `打开 AI 助手 (本机 CLI · ${formatShortcut('J')})`,
         subtitle: '默认 Antigravity CLI (agy)，支持生成 SQL / DSL / 排障',
         icon: 'ai',
         run: () => openAIDrawer(),

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { AIProviderId, AIProviderInfo } from '@/types';
 import { api } from '@/lib/api';
+import { IS_WINDOWS } from '@/lib/platform';
 import {
   DEFAULT_SETTINGS,
   useWorkspaceStore,
@@ -104,6 +105,8 @@ const ACCENT_PRESETS: Array<{
   { id: 'violet', label: '暮光极紫', swatch: '#8b5cf6' },
   { id: 'amber', label: '琥珀暖橙', swatch: '#f59e0b' },
 ];
+
+const AGY_WIN_INSTALL_CMD = 'irm https://antigravity.google/cli/install.ps1 | iex';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }) => {
   const {
@@ -586,14 +589,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                                 },
                               })
                             }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                void probeAI();
+                              }
+                            }}
                             placeholder={
                               p.binary_path
                                 ? `自动定位: ${p.binary_path}`
-                                : `可填入自定义 ${p.binary} 绝对路径`
+                                : IS_WINDOWS && p.id === 'agy'
+                                  ? '可填入自定义路径，默认 %LOCALAPPDATA%\\agy\\bin\\agy.exe'
+                                  : `可填入自定义 ${p.binary} 绝对路径或所在目录`
                             }
                             className="h-6 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 font-mono-code text-[10.5px] text-[var(--text-secondary)] outline-none focus:border-[var(--accent)]"
                           />
                         </div>
+                        {IS_WINDOWS && p.id === 'agy' && !p.available && (
+                          <div className="flex items-center justify-between gap-2 rounded bg-[var(--bg-panel)]/80 px-2 py-1 text-[10px] text-[var(--text-muted)]">
+                            <span className="truncate">
+                              Windows 桌面端不含独立 CLI，PowerShell 安装：
+                              <code className="ml-1 font-mono-code text-[var(--text-secondary)]">
+                                {AGY_WIN_INSTALL_CMD}
+                              </code>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(AGY_WIN_INSTALL_CMD).then(
+                                  () => pushToast({ kind: 'success', title: '已复制 agy 安装命令' }),
+                                  () => pushToast({ kind: 'error', title: '复制失败' })
+                                );
+                              }}
+                              className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                              <Copy className="h-2.5 w-2.5" />
+                              复制命令
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import Editor from '@monaco-editor/react';
 import { DEVDOCK_MONACO_BASE_OPTIONS, getDevDockMonacoTheme } from '@/lib/monaco';
+import { formatShortcut } from '@/lib/platform';
 import {
   ArrowUp,
   ChevronRight,
@@ -291,12 +292,14 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
     termRef.current = term;
     fitAddonRef.current = fitAddon;
 
-    // Support macOS Cmd+C / Cmd+V nicely inside xterm
+    // Support macOS Cmd+C/V and Windows/Linux Ctrl+C/V & Ctrl+Shift+C/V nicely inside xterm
     term.attachCustomKeyEventHandler((ev) => {
       if ((ev.metaKey || ev.ctrlKey) && ev.type === 'keydown') {
         const k = ev.key.toLowerCase();
-        if (k === 'c' && term.hasSelection()) {
-          navigator.clipboard?.writeText(term.getSelection()).catch(() => {});
+        if (k === 'c' && (term.hasSelection() || ev.shiftKey)) {
+          if (term.hasSelection()) {
+            navigator.clipboard?.writeText(term.getSelection()).catch(() => {});
+          }
           return false;
         }
         if (k === 'v') {
@@ -1085,7 +1088,7 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
                     className="inline-flex h-6 items-center gap-1 rounded bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer"
                   >
                     <Save className="h-3 w-3" />
-                    <span>{activeRemoteFile.saving ? '保存中...' : '保存 (⌘S)'}</span>
+                    <span>{activeRemoteFile.saving ? '保存中...' : `保存 (${formatShortcut('S')})`}</span>
                   </button>
                   <button
                     type="button"

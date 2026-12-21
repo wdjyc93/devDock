@@ -1,8 +1,12 @@
 package ai
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 func TestOrderedSpecsPriorityAgyFirst(t *testing.T) {
@@ -77,5 +81,77 @@ func TestBuildPromptAndInvocation(t *testing.T) {
 	winExts := candidateExtensionsForOS("windows")
 	if len(winExts) != 3 || winExts[0] != ".exe" || winExts[1] != ".cmd" {
 		t.Fatalf("expected windows candidate extensions without extensionless shim, got %v", winExts)
+	}
+}
+
+func TestResolveBinaryWindowsCustomPath(t *testing.T) {
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "agy", "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agyExe := filepath.Join(binDir, "agy.exe")
+	if err := os.WriteFile(agyExe, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Quoted full path (e.g. Windows Explorer "Copy as path")
+	if got := resolveBinaryInDirs("agy", `"`+agyExe+`"`, "windows", nil); got != agyExe {
+		t.Fatalf("expected quoted path to resolve to %q, got %q", agyExe, got)
+	}
+	// Directory path instead of binary path
+	if got := resolveBinaryInDirs("agy", binDir, "windows", nil); got != agyExe {
+		t.Fatalf("expected dir path to resolve to %q, got %q", agyExe, got)
+	}
+	// Extensionless path
+	if got := resolveBinaryInDirs("agy", filepath.Join(binDir, "agy"), "windows", nil); got != agyExe {
+		t.Fatalf("expected extensionless path to resolve to %q, got %q", agyExe, got)
+	}
+	// Environment variable expansion (%VAR%)
+	t.Setenv("DEVDOCK_TEST_AGY_DIR", binDir)
+	if got := resolveBinaryInDirs("agy", filepath.Join("%DEVDOCK_TEST_AGY_DIR%", "agy.exe"), "windows", nil); got != agyExe {
+		t.Fatalf("expected env var path to resolve to %q, got %q", agyExe, got)
+	}
+	// Auto-discovery from search dirs
+	if got := resolveBinaryInDirs("agy", "", "windows", []string{binDir}); got != agyExe {
+		t.Fatalf("expected dir search to resolve to %q, got %q", agyExe, got)
+	}
+}
+
+func TestExtractNodeScriptFromCmdShim(t *testing.T) {
+	npmShim := "@ECHO off\r\nGOTO start\r\n:start\r\n\"%_prog%\"  \"%dp0%\\node_modules\\@google\\gemini-cli\\dist\\index.js\" %*\r\n"
+	got := extractNodeScriptFromCmdShim(`C:\Users\demo\AppData\Roaming\npm`, npmShim)
+	want := filepath.Clean(filepath.Join(`C:\Users\demo\AppData\Roaming\npm`, "node_modules", "@google", "gemini-cli", "dist", "index.js"))
+	if got != want {
+		t.Fatalf("npm shim parse mismatch: got %q want %q", got, want)
+	}
+
+	pnpmShim := "@echo off\r\nnode \"%~dp0\\global\\5\\node_modules\\@openai\\codex\\bin\\codex.mjs\" %*\r\n"
+	got2 := extractNodeScriptFromCmdShim(`C:\Users\demo\AppData\Local\pnpm`, pnpmShim)
+	want2 := filepath.Clean(filepath.Join(`C:\Users\demo\AppData\Local\pnpm`, "global", "5", "node_modules", "@openai", "codex", "bin", "codex.mjs"))
+	if got2 != want2 {
+		t.Fatalf("pnpm shim parse mismatch: got %q want %q", got2, want2)
+	}
+
+	if nonNode := extractNodeScriptFromCmdShim(`C:\bin`, "@echo off\r\nfoo.exe %*\r\n"); nonNode != "" {
+		t.Fatalf("expected empty result for non-node bat, got %q", nonNode)
+	}
+}
+
+func TestCapPromptForWindowsArg(t *testing.T) {
+	short := "SELECT * FROM users;"
+	if got := capPromptForWindowsArg(short, 28000); got != short {
+		t.Fatalf("expected short prompt unchanged, got %q", got)
+	}
+	huge := "当前请求：查订单\n" + strings.Repeat("中文上下文测试数据", 5000)
+	capped := capPromptForWindowsArg(huge, 4000)
+	if !utf8.ValidString(capped) {
+		t.Fatalf("capped prompt must remain valid UTF-8")
+	}
+	if !strings.HasPrefix(capped, "当前请求：查订单") {
+		t.Fatalf("capped prompt must keep user question prefix")
+	}
+	if units := len(utf16.Encode([]rune(capped))); units > 4000 {
+		t.Fatalf("expected <= 4000 UTF-16 units, got %d", units)
 	}
 }
