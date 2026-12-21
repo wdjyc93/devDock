@@ -1,12 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  Braces,
-  Clock,
   Copy,
   Database,
-  FileDiff,
-  KeyRound,
   Pencil,
   Plus,
   Search,
@@ -40,13 +36,6 @@ function readSavedSidebarWidth(): number {
   return DEFAULT_SIDEBAR_WIDTH;
 }
 
-const QUICK_TOOLS = [
-  { id: 'json', label: 'JSON 格式化 / 转类型', icon: Braces },
-  { id: 'jwt', label: 'JWT 令牌解码', icon: KeyRound },
-  { id: 'timestamp', label: '时间戳转换', icon: Clock },
-  { id: 'diff', label: '文本 Diff 对比', icon: FileDiff },
-];
-
 export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
   connections,
   tunnels,
@@ -65,7 +54,6 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
     openTab,
     openNewConnectionModal,
     openCloneConnectionModal,
-    sendToDevTool,
     pushToast,
     confirmAction,
   } = useWorkspaceStore();
@@ -427,29 +415,6 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
               {showOther && renderGroup('其他连接', otherConns, 'other')}
             </>
           )}
-      </div>
-
-      {/* Pinned quick devtools */}
-      <div className="border-t border-[var(--border-subtle)] p-2">
-        <div className="mb-1 flex items-center justify-between px-2 text-[11px] font-medium text-[var(--text-muted)]">
-          <span>快捷小工具</span>
-        </div>
-        <div className="space-y-0.5">
-          {QUICK_TOOLS.map((tool) => {
-            const Icon = tool.icon;
-            return (
-              <button
-                key={tool.id}
-                type="button"
-                onClick={() => sendToDevTool(tool.id, '', false)}
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
-              >
-                <Icon className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
-                <span className="truncate">{tool.label}</span>
-              </button>
-            );
-          })}
-        </div>
       </div>
 
       {/* Right-edge horizontal resize handle */}
