@@ -37,6 +37,8 @@ var (
 	procCreateWindowExW               = winUser32.NewProc("CreateWindowExW")
 	procShowWindow                    = winUser32.NewProc("ShowWindow")
 	procUpdateWindow                  = winUser32.NewProc("UpdateWindow")
+	procSetForegroundWindow           = winUser32.NewProc("SetForegroundWindow")
+	procBringWindowToTop              = winUser32.NewProc("BringWindowToTop")
 	procDestroyWindow                 = winUser32.NewProc("DestroyWindow")
 	procDefWindowProcW                = winUser32.NewProc("DefWindowProcW")
 	procGetMessageW                   = winUser32.NewProc("GetMessageW")
@@ -245,6 +247,8 @@ func runDesktopUI(addr string, sessionToken string, dataDir string, headless boo
 
 	_, _, _ = procShowWindow.Call(hwnd, swShow)
 	_, _, _ = procUpdateWindow.Call(hwnd)
+	_, _, _ = procBringWindowToTop.Call(hwnd)
+	_, _, _ = procSetForegroundWindow.Call(hwnd)
 
 	wvDataDir := filepath.Join(dataDir, "webview2")
 	_ = os.MkdirAll(wvDataDir, 0o700)

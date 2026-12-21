@@ -700,13 +700,28 @@ $tmpDir = %s
 Start-Transcript -Path $log -Append | Out-Null
 Write-Output "=== DevDock Windows update started $(Get-Date) ==="
 
-for ($i = 0; $i -lt 30; $i++) {
+for ($i = 0; $i -lt 40; $i++) {
   if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }
-  Start-Sleep -Milliseconds 500
+  Start-Sleep -Milliseconds 300
 }
 
-Copy-Item -Path $src -Destination $dst -Force
-Start-Process -FilePath $dst
+$copied = $false
+for ($j = 0; $j -lt 15; $j++) {
+  try {
+    Copy-Item -Path $src -Destination $dst -Force
+    $copied = $true
+    break
+  } catch {
+    Write-Output "Copy attempt $($j + 1) waiting for file unlock: $($_.Exception.Message)"
+    Start-Sleep -Milliseconds 400
+  }
+}
+if (-not $copied) {
+  throw "无法覆盖目标文件 $dst，请手动用 $src 替换后双击启动。"
+}
+
+$workDir = Split-Path -Parent $dst
+Start-Process -FilePath $dst -WorkingDirectory $workDir -WindowStyle Normal
 Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 Stop-Transcript | Out-Null
 `,
