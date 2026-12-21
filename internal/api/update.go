@@ -604,8 +604,23 @@ func launchMacUpdater(tmpDir, dmgPath, targetApp, logPath string) error {
 	mountPoint := filepath.Join(tmpDir, "mnt")
 	scriptPath := filepath.Join(tmpDir, "apply-update.sh")
 
-	script := fmt.Sprintf(`#!/usr/bin/env bash
+	script := buildMacUpdateScript(logPath, dmgPath, mountPoint, targetApp, tmpDir, parentPID, backendPID)
+	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+		return err
+	}
+
+	cmd := exec.Command("bash", scriptPath)
+	detachUpdaterProcess(cmd)
+	cmd.Stdin = nil
+	cmd.Stdout = nil
+	cmd.Stderr = nil
+	return cmd.Start()
+}
+
+func buildMacUpdateScript(logPath, dmgPath, mountPoint, targetApp, tmpDir string, parentPID, backendPID int) string {
+	return fmt.Sprintf(`#!/usr/bin/env bash
 set -euo pipefail
+trap '' HUP TERM
 
 LOG=%s
 DMG=%s
@@ -641,6 +656,7 @@ done
 kill -9 "$PARENT_PID" 2>/dev/null || true
 kill -9 "$BACKEND_PID" 2>/dev/null || true
 
+echo "Stopped old process, mounting DMG..."
 mkdir -p "$MNT"
 hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG"
 
@@ -679,16 +695,6 @@ rm -rf "$TMPDIR" || true
 		parentPID,
 		backendPID,
 	)
-
-	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
-		return err
-	}
-
-	cmd := exec.Command("nohup", "bash", scriptPath)
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	return cmd.Start()
 }
 
 func buildWindowsUpdateScript(logPath, newExePath, targetExe, tmpDir string, pid int) string {

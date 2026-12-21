@@ -75,3 +75,21 @@ func TestBuildWindowsUpdateScript(t *testing.T) {
 		t.Fatalf("expected safe backup/retry replacement in script: %s", script)
 	}
 }
+
+func TestBuildMacUpdateScript(t *testing.T) {
+	script := buildMacUpdateScript(
+		"/Users/test/.devdock/update.log",
+		"/tmp/DevDock.dmg",
+		"/tmp/mnt",
+		"/Applications/DevDock.app",
+		"/tmp/upd",
+		100,
+		200,
+	)
+	if !strings.Contains(script, "trap '' HUP TERM") {
+		t.Fatalf("expected HUP/TERM signal trap in mac updater script: %s", script)
+	}
+	if !strings.Contains(script, "PARENT_PID=100") || !strings.Contains(script, "BACKEND_PID=200") {
+		t.Fatalf("missing PIDs in mac updater script: %s", script)
+	}
+}

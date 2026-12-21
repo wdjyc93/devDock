@@ -743,18 +743,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                     </div>
                   </div>
                 )}
-
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  开源仓库：
-                  <a
-                    href="https://github.com/wdjyc93/devDock"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="ml-1 text-[var(--accent)] hover:underline"
-                  >
-                    https://github.com/wdjyc93/devDock
-                  </a>
-                </div>
               </div>
             )}
           </div>
@@ -769,13 +757,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
           >
             <RotateCcw className="h-3.5 w-3.5" />
             恢复默认
-          </button>
-          <button
-            type="button"
-            onClick={closeSettingsModal}
-            className="h-8 rounded-md bg-[var(--accent)] px-4 text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
-          >
-            完成
           </button>
         </div>
       </div>
