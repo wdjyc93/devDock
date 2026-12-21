@@ -83,7 +83,7 @@ function renderInlineMarkdown(line: string): React.ReactNode[] {
       parts.push(
         <code
           key={keyIdx++}
-          className={`mx-0.5 inline-block rounded border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-1.5 py-px font-mono-code text-[11px] text-[var(--accent)] ${
+          className={`mx-0.5 inline-block rounded bg-[var(--bg-hover)]/85 px-1.5 py-px font-mono-code text-[11px] text-[var(--text-primary)] ${
             code.length <= 28 ? 'whitespace-nowrap' : 'break-all'
           }`}
         >
@@ -552,29 +552,15 @@ export const AIDrawer: React.FC = () => {
         }`}
       />
 
-      {/* Top Header */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3">
+      {/* Top Header (clean title without inline dropdown crowding) */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3">
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
             <Sparkles className="h-3.5 w-3.5" />
           </div>
-          <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+          <span className="text-xs font-semibold text-[var(--text-primary)] whitespace-nowrap">
             AI 助手
           </span>
-          <select
-            aria-label="切换本机 AI CLI"
-            value={settings.aiProvider}
-            onChange={(e) => updateSettings({ aiProvider: e.target.value as AIProviderId })}
-            title={`当前引擎：${activeProviderLabel}`}
-            className="h-6 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 font-mono-code text-[10.5px] text-[var(--text-secondary)] outline-none hover:border-[var(--border-strong)] cursor-pointer"
-          >
-            <option value="auto">自动 (agy 优先)</option>
-            <option value="agy">agy (Antigravity)</option>
-            <option value="claude">claude</option>
-            <option value="codex">codex</option>
-            <option value="gemini">gemini</option>
-            <option value="ollama">ollama</option>
-          </select>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -619,7 +605,7 @@ export const AIDrawer: React.FC = () => {
 
       {/* Compact Context + Scope + Memory Strip */}
       {aiContext && (
-        <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-3 py-2 space-y-1.5 text-[11px]">
+        <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/55 px-3 py-1.5 space-y-1 text-[11px]">
           <div className="flex items-center justify-between gap-2">
             <label className="flex items-center gap-1.5 min-w-0 cursor-pointer select-none">
               <input
@@ -966,12 +952,30 @@ export const AIDrawer: React.FC = () => {
             placeholder="提问表结构定位、SQL / DSL 编写或报错排查..."
             className="w-full resize-none bg-transparent text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
-          <div className="mt-1.5 flex items-center justify-between">
-            <span className="font-mono-code text-[10px] text-[var(--text-muted)] truncate">
-              {lastMeta
-                ? `${lastMeta.provider} ${lastMeta.version || ''}`
-                : 'Enter 发送 · Shift+Enter 换行'}
-            </span>
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <select
+                aria-label="切换本机 AI CLI"
+                value={settings.aiProvider}
+                onChange={(e) => updateSettings({ aiProvider: e.target.value as AIProviderId })}
+                title={`当前引擎：${activeProviderLabel}`}
+                className="h-6 max-w-44 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 font-mono-code text-[10.5px] text-[var(--text-secondary)] outline-none hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+              >
+                <option value="auto">
+                  {lastMeta ? `自动 · ${lastMeta.provider}` : '自动 (agy 优先)'}
+                </option>
+                <option value="agy">agy (Antigravity)</option>
+                <option value="claude">claude</option>
+                <option value="codex">codex</option>
+                <option value="gemini">gemini</option>
+                <option value="ollama">ollama</option>
+              </select>
+              {lastMeta?.version && (
+                <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums truncate">
+                  {lastMeta.version}
+                </span>
+              )}
+            </div>
             {streaming ? (
               <button
                 type="button"

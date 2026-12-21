@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"devdock/internal/ai"
@@ -16,20 +17,24 @@ import (
 	sshdriver "devdock/internal/drivers/ssh"
 	sqldriver "devdock/internal/drivers/sql"
 	"devdock/internal/guard"
+	"devdock/internal/jumpserver"
 	"devdock/internal/storage"
 	"devdock/internal/tunnel"
 )
 
 type Server struct {
-	cfg     config.Config
-	store   *storage.Store
-	tunnels *tunnel.Pool
-	sqlMgr  *sqldriver.Manager
-	redis   *redisdriver.Manager
-	sshMgr  *sshdriver.Manager
-	esMgr   *esdriver.Manager
-	aiSvc   *ai.Service
-	uiFS    fs.FS
+	cfg          config.Config
+	store        *storage.Store
+	tunnels      *tunnel.Pool
+	sqlMgr       *sqldriver.Manager
+	redis        *redisdriver.Manager
+	sshMgr       *sshdriver.Manager
+	esMgr        *esdriver.Manager
+	aiSvc        *ai.Service
+	uiFS         fs.FS
+	jmsMu        sync.Mutex
+	jmsClient    *jumpserver.Client
+	jmsClientSig string
 }
 
 func NewServer(cfg config.Config, store *storage.Store, tunnels *tunnel.Pool, sqlMgr *sqldriver.Manager, redisMgr *redisdriver.Manager, sshMgr *sshdriver.Manager, esMgr *esdriver.Manager, aiSvc *ai.Service, uiFS fs.FS) *Server {
@@ -94,6 +99,15 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("DELETE /api/v1/connections/{id}", s.handleDeleteConnection)
 	apiMux.HandleFunc("POST /api/v1/connections/{id}/test", s.handleTestSavedConnection)
 	apiMux.HandleFunc("POST /api/v1/connections/test", s.handleTestRawConnection)
+	apiMux.HandleFunc("POST /api/v1/connections/parse", s.handleParseConnectionText)
+
+	// JumpServer integration
+	apiMux.HandleFunc("GET /api/v1/integrations/jumpserver", s.handleJumpServerGetConfig)
+	apiMux.HandleFunc("PUT /api/v1/integrations/jumpserver", s.handleJumpServerSaveConfig)
+	apiMux.HandleFunc("POST /api/v1/integrations/jumpserver/test", s.handleJumpServerTest)
+	apiMux.HandleFunc("GET /api/v1/integrations/jumpserver/assets", s.handleJumpServerListAssets)
+	apiMux.HandleFunc("POST /api/v1/integrations/jumpserver/import", s.handleJumpServerImport)
+	apiMux.HandleFunc("POST /api/v1/integrations/jumpserver/connections/{id}/refresh", s.handleJumpServerRefreshConnection)
 
 	// SQL Driver endpoints
 	apiMux.HandleFunc("GET /api/v1/sql/{id}/databases", s.handleSQLDatabases)

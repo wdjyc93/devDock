@@ -5,17 +5,20 @@ import {
   Code2,
   Copy,
   Info,
-  Moon,
   Palette,
   RefreshCw,
   RotateCcw,
   Sparkles,
-  Sun,
   X,
 } from 'lucide-react';
 import type { AIProviderId, AIProviderInfo } from '@/types';
 import { api } from '@/lib/api';
-import { DEFAULT_SETTINGS, useWorkspaceStore } from '@/stores/workspace';
+import {
+  DEFAULT_SETTINGS,
+  useWorkspaceStore,
+  type AccentPresetId,
+  type ThemePresetId,
+} from '@/stores/workspace';
 
 interface SettingsModalProps {
   dataDir?: string;
@@ -47,6 +50,59 @@ const FONT_PRESETS = [
     label: '系统等宽',
     value: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
   },
+];
+
+const THEME_PRESETS: Array<{
+  id: ThemePresetId;
+  name: string;
+  desc: string;
+  canvas: string;
+  panel: string;
+  border: string;
+}> = [
+  {
+    id: 'obsidian',
+    name: '曜石暗夜',
+    desc: '纯正深炭黑 · 高对比',
+    canvas: '#09090b',
+    panel: '#131317',
+    border: '#2e2e38',
+  },
+  {
+    id: 'daylight',
+    name: '云白极简',
+    desc: '温润象牙白 · 通透清爽',
+    canvas: '#eceef2',
+    panel: '#ffffff',
+    border: '#d6dbe5',
+  },
+  {
+    id: 'graphite',
+    name: '石墨暖灰',
+    desc: '护眼低蓝光 · 久写不累',
+    canvas: '#18191c',
+    panel: '#23252a',
+    border: '#3a3e48',
+  },
+  {
+    id: 'aurora',
+    name: '极光深海',
+    desc: '微冷深邃蓝调工作台',
+    canvas: '#080d16',
+    panel: '#101929',
+    border: '#263754',
+  },
+];
+
+const ACCENT_PRESETS: Array<{
+  id: AccentPresetId;
+  label: string;
+  swatch: string;
+}> = [
+  { id: 'blue', label: '经典钴蓝', swatch: '#3b82f6' },
+  { id: 'emerald', label: '极客翡翠', swatch: '#10b981' },
+  { id: 'violet', label: '暮光极紫', swatch: '#8b5cf6' },
+  { id: 'amber', label: '琥珀暖橙', swatch: '#f59e0b' },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }) => {
@@ -118,8 +174,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="flex h-[520px] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
+      <div className="devdock-glass devdock-pop flex h-[540px] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3 shrink-0">
           <h2 className="text-sm font-semibold text-[var(--text-primary)]">偏好设置</h2>
@@ -161,37 +217,76 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
           <div className="flex-1 overflow-y-auto p-5 text-xs">
             {activeTab === 'appearance' && (
               <div className="space-y-6">
-                {/* Theme */}
+                {/* Theme Presets */}
                 <div>
-                  <div className="mb-1 text-xs font-medium text-[var(--text-primary)]">主题模式</div>
+                  <div className="mb-1 text-xs font-medium text-[var(--text-primary)]">主题皮肤</div>
                   <div className="mb-2.5 text-[11px] text-[var(--text-muted)]">
-                    立即切换界面与代码编辑器配色，并自动记忆。
+                    实时联动界面配色、代码编辑器与原生窗口外观。
                   </div>
                   <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => updateSettings({ theme: 'dark' })}
-                      className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs transition-colors cursor-pointer ${
-                        settings.theme === 'dark'
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                      }`}
-                    >
-                      <Moon className="h-3.5 w-3.5" />
-                      深色模式
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateSettings({ theme: 'light' })}
-                      className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs transition-colors cursor-pointer ${
-                        settings.theme === 'light'
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                      }`}
-                    >
-                      <Sun className="h-3.5 w-3.5" />
-                      浅色模式
-                    </button>
+                    {THEME_PRESETS.map((tp) => {
+                      const active = settings.themePreset === tp.id;
+                      return (
+                        <button
+                          key={tp.id}
+                          type="button"
+                          onClick={() => updateSettings({ themePreset: tp.id })}
+                          className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-all cursor-pointer ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+                          }`}
+                        >
+                          <div
+                            className="flex h-8 w-10 shrink-0 overflow-hidden rounded-md border"
+                            style={{ backgroundColor: tp.canvas, borderColor: tp.border }}
+                          >
+                            <div className="w-3 h-full opacity-80" style={{ backgroundColor: tp.canvas }} />
+                            <div className="flex-1 h-full" style={{ backgroundColor: tp.panel }} />
+                          </div>
+                          <div className="min-w-0">
+                            <div
+                              className={`text-xs font-medium ${
+                                active ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {tp.name}
+                            </div>
+                            <div className="text-[10.5px] text-[var(--text-muted)] truncate">
+                              {tp.desc}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Accent Color */}
+                <div>
+                  <div className="mb-1 text-xs font-medium text-[var(--text-primary)]">强调色</div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {ACCENT_PRESETS.map((ap) => {
+                      const active = settings.accentPreset === ap.id;
+                      return (
+                        <button
+                          key={ap.id}
+                          type="button"
+                          onClick={() => updateSettings({ accentPreset: ap.id })}
+                          className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] transition-all cursor-pointer ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--text-primary)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                          }`}
+                        >
+                          <span
+                            className="h-2.5 w-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: ap.swatch }}
+                          />
+                          <span>{ap.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -291,6 +386,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                     SELECT id, name FROM users WHERE status = 1 LIMIT 100;
                   </div>
                 </div>
+
+                {/* Auto collapse outer resource sidebar inside workspaces */}
+                <label className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      进入连接工作区时自动收起左侧资源栏
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      打开 SQL / Redis / ES / SSH 页签时释放约 250px 编辑宽度，回到连接中心自动展开（仍可随时点击左上角按钮切换）。
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.autoCollapseSidebarInWorkspace}
+                    onChange={(e) =>
+                      updateSettings({ autoCollapseSidebarInWorkspace: e.target.checked })
+                    }
+                    className="h-4 w-4 accent-[var(--accent)] cursor-pointer shrink-0"
+                  />
+                </label>
               </div>
             )}
 
@@ -353,6 +468,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                     checked={settings.sqlWordWrap}
                     onChange={(e) => updateSettings({ sqlWordWrap: e.target.checked })}
                     className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      隐藏系统自带库
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      默认过滤 <span className="font-mono-code">information_schema</span>、<span className="font-mono-code">mysql</span>、<span className="font-mono-code">performance_schema</span>、<span className="font-mono-code">sys</span>、<span className="font-mono-code">__internal_schema</span> 等系统内置库（可在库表树右上角点击 <span className="font-mono-code">sys</span> 临时显示）。
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.sqlHideSystemDatabases}
+                    onChange={(e) => updateSettings({ sqlHideSystemDatabases: e.target.checked })}
+                    className="h-4 w-4 accent-[var(--accent)] cursor-pointer shrink-0"
                   />
                 </label>
               </div>

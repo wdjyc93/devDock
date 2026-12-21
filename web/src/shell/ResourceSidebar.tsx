@@ -3,7 +3,6 @@ import {
   Activity,
   Braces,
   Clock,
-  Columns2,
   Copy,
   Database,
   FileDiff,
@@ -433,7 +432,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
       {/* Pinned quick devtools */}
       <div className="border-t border-[var(--border-subtle)] p-2">
         <div className="mb-1 flex items-center justify-between px-2 text-[11px] font-medium text-[var(--text-muted)]">
-          <span>快捷小工具（点击右侧分屏）</span>
+          <span>快捷小工具</span>
         </div>
         <div className="space-y-0.5">
           {QUICK_TOOLS.map((tool) => {
@@ -442,7 +441,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
               <button
                 key={tool.id}
                 type="button"
-                onClick={() => sendToDevTool(tool.id, '', true)}
+                onClick={() => sendToDevTool(tool.id, '', false)}
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
               >
                 <Icon className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
@@ -482,17 +481,6 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
           >
             <Database className="h-3.5 w-3.5 text-[var(--accent)]" />
             <span>打开工作区</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              openConnection(ctxMenu.conn, true);
-              setCtxMenu(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            <Columns2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-            <span>右侧分屏打开</span>
           </button>
           <button
             type="button"

@@ -162,14 +162,12 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
-          {dataDir && (
-            <span className="hidden lg:inline truncate max-w-64 font-mono-code text-[10px]">
-              Vault: {dataDir}
-            </span>
-          )}
-          <span className="hidden sm:inline-flex items-center gap-1">
+          <span
+            title={dataDir ? `Vault 数据目录：${dataDir}` : undefined}
+            className="hidden sm:inline-flex items-center gap-1 text-[var(--text-muted)]"
+          >
             <Terminal className="h-3 w-3" strokeWidth={1.75} />
-            ⌘K 命令面板 · ⌘Enter 执行查询
+            ⌘K 命令面板 · ⌘Enter 执行 · ⌘J AI 助手
           </span>
 
           {updateInfo?.has_update ? (
@@ -196,7 +194,11 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               disabled={checking}
               onClick={handleManualCheck}
               className="inline-flex items-center gap-1 font-mono-code text-[10px] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-60"
-              title="点击检查 GitHub Releases 更新"
+              title={
+                dataDir
+                  ? `点击检查 GitHub Releases 更新\n数据目录：${dataDir}`
+                  : '点击检查 GitHub Releases 更新'
+              }
             >
               {checking && <RefreshCw className="h-2.5 w-2.5 animate-spin" />}
               <span>{displayVersion}</span>
@@ -207,8 +209,8 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
       {/* Update Dialog */}
       {modalOpen && updateInfo && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
+          <div className="devdock-glass devdock-pop w-full max-w-md overflow-hidden rounded-xl border border-[var(--border-strong)] shadow-2xl">
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
               <div className="flex items-center gap-2">
                 {updateInfo.has_update ? (

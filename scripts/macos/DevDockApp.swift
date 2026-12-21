@@ -1,7 +1,7 @@
 import Cocoa
 import WebKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private var window: NSWindow!
     private var webView: WKWebView!
     private var serverProcess: Process?
@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var pendingOpenURLs: [URL] = []
     private var sigtermSource: DispatchSourceSignal?
     private var sigintSource: DispatchSourceSignal?
+    private let themeDefaultsKey = "DevDockPreferredTheme"
+    private let themePresetDefaultsKey = "DevDockPreferredThemePreset"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupSignalHandlers()
@@ -147,39 +149,150 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         config.defaultWebpagePreferences.allowsContentJavaScript = true
 
+        // Mark native macOS integrated titlebar before React mounts to avoid layout flash
+        let platformScript = WKUserScript(
+            source: """
+            window.__DEVDOCK_MACOS_NATIVE__ = true;
+            document.documentElement.dataset.devdockNative = 'macos';
+            """,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(platformScript)
+        config.userContentController.add(self, name: "devdockWindow")
+
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
 
-        let bgColor = NSColor(srgbRed: 12.0/255.0, green: 15.0/255.0, blue: 20.0/255.0, alpha: 1.0)
+        let savedTheme = UserDefaults.standard.string(forKey: themeDefaultsKey) ?? "dark"
+        let savedPreset = UserDefaults.standard.string(forKey: themePresetDefaultsKey) ?? (savedTheme == "light" ? "daylight" : "obsidian")
+        let isLight = savedTheme == "light" || savedPreset == "daylight"
+
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1380, height: 860),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "DevDock"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = false
+        let toolbar = NSToolbar(identifier: "DevDockUnifiedToolbar")
+        window.toolbar = toolbar
+        if #available(macOS 11.0, *) {
+            window.toolbarStyle = .unifiedCompact
+            window.titlebarSeparatorStyle = .none
+        }
         window.minSize = NSSize(width: 960, height: 640)
-        window.backgroundColor = bgColor
-        window.appearance = NSAppearance(named: .darkAqua)
+        applyWindowTheme(isLight ? "light" : "dark", preset: savedPreset)
+        window.delegate = self
         window.contentView = webView
         window.center()
         window.setFrameAutosaveName("DevDockMainWindow")
         window.makeKeyAndOrderFront(nil)
 
-        // Show clean loading screen immediately to avoid white flash
+        // Show clean branded loading screen matching the last selected theme
+        let splashBg: String
+        let splashCard: String
+        let splashText: String
+        let splashBorder: String
+        switch savedPreset {
+        case "daylight":
+            splashBg = "#eceef2"; splashCard = "#ffffff"; splashText = "#475569"; splashBorder = "#e2e5ec"
+        case "graphite":
+            splashBg = "#1e2024"; splashCard = "#23252a"; splashText = "#adb3be"; splashBorder = "#2e3138"
+        case "aurora":
+            splashBg = "#0c1320"; splashCard = "#101929"; splashText = "#95a8c4"; splashBorder = "#1b283f"
+        default:
+            splashBg = "#0e0e11"; splashCard = "#131317"; splashText = "#a1a1aa"; splashBorder = "#22222a"
+        }
         let loadingHTML = """
         <!doctype html>
         <html>
         <head><meta charset="utf-8"><style>
           body { margin:0; height:100vh; display:flex; align-items:center; justify-content:center;
-                 background:#0c0f14; color:#9aa4b2; font-family:-apple-system,BlinkMacSystemFont,sans-serif; font-size:13px; }
+                 background:\(splashBg); color:\(splashText); font-family:-apple-system,BlinkMacSystemFont,sans-serif; font-size:13px; }
+          .wrap { display:flex; flex-direction:column; align-items:center; gap:12px; }
+          .logo { width:44px; height:44px; border-radius:12px; background:linear-gradient(135deg,#3b82f6,#1d4ed8);
+                  display:flex; align-items:center; justify-content:center; box-shadow:0 8px 24px rgba(37,99,235,0.28);
+                  animation:pulse 1.8s ease-in-out infinite; }
+          .label { padding:4px 10px; border-radius:999px; background:\(splashCard); border:1px solid \(splashBorder); font-size:12px; }
+          @keyframes pulse { 0%,100% { transform:scale(1); opacity:1; } 50% { transform:scale(0.95); opacity:0.86; } }
         </style></head>
-        <body>正在启动 DevDock...</body>
+        <body>
+          <div class="wrap">
+            <div class="logo">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                <polyline points="2 17 12 22 22 17"></polyline>
+                <polyline points="2 12 12 17 22 12"></polyline>
+              </svg>
+            </div>
+            <div class="label">正在启动 DevDock...</div>
+          </div>
+        </body>
         </html>
         """
         webView.loadHTMLString(loadingHTML, baseURL: nil)
+    }
+
+    private func applyWindowTheme(_ theme: String, preset: String? = nil) {
+        let resolvedPreset = preset ?? (theme == "light" ? "daylight" : "obsidian")
+        let isLight = resolvedPreset == "daylight" || theme == "light"
+        UserDefaults.standard.set(isLight ? "light" : "dark", forKey: themeDefaultsKey)
+        UserDefaults.standard.set(resolvedPreset, forKey: themePresetDefaultsKey)
+        window.appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
+        switch resolvedPreset {
+        case "daylight":
+            window.backgroundColor = NSColor(srgbRed: 236.0/255.0, green: 238.0/255.0, blue: 242.0/255.0, alpha: 1.0)
+        case "graphite":
+            window.backgroundColor = NSColor(srgbRed: 30.0/255.0, green: 32.0/255.0, blue: 36.0/255.0, alpha: 1.0)
+        case "aurora":
+            window.backgroundColor = NSColor(srgbRed: 12.0/255.0, green: 19.0/255.0, blue: 32.0/255.0, alpha: 1.0)
+        default:
+            window.backgroundColor = NSColor(srgbRed: 14.0/255.0, green: 14.0/255.0, blue: 17.0/255.0, alpha: 1.0)
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "devdockWindow",
+              let body = message.body as? [String: Any],
+              let action = body["action"] as? String else {
+            return
+        }
+        switch action {
+        case "drag":
+            if let evt = NSApp.currentEvent, evt.type == .leftMouseDown || evt.type == .leftMouseDragged {
+                window.performDrag(with: evt)
+            } else if (NSEvent.pressedMouseButtons & 1) != 0 {
+                let pt = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+                if let synthetic = NSEvent.mouseEvent(
+                    with: .leftMouseDown,
+                    location: pt,
+                    modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    eventNumber: 0,
+                    clickCount: 1,
+                    pressure: 1.0
+                ) {
+                    window.performDrag(with: synthetic)
+                }
+            }
+        case "toggleMaximize":
+            window.zoom(nil)
+        case "setTheme":
+            if let theme = body["theme"] as? String {
+                let preset = body["preset"] as? String
+                applyWindowTheme(theme, preset: preset)
+            }
+        default:
+            break
+        }
     }
 
     @objc private func reloadPage() {
@@ -270,6 +383,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     // Mark web content ready after initial app URL finishes loading and flush any pending Finder files
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        webView.evaluateJavaScript("document.documentElement.dataset.devdockFullscreen = 'true';", completionHandler: nil)
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        webView.evaluateJavaScript("document.documentElement.dataset.devdockFullscreen = 'false';", completionHandler: nil)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard didLoadApp,
               let host = webView.url?.host,

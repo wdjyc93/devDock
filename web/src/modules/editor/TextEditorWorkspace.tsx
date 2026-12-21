@@ -174,7 +174,31 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
   return tokens;
 }
 
-const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
+function splitTableRow(row: string): string[] {
+  const trimmed = row.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+function isMarkdownTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes('-')) return false;
+  const cells = splitTableRow(trimmed);
+  return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
+}
+
+function isMarkdownTableStart(lines: string[], idx: number): boolean {
+  if (idx + 1 >= lines.length) return false;
+  const header = lines[idx].trim();
+  return header.includes('|') && isMarkdownTableSeparator(lines[idx + 1]);
+}
+
+interface MarkdownPreviewProps {
+  content: string;
+  scrollRef?: React.RefObject<HTMLDivElement | null>;
+  onScroll?: () => void;
+}
+
+const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ content, scrollRef, onScroll }) => {
   const blocks = useMemo(() => {
     const lines = content.replace(/\r\n/g, '\n').split('\n');
     const out: React.ReactNode[] = [];
@@ -192,6 +216,7 @@ const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
 
       // Fenced code block
       if (trimmed.startsWith('```')) {
+        const startLine = i + 1;
         const lang = trimmed.slice(3).trim();
         const codeLines: string[] = [];
         i++;
@@ -199,9 +224,15 @@ const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
           codeLines.push(lines[i]);
           i++;
         }
-        i++;
+        const endLine = i < lines.length ? i + 1 : lines.length;
+        if (i < lines.length) i++;
         out.push(
-          <div key={key++} className="my-2 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)]">
+          <div
+            key={key++}
+            data-line-start={startLine}
+            data-line-end={endLine}
+            className="my-2 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)]"
+          >
             {lang && (
               <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-1 font-mono-code text-[10px] text-[var(--text-muted)]">
                 {lang}
@@ -217,7 +248,14 @@ const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
 
       // Horizontal rule
       if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
-        out.push(<hr key={key++} className="my-3 border-[var(--border-subtle)]" />);
+        out.push(
+          <hr
+            key={key++}
+            data-line-start={i + 1}
+            data-line-end={i + 1}
+            className="my-3 border-[var(--border-subtle)]"
+          />
+        );
         i++;
         continue;
       }
@@ -230,6 +268,8 @@ const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
         out.push(
           <div
             key={key++}
+            data-line-start={i + 1}
+            data-line-end={i + 1}
             className={`mt-3 mb-1.5 font-semibold text-[var(--text-primary)] ${sizes[level - 1]}`}
           >
             {renderInlineMarkdown(hMatch[2])}
@@ -239,11 +279,64 @@ const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
         continue;
       }
 
+      // GFM Table
+      if (isMarkdownTableStart(lines, i)) {
+        const headerLine = i + 1;
+        const headers = splitTableRow(lines[i]);
+        i += 2; // skip header & separator
+        const rows: { lineNum: number; cells: string[] }[] = [];
+        while (i < lines.length && lines[i].trim() !== '' && lines[i].includes('|')) {
+          rows.push({ lineNum: i + 1, cells: splitTableRow(lines[i]) });
+          i++;
+        }
+        out.push(
+          <div
+            key={key++}
+            className="my-2 overflow-x-auto rounded-lg border border-[var(--border-subtle)]"
+          >
+            <table className="w-full border-collapse text-left text-xs">
+              <thead className="bg-[var(--bg-panel)] text-[var(--text-primary)]">
+                <tr data-line-start={headerLine} data-line-end={headerLine + 1}>
+                  {headers.map((h, idx) => (
+                    <th
+                      key={idx}
+                      className="border-b border-[var(--border-subtle)] px-3 py-1.5 font-semibold"
+                    >
+                      {renderInlineMarkdown(h)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-secondary)]">
+                {rows.map((row) => (
+                  <tr
+                    key={row.lineNum}
+                    data-line-start={row.lineNum}
+                    data-line-end={row.lineNum}
+                    className="hover:bg-[var(--bg-panel)]/40"
+                  >
+                    {headers.map((_, idx) => (
+                      <td key={idx} className="px-3 py-1.5 align-top">
+                        {renderInlineMarkdown(row.cells[idx] ?? '')}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+        continue;
+      }
+
       // Blockquote
-      if (trimmed.startsWith('> ')) {
-        const quoteLines: string[] = [];
-        while (i < lines.length && lines[i].trim().startsWith('> ')) {
-          quoteLines.push(lines[i].trim().slice(2));
+      if (trimmed.startsWith('>')) {
+        const quoteLines: { lineNum: number; text: string }[] = [];
+        while (i < lines.length && lines[i].trim().startsWith('>')) {
+          quoteLines.push({
+            lineNum: i + 1,
+            text: lines[i].trim().replace(/^>\s?/, ''),
+          });
           i++;
         }
         out.push(
@@ -251,8 +344,14 @@ const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
             key={key++}
             className="my-2 border-l-2 border-[var(--accent)] bg-[var(--bg-panel)]/60 py-1.5 pl-3 pr-2 text-xs text-[var(--text-secondary)]"
           >
-            {quoteLines.map((ql, idx) => (
-              <div key={idx}>{renderInlineMarkdown(ql)}</div>
+            {quoteLines.map((ql) => (
+              <div
+                key={ql.lineNum}
+                data-line-start={ql.lineNum}
+                data-line-end={ql.lineNum}
+              >
+                {ql.text ? renderInlineMarkdown(ql.text) : <br />}
+              </div>
             ))}
           </blockquote>
         );
@@ -261,15 +360,20 @@ const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
 
       // Unordered list
       if (/^[-*+]\s+/.test(trimmed)) {
-        const items: string[] = [];
+        const items: { lineNum: number; text: string }[] = [];
         while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
-          items.push(lines[i].trim().replace(/^[-*+]\s+/, ''));
+          items.push({
+            lineNum: i + 1,
+            text: lines[i].trim().replace(/^[-*+]\s+/, ''),
+          });
           i++;
         }
         out.push(
           <ul key={key++} className="my-1.5 list-disc space-y-1 pl-5 text-xs text-[var(--text-secondary)]">
-            {items.map((it, idx) => (
-              <li key={idx}>{renderInlineMarkdown(it)}</li>
+            {items.map((it) => (
+              <li key={it.lineNum} data-line-start={it.lineNum} data-line-end={it.lineNum}>
+                {renderInlineMarkdown(it.text)}
+              </li>
             ))}
           </ul>
         );
@@ -278,15 +382,20 @@ const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
 
       // Ordered list
       if (/^\d+\.\s+/.test(trimmed)) {
-        const items: string[] = [];
+        const items: { lineNum: number; text: string }[] = [];
         while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-          items.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
+          items.push({
+            lineNum: i + 1,
+            text: lines[i].trim().replace(/^\d+\.\s+/, ''),
+          });
           i++;
         }
         out.push(
           <ol key={key++} className="my-1.5 list-decimal space-y-1 pl-5 text-xs text-[var(--text-secondary)]">
-            {items.map((it, idx) => (
-              <li key={idx}>{renderInlineMarkdown(it)}</li>
+            {items.map((it) => (
+              <li key={it.lineNum} data-line-start={it.lineNum} data-line-end={it.lineNum}>
+                {renderInlineMarkdown(it.text)}
+              </li>
             ))}
           </ol>
         );
@@ -294,6 +403,7 @@ const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
       }
 
       // Paragraph
+      const startLine = i + 1;
       const paraLines: string[] = [line];
       i++;
       while (
@@ -301,15 +411,23 @@ const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
         lines[i].trim() !== '' &&
         !lines[i].trim().startsWith('#') &&
         !lines[i].trim().startsWith('```') &&
-        !lines[i].trim().startsWith('> ') &&
+        !lines[i].trim().startsWith('>') &&
+        !/^(-{3,}|\*{3,})$/.test(lines[i].trim()) &&
         !/^[-*+]\s+/.test(lines[i].trim()) &&
-        !/^\d+\.\s+/.test(lines[i].trim())
+        !/^\d+\.\s+/.test(lines[i].trim()) &&
+        !isMarkdownTableStart(lines, i)
       ) {
         paraLines.push(lines[i]);
         i++;
       }
+      const endLine = i;
       out.push(
-        <p key={key++} className="my-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+        <p
+          key={key++}
+          data-line-start={startLine}
+          data-line-end={endLine}
+          className="my-1.5 text-xs leading-relaxed text-[var(--text-secondary)]"
+        >
           {renderInlineMarkdown(paraLines.join(' '))}
         </p>
       );
@@ -319,13 +437,195 @@ const MarkdownPreview: React.FC<{ content: string }> = ({ content }) => {
 
   if (!content.trim()) {
     return (
-      <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
+      <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        className="flex h-full items-center justify-center overflow-y-auto text-xs text-[var(--text-muted)]"
+      >
         左侧输入 Markdown 内容，此处实时预览渲染效果
       </div>
     );
   }
-  return <div className="h-full overflow-y-auto p-5">{blocks}</div>;
+  return (
+    <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto p-5">
+      {blocks}
+    </div>
+  );
 };
+
+interface PreviewScrollAnchor {
+  lineStart: number;
+  lineEnd: number;
+  top: number;
+  height: number;
+}
+
+function collectPreviewAnchors(container: HTMLDivElement): PreviewScrollAnchor[] {
+  const containerRect = container.getBoundingClientRect();
+  const scrollTop = container.scrollTop;
+  const anchors: PreviewScrollAnchor[] = [];
+  container.querySelectorAll<HTMLElement>('[data-line-start]').forEach((el) => {
+    const lineStart = Number(el.dataset.lineStart);
+    const lineEnd = Number(el.dataset.lineEnd || lineStart);
+    if (!Number.isFinite(lineStart)) return;
+    const rect = el.getBoundingClientRect();
+    anchors.push({
+      lineStart,
+      lineEnd: Number.isFinite(lineEnd) ? lineEnd : lineStart,
+      top: rect.top - containerRect.top + scrollTop,
+      height: rect.height,
+    });
+  });
+  return anchors;
+}
+
+const PREVIEW_SYNC_TOP_OFFSET = 16;
+
+function computePreviewScrollTopForLine(
+  container: HTMLDivElement,
+  lineFloat: number,
+  totalLines: number
+): number {
+  const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+  if (maxScroll <= 0 || lineFloat <= 1) return 0;
+  if (lineFloat >= totalLines + 0.99) return maxScroll;
+
+  const anchors = collectPreviewAnchors(container);
+  if (anchors.length === 0) {
+    const ratio = (lineFloat - 1) / Math.max(1, totalLines);
+    return Math.max(0, Math.min(maxScroll, ratio * maxScroll));
+  }
+
+  const first = anchors[0];
+  let rawTop = 0;
+  if (lineFloat < first.lineStart) {
+    const t = Math.max(0, Math.min(1, (lineFloat - 1) / Math.max(1, first.lineStart - 1)));
+    rawTop = t * first.top;
+  } else {
+    let matched = false;
+    for (let idx = 0; idx < anchors.length; idx++) {
+      const curr = anchors[idx];
+      if (lineFloat <= curr.lineEnd + 1) {
+        const span = Math.max(1, curr.lineEnd - curr.lineStart + 1);
+        const t = Math.max(0, Math.min(1, (lineFloat - curr.lineStart) / span));
+        rawTop = curr.top + t * curr.height;
+        matched = true;
+        break;
+      }
+      const next = anchors[idx + 1];
+      if (next && lineFloat < next.lineStart) {
+        const currBottom = curr.top + curr.height;
+        const lineGap = Math.max(1, next.lineStart - (curr.lineEnd + 1));
+        const t = Math.max(0, Math.min(1, (lineFloat - (curr.lineEnd + 1)) / lineGap));
+        rawTop = currBottom + t * Math.max(0, next.top - currBottom);
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      const last = anchors[anchors.length - 1];
+      const lastBottom = last.top + last.height;
+      const tailLines = Math.max(1, totalLines + 1 - (last.lineEnd + 1));
+      const t = Math.max(0, Math.min(1, (lineFloat - (last.lineEnd + 1)) / tailLines));
+      rawTop = lastBottom + t * Math.max(0, maxScroll + PREVIEW_SYNC_TOP_OFFSET - lastBottom);
+    }
+  }
+
+  return Math.max(0, Math.min(maxScroll, rawTop - PREVIEW_SYNC_TOP_OFFSET));
+}
+
+function computeLineForPreviewScrollTop(
+  container: HTMLDivElement,
+  totalLines: number
+): number {
+  const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+  const scrollTop = container.scrollTop;
+  if (scrollTop <= 2) return 1;
+  if (maxScroll > 0 && scrollTop >= maxScroll - 2) return totalLines + 1;
+
+  const anchors = collectPreviewAnchors(container);
+  if (anchors.length === 0) {
+    const ratio = maxScroll > 0 ? scrollTop / maxScroll : 0;
+    return 1 + ratio * Math.max(1, totalLines);
+  }
+
+  const probeY = scrollTop + PREVIEW_SYNC_TOP_OFFSET;
+  const first = anchors[0];
+  if (probeY <= first.top) {
+    const t = Math.max(0, Math.min(1, probeY / Math.max(1, first.top)));
+    return 1 + t * Math.max(0, first.lineStart - 1);
+  }
+
+  for (let idx = 0; idx < anchors.length; idx++) {
+    const curr = anchors[idx];
+    const currBottom = curr.top + curr.height;
+    if (probeY <= currBottom) {
+      const t = Math.max(0, Math.min(1, (probeY - curr.top) / Math.max(1, curr.height)));
+      return curr.lineStart + t * (curr.lineEnd - curr.lineStart + 1);
+    }
+    const next = anchors[idx + 1];
+    if (next && probeY < next.top) {
+      const gap = Math.max(1, next.top - currBottom);
+      const t = Math.max(0, Math.min(1, (probeY - currBottom) / gap));
+      return curr.lineEnd + 1 + t * Math.max(0, next.lineStart - (curr.lineEnd + 1));
+    }
+  }
+
+  const last = anchors[anchors.length - 1];
+  const lastBottom = last.top + last.height;
+  const tailHeight = Math.max(1, maxScroll + PREVIEW_SYNC_TOP_OFFSET - lastBottom);
+  const t = Math.max(0, Math.min(1, (probeY - lastBottom) / tailHeight));
+  return last.lineEnd + 1 + t * Math.max(0, totalLines + 1 - (last.lineEnd + 1));
+}
+
+function getEditorTopLineFloat(
+  editor: Monaco.editor.IStandaloneCodeEditor,
+  totalLines: number
+): number {
+  const scrollTop = editor.getScrollTop();
+  const layout = editor.getLayoutInfo();
+  const scrollHeight = editor.getScrollHeight();
+  if (scrollTop <= 2) return 1;
+  if (scrollTop + layout.height >= scrollHeight - 2) return totalLines + 1;
+
+  const visibleRanges = editor.getVisibleRanges();
+  let line = visibleRanges[0]?.startLineNumber ?? 1;
+  line = Math.max(1, Math.min(totalLines, line));
+  while (line > 1 && editor.getTopForLineNumber(line) > scrollTop) {
+    line--;
+  }
+  while (line < totalLines && editor.getTopForLineNumber(line + 1) <= scrollTop) {
+    line++;
+  }
+
+  const lineTop = editor.getTopForLineNumber(line);
+  const nextTop =
+    line < totalLines ? editor.getTopForLineNumber(line + 1) : Math.max(lineTop + 1, scrollHeight);
+  const span = Math.max(1, nextTop - lineTop);
+  const frac = Math.max(0, Math.min(1, (scrollTop - lineTop) / span));
+  return line + frac;
+}
+
+function computeEditorScrollTopForLine(
+  editor: Monaco.editor.IStandaloneCodeEditor,
+  lineFloat: number,
+  totalLines: number
+): number {
+  const layout = editor.getLayoutInfo();
+  const maxScroll = Math.max(0, editor.getScrollHeight() - layout.height);
+  if (maxScroll <= 0 || lineFloat <= 1) return 0;
+  if (lineFloat >= totalLines + 0.99) return maxScroll;
+
+  const baseLine = Math.max(1, Math.min(totalLines, Math.floor(lineFloat)));
+  const frac = Math.max(0, Math.min(1, lineFloat - baseLine));
+  const lineTop = editor.getTopForLineNumber(baseLine);
+  const nextTop =
+    baseLine < totalLines
+      ? editor.getTopForLineNumber(baseLine + 1)
+      : Math.max(lineTop + 1, editor.getScrollHeight());
+  const rawTop = lineTop + frac * Math.max(0, nextTop - lineTop);
+  return Math.max(0, Math.min(maxScroll, rawTop - 10));
+}
 
 export const TextEditorWorkspace: React.FC = () => {
   const {
@@ -363,20 +663,49 @@ export const TextEditorWorkspace: React.FC = () => {
 
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const isApplyingEditorScrollRef = useRef(false);
+  const ignoreEditorScrollUntilRef = useRef(0);
+  const expectedEditorTopRef = useRef<number | null>(null);
+  const ignorePreviewScrollUntilRef = useRef(0);
+  const expectedPreviewTopRef = useRef<number | null>(null);
+  const syncEditorToPreviewRef = useRef<() => void>(() => {});
 
   const activeDoc = useMemo(
     () => docs.find((d) => d.id === activeDocId) || docs[0],
     [docs, activeDocId]
   );
 
-  // Auto-persist to localStorage
+  const latestDocsRef = useRef({ docs, activeId: activeDoc.id });
+  latestDocsRef.current = { docs, activeId: activeDoc.id };
+
+  // Debounced auto-persist to localStorage to avoid synchronous JSON serialization on every keystroke
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ docs, activeId: activeDoc.id }));
-    } catch {
-      // ignore
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(latestDocsRef.current));
+      } catch {
+        // ignore
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
   }, [docs, activeDoc.id]);
+
+  // Flush pending draft edits on unmount or window unload
+  useEffect(() => {
+    const flush = () => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(latestDocsRef.current));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      flush();
+    };
+  }, []);
 
   // Consume files opened from macOS Finder ("Open With DevDock")
   useEffect(() => {
@@ -751,6 +1080,76 @@ export const TextEditorWorkspace: React.FC = () => {
 
   const isMarkdown = activeDoc.language === 'markdown';
 
+  const syncEditorToPreview = useCallback((force = false) => {
+    if (!isMarkdown || mdMode !== 'split') return;
+    if (!force && isApplyingEditorScrollRef.current) return;
+    const editor = editorRef.current;
+    const preview = previewScrollRef.current;
+    if (!editor || !preview) return;
+    if (
+      !force &&
+      performance.now() < ignoreEditorScrollUntilRef.current &&
+      expectedEditorTopRef.current !== null &&
+      Math.abs(editor.getScrollTop() - expectedEditorTopRef.current) <= 2
+    ) {
+      return;
+    }
+
+    const totalLines = editor.getModel()?.getLineCount() || lineCount;
+    const topLine = getEditorTopLineFloat(editor, totalLines);
+    const targetTop = computePreviewScrollTopForLine(preview, topLine, totalLines);
+    if (Math.abs(preview.scrollTop - targetTop) < 0.5) return;
+
+    expectedPreviewTopRef.current = targetTop;
+    ignorePreviewScrollUntilRef.current = performance.now() + 140;
+    preview.scrollTop = targetTop;
+  }, [isMarkdown, mdMode, lineCount]);
+
+  syncEditorToPreviewRef.current = syncEditorToPreview;
+
+  const handlePreviewScroll = useCallback(() => {
+    if (!isMarkdown || mdMode !== 'split') return;
+    const editor = editorRef.current;
+    const preview = previewScrollRef.current;
+    if (!editor || !preview) return;
+
+    if (
+      performance.now() < ignorePreviewScrollUntilRef.current &&
+      expectedPreviewTopRef.current !== null &&
+      Math.abs(preview.scrollTop - expectedPreviewTopRef.current) <= 2
+    ) {
+      return;
+    }
+
+    const totalLines = editor.getModel()?.getLineCount() || lineCount;
+    const targetLine = computeLineForPreviewScrollTop(preview, totalLines);
+    const targetEditorTop = computeEditorScrollTopForLine(editor, targetLine, totalLines);
+    if (Math.abs(editor.getScrollTop() - targetEditorTop) < 0.5) return;
+
+    isApplyingEditorScrollRef.current = true;
+    expectedEditorTopRef.current = targetEditorTop;
+    ignoreEditorScrollUntilRef.current = performance.now() + 140;
+    editor.setScrollTop(targetEditorTop);
+    requestAnimationFrame(() => {
+      isApplyingEditorScrollRef.current = false;
+    });
+  }, [isMarkdown, mdMode, lineCount]);
+
+  // Keep split preview aligned when switching documents, entering split mode, wrapping, or editing
+  useEffect(() => {
+    if (!isMarkdown || mdMode !== 'split') return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        syncEditorToPreview(true);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [activeDoc.id, activeDoc.content, isMarkdown, mdMode, wordWrap, settings.editorFontSize, syncEditorToPreview]);
+
   return (
     <div
       onDragOver={(e) => {
@@ -1000,8 +1399,8 @@ export const TextEditorWorkspace: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => sendToDevTool('diff', activeDoc.content, true)}
-            title="发送到右侧分屏 Diff 对比工具"
+            onClick={() => sendToDevTool('diff', activeDoc.content, false)}
+            title="发送到 Diff 对比工具"
             className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
           >
             <GitCompare className="h-3 w-3" />
@@ -1035,8 +1434,16 @@ export const TextEditorWorkspace: React.FC = () => {
                 editor.onDidChangeCursorPosition((ev) => {
                   setCursorPos({ line: ev.position.lineNumber, col: ev.position.column });
                 });
+                editor.onDidScrollChange((ev) => {
+                  if (ev.scrollTopChanged) {
+                    syncEditorToPreviewRef.current();
+                  }
+                });
                 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
                   exportShortcutRef.current();
+                });
+                requestAnimationFrame(() => {
+                  syncEditorToPreviewRef.current();
                 });
               }}
               options={{
@@ -1060,7 +1467,12 @@ export const TextEditorWorkspace: React.FC = () => {
                 : 'flex-1'
             }`}
           >
-            <MarkdownPreview content={activeDoc.content} />
+            <MarkdownPreview
+              key={activeDoc.id}
+              content={activeDoc.content}
+              scrollRef={previewScrollRef}
+              onScroll={handlePreviewScroll}
+            />
           </div>
         )}
       </div>

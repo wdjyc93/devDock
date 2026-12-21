@@ -893,7 +893,7 @@ func (m *Manager) InspectAllSchemas(ctx context.Context, conn storage.Connection
 		return ConnectionSchemaSnapshot{}, err
 	}
 
-	const sysFilter = `'information_schema','mysql','performance_schema','sys'`
+	const sysFilter = `'information_schema','mysql','performance_schema','sys','__internal_schema','_statistics_','ndbinfo'`
 
 	tRows, err := db.QueryContext(ctx, fmt.Sprintf(`
 		SELECT table_schema, table_name, table_type, COALESCE(table_comment, ''), COALESCE(table_rows, 0)

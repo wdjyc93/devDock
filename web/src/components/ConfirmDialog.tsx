@@ -25,8 +25,8 @@ export const ConfirmDialog: React.FC = () => {
   const isDanger = confirmState.danger !== false;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-md overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
+      <div className="devdock-glass devdock-pop w-full max-w-md overflow-hidden rounded-xl border border-[var(--border-strong)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
           <div className="flex items-center gap-2">
             {isDanger ? (

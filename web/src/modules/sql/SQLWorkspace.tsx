@@ -10,6 +10,7 @@ import {
   Braces,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Clock,
   Copy,
   Database,
@@ -59,7 +60,14 @@ const SYSTEM_DATABASES = new Set([
   'mysql',
   'performance_schema',
   'sys',
+  '__internal_schema',
+  '_statistics_',
+  'ndbinfo',
 ]);
+
+function isSystemDatabase(name: string): boolean {
+  return SYSTEM_DATABASES.has(name.toLowerCase());
+}
 
 const MAX_ROW_OPTIONS = [100, 500, 1000, 2000, 5000, 10000];
 const MAX_ROWS_STORAGE_KEY = 'devdock.sql.maxRows';
@@ -262,6 +270,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     theme,
     settings,
     activeTabId,
+    updateSettings,
     pushToast,
     sendToDevTool,
     confirmAction,
@@ -367,6 +376,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const [editorHeight, setEditorHeight] = useState<number>(readSavedEditorHeight);
   const [resizingEditor, setResizingEditor] = useState(false);
   const [resultTab, setResultTab] = useState<'data' | 'schema'>('data');
+  const [resultCollapsed, setResultCollapsed] = useState(false);
   const [running, setRunning] = useState(false);
   const [selectedCell, setSelectedCell] = useState<{
     rowIdx: number;
@@ -555,12 +565,16 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       const [dbRes] = await Promise.all([api.sqlDatabases(connection.id), loadSavedQueries()]);
       setDatabases(dbRes.databases);
       const current = activeDBRef.current;
+      const hideSys = useWorkspaceStore.getState().settings.sqlHideSystemDatabases;
+      const keepCurrent =
+        Boolean(current && dbRes.databases.includes(current)) &&
+        (!hideSys || !isSystemDatabase(current) || connection.config.database === current);
       const preferred =
-        (current && dbRes.databases.includes(current) && current) ||
+        (keepCurrent && current) ||
         (connection.config.database &&
           dbRes.databases.includes(connection.config.database) &&
           connection.config.database) ||
-        dbRes.databases.find((d) => !SYSTEM_DATABASES.has(d.toLowerCase())) ||
+        dbRes.databases.find((d) => !isSystemDatabase(d)) ||
         dbRes.databases[0] ||
         '';
       setActiveDB(preferred);
@@ -583,6 +597,30 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     loadMetadata();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connection.id]);
+
+  // Auto-switch off a system DB when the user turns on "hide system databases"
+  useEffect(() => {
+    if (
+      settings.sqlHideSystemDatabases &&
+      activeDB &&
+      isSystemDatabase(activeDB) &&
+      connection.config.database !== activeDB
+    ) {
+      const firstBiz = databases.find((d) => !isSystemDatabase(d));
+      if (firstBiz) {
+        setActiveDB(firstBiz);
+        setSelectedTable('');
+        setTableSchema(null);
+        void loadDBSchema(firstBiz);
+      }
+    }
+  }, [
+    settings.sqlHideSystemDatabases,
+    databases,
+    activeDB,
+    connection.config.database,
+    loadDBSchema,
+  ]);
 
   // Persist sub-tabs & active sub-tab per connection
   useEffect(() => {
@@ -634,10 +672,19 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   }, []);
 
   const sortedDatabases = useMemo(() => {
-    const biz = databases.filter((d) => !SYSTEM_DATABASES.has(d.toLowerCase()));
-    const sys = databases.filter((d) => SYSTEM_DATABASES.has(d.toLowerCase()));
+    const biz = databases.filter((d) => !isSystemDatabase(d));
+    const sys = databases.filter((d) => isSystemDatabase(d));
+    if (settings.sqlHideSystemDatabases) {
+      if (biz.length > 0) {
+        if (activeDB && isSystemDatabase(activeDB) && connection.config.database === activeDB) {
+          return [...biz, activeDB];
+        }
+        return biz;
+      }
+      return sys;
+    }
     return [...biz, ...sys];
-  }, [databases]);
+  }, [databases, settings.sqlHideSystemDatabases, activeDB, connection.config.database]);
 
   const totalColumnsCount = useMemo(
     () => Object.values(columnsByTable).reduce((sum, cols) => sum + cols.length, 0),
@@ -859,6 +906,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           },
         }));
         setResultTab('data');
+        setResultCollapsed(false);
         setSelectedCell(null);
         setResultFilter('');
         setResultSort(null);
@@ -903,9 +951,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             ok: false,
             error: err.message,
           });
+          setResultCollapsed(false);
           pushToast({ kind: 'warning', title: '只读护栏已拦截', detail: err.message });
         } else {
           const msg = (err as Error).message;
+          setResultCollapsed(false);
           setSubTabExecMap((prev) => ({
             ...prev,
             [tabId]: {
@@ -1444,9 +1494,27 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           </div>
           <button
             type="button"
+            onClick={() =>
+              updateSettings({ sqlHideSystemDatabases: !settings.sqlHideSystemDatabases })
+            }
+            title={
+              settings.sqlHideSystemDatabases
+                ? '当前已隐藏系统库（点击显示 information_schema / mysql / __internal_schema 等）'
+                : '当前正在显示系统库（点击隐藏）'
+            }
+            className={`flex h-6 shrink-0 items-center rounded border px-1.5 font-mono-code text-[10px] cursor-pointer transition-colors ${
+              !settings.sqlHideSystemDatabases
+                ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            sys
+          </button>
+          <button
+            type="button"
             onClick={loadMetadata}
             title="刷新库对象元数据"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loadingMeta ? 'animate-spin' : ''}`} />
           </button>
@@ -1455,13 +1523,22 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         {/* Hierarchical Object Tree */}
         <div className="flex-1 overflow-y-auto px-1.5 py-1.5 text-xs space-y-0.5">
           {visibleDatabases.length === 0 ? (
-            <div className="px-2 py-3 text-center text-[11px] text-[var(--text-muted)]">
-              {loadingMeta ? '加载数据库中...' : '未找到匹配的数据库或对象'}
+            <div className="px-2 py-3 text-center text-[11px] text-[var(--text-muted)] space-y-1.5">
+              <div>{loadingMeta ? '加载数据库中...' : '未找到匹配的数据库或对象'}</div>
+              {!loadingMeta && settings.sqlHideSystemDatabases && databases.some((d) => isSystemDatabase(d)) && (
+                <button
+                  type="button"
+                  onClick={() => updateSettings({ sqlHideSystemDatabases: false })}
+                  className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  显示隐藏的系统库
+                </button>
+              )}
             </div>
           ) : (
             visibleDatabases.map((db) => {
               const isActiveDB = db === activeDB;
-              const isSysDB = SYSTEM_DATABASES.has(db.toLowerCase());
+              const isSysDB = isSystemDatabase(db);
               const isExpanded = isActiveDB && expandedSections.db;
               return (
                 <div key={db}>
@@ -1851,15 +1928,107 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           </div>
         </div>
 
-        {/* Row 1: Action toolbar (保存 / 美化 SQL / 自动补全 / 执行历史 / 导出) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-1.5">
-          <div className="flex items-center gap-1.5">
+        {/* Unified single-row SQL toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-1.5">
+          {/* Primary execution controls */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 focus-within:border-[var(--accent)]">
+              <Database className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />
+              <select
+                value={activeDB}
+                onChange={(e) => handleSelectDB(e.target.value)}
+                title="切换当前查询数据库"
+                className="h-full min-w-28 max-w-48 bg-transparent font-mono-code text-xs text-[var(--text-primary)] outline-none cursor-pointer"
+              >
+                {(sortedDatabases.length > 0
+                  ? sortedDatabases
+                  : activeDB
+                    ? [activeDB]
+                    : ['未选择库']
+                ).map((d) => (
+                  <option
+                    key={d}
+                    value={d === '未选择库' ? '' : d}
+                    className="bg-[var(--bg-panel)]"
+                  >
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => runSQL(getActiveQuery())}
+              title={
+                hasSelection
+                  ? '仅运行当前在编辑器中框选的 SQL 片段'
+                  : '运行当前页签内的 SQL 语句'
+              }
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer transition-colors"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              {running
+                ? '运行中...'
+                : hasSelection
+                  ? '运行选中 (⌘Enter)'
+                  : '运行 (⌘Enter)'}
+            </button>
+
+            <button
+              type="button"
+              disabled={running}
+              onClick={handleExplain}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            >
+              <Zap className="h-3 w-3" />
+              解释
+            </button>
+
+            <label
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-muted)]"
+              title="单次查询最多返回行数上限（自动记忆）"
+            >
+              <span>上限</span>
+              <select
+                aria-label="查询行数上限"
+                value={maxRows}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  setMaxRows(next);
+                  try {
+                    localStorage.setItem(MAX_ROWS_STORAGE_KEY, String(next));
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="h-full bg-transparent font-mono-code text-xs text-[var(--text-primary)] outline-none cursor-pointer"
+              >
+                {MAX_ROW_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt} className="bg-[var(--bg-panel)]">
+                    {opt} 行
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {isReadOnly && (
+              <span className="inline-flex h-6 items-center gap-1 rounded bg-[var(--danger-soft)] px-2 text-[11px] font-medium text-[var(--danger)]">
+                <ShieldAlert className="h-3 w-3" />
+                只读保护
+              </span>
+            )}
+          </div>
+
+          {/* Secondary editor actions */}
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               disabled={savingQuery}
               onClick={handleSaveButtonClick}
               title="保存查询 (⌘S)"
-              className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
             >
               <Save className="h-3.5 w-3.5" />
               <span>{activeQueryId ? '保存修改' : '保存'}</span>
@@ -1867,26 +2036,26 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             <button
               type="button"
               onClick={handleBeautifySQL}
-              className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
             >
               <Wand2 className="h-3.5 w-3.5" />
-              <span>美化 SQL</span>
+              <span>美化</span>
             </button>
             <button
               type="button"
               onClick={triggerAutocomplete}
               title="触发 SQL 智能补全（支持表名、别名.字段、函数与常用模板；快捷键 ⌥/ 或 ⌃Space）"
-              className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
             >
               <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>自动补全</span>
-              <span className="font-mono-code text-[10px] text-[var(--text-muted)]">
+              <span>补全</span>
+              <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
                 {tables.length > 0
                   ? `${tables.length}表${
                       totalColumnsCount > 0
                         ? `·${totalColumnsCount}列`
                         : loadingColumns
-                          ? '·列加载中'
+                          ? '·加载中'
                           : ''
                     }`
                   : '⌥/'}
@@ -1896,35 +2065,26 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               type="button"
               onClick={() => setHistoryOpen((v) => !v)}
               title="查看当前连接最近执行的 SQL 记录"
-              className={`inline-flex h-6 items-center gap-1 rounded px-2 text-xs transition-colors ${
+              className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors cursor-pointer ${
                 historyOpen
                   ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
               }`}
             >
               <History className="h-3.5 w-3.5" />
-              <span>执行历史</span>
+              <span>历史</span>
               {historyList.length > 0 && (
                 <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
                   {historyList.length}
                 </span>
               )}
             </button>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            {isReadOnly && (
-              <span className="inline-flex items-center gap-1 rounded bg-[var(--danger-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--danger)]">
-                <ShieldAlert className="h-3 w-3" />
-                只读保护中
-              </span>
-            )}
             {execResult?.is_query && (
               <button
                 type="button"
                 onClick={() => void handleExportCSV()}
                 title="导出当前查询结果为 CSV 文件（含 UTF-8 BOM，Excel 无乱码）"
-                className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
               >
                 <Download className="h-3 w-3" />
                 导出 CSV
@@ -1933,99 +2093,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           </div>
         </div>
 
-        {/* Row 2: Connection + Database Selector + Run / Explain bar */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-1.5">
-          {/* Connection selector badge */}
-          <div className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)]">
-            <Database className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
-            <span className="max-w-44 truncate font-medium">{connection.name}</span>
-          </div>
-
-          {/* Database selector directly above the query editor */}
-          <div className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 focus-within:border-[var(--accent)]">
-            <Database className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />
-            <select
-              value={activeDB}
-              onChange={(e) => handleSelectDB(e.target.value)}
-              title="切换当前查询数据库"
-              className="h-full min-w-32 max-w-52 bg-transparent font-mono-code text-xs text-[var(--text-primary)] outline-none cursor-pointer"
-            >
-              {(sortedDatabases.length > 0
-                ? sortedDatabases
-                : activeDB
-                  ? [activeDB]
-                  : ['未选择库']
-              ).map((d) => (
-                <option
-                  key={d}
-                  value={d === '未选择库' ? '' : d}
-                  className="bg-[var(--bg-panel)]"
-                >
-                  {d}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <button
-            type="button"
-            disabled={running}
-            onClick={() => runSQL(getActiveQuery())}
-            title={
-              hasSelection
-                ? '仅运行当前在编辑器中框选的 SQL 片段'
-                : '运行当前页签内的 SQL 语句'
-            }
-            className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
-          >
-            <Play className="h-3 w-3 fill-current" />
-            {running
-              ? '运行中...'
-              : hasSelection
-                ? '运行选中 (⌘Enter)'
-                : '运行 (⌘Enter)'}
-          </button>
-
-          <button
-            type="button"
-            disabled={running}
-            onClick={handleExplain}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          >
-            <Zap className="h-3 w-3" />
-            解释
-          </button>
-
-          <label
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-muted)]"
-            title="单次查询最多返回行数上限（自动记忆）"
-          >
-            <span>上限</span>
-            <select
-              aria-label="查询行数上限"
-              value={maxRows}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                setMaxRows(next);
-                try {
-                  localStorage.setItem(MAX_ROWS_STORAGE_KEY, String(next));
-                } catch {
-                  // ignore
-                }
-              }}
-              className="h-full bg-transparent font-mono-code text-xs text-[var(--text-primary)] outline-none cursor-pointer"
-            >
-              {MAX_ROW_OPTIONS.map((opt) => (
-                <option key={opt} value={opt} className="bg-[var(--bg-panel)]">
-                  {opt} 行
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
         {/* SQL Monaco Editor */}
-        <div className="shrink-0" style={{ height: `${editorHeight}px` }}>
+        <div
+          className={resultCollapsed ? 'flex-1 min-h-0' : 'shrink-0'}
+          style={resultCollapsed ? undefined : { height: `${editorHeight}px` }}
+        >
           <Editor
             height="100%"
             path={editorPath}
@@ -2087,35 +2159,40 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         </div>
 
         {/* Draggable splitter handle between Editor and Results */}
-        <div
-          role="separator"
-          aria-orientation="horizontal"
-          aria-label="拖拽调整编辑器高度"
-          title="上下拖拽调整编辑器高度（双击恢复默认）"
-          onPointerDown={handleResizeStart}
-          onDoubleClick={handleResetEditorHeight}
-          className={`group relative flex h-1.5 shrink-0 cursor-row-resize touch-none items-center justify-center border-y border-[var(--border-subtle)] transition-colors ${
-            resizingEditor
-              ? 'bg-[var(--accent)]/25 border-[var(--accent)]/60'
-              : 'bg-[var(--bg-sidebar)] hover:bg-[var(--accent)]/15 hover:border-[var(--accent)]/50'
-          }`}
-        >
-          <span
-            className={`h-0.5 w-10 rounded-full transition-colors ${
+        {!resultCollapsed && (
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="拖拽调整编辑器高度"
+            title="上下拖拽调整编辑器高度（双击恢复默认）"
+            onPointerDown={handleResizeStart}
+            onDoubleClick={handleResetEditorHeight}
+            className={`group relative flex h-1.5 shrink-0 cursor-row-resize touch-none items-center justify-center border-y border-[var(--border-subtle)] transition-colors ${
               resizingEditor
-                ? 'bg-[var(--accent)]'
-                : 'bg-[var(--border-strong)] group-hover:bg-[var(--accent)]'
+                ? 'bg-[var(--accent)]/25 border-[var(--accent)]/60'
+                : 'bg-[var(--bg-sidebar)] hover:bg-[var(--accent)]/15 hover:border-[var(--accent)]/50'
             }`}
-          />
-        </div>
+          >
+            <span
+              className={`h-0.5 w-10 rounded-full transition-colors ${
+                resizingEditor
+                  ? 'bg-[var(--accent)]'
+                  : 'bg-[var(--border-strong)] group-hover:bg-[var(--accent)]'
+              }`}
+            />
+          </div>
+        )}
 
         {/* Result header tabs + quick row filter */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 h-8 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 h-8 shrink-0">
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setResultTab('data')}
-              className={`rounded px-2.5 py-1 text-xs font-medium ${
+              onClick={() => {
+                setResultTab('data');
+                setResultCollapsed(false);
+              }}
+              className={`rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors ${
                 resultTab === 'data'
                   ? 'bg-[var(--bg-panel)] text-[var(--text-primary)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -2123,7 +2200,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             >
               查询结果
               {execResult?.is_query && (
-                <span className="ml-1.5 font-mono-code text-[10px] text-[var(--text-muted)]">
+                <span className="ml-1.5 font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
                   (
                   {resultFilter.trim()
                     ? `${processedRows.length}/${execResult.rows.length}行`
@@ -2134,8 +2211,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             </button>
             <button
               type="button"
-              onClick={() => setResultTab('schema')}
-              className={`rounded px-2.5 py-1 text-xs font-medium ${
+              onClick={() => {
+                setResultTab('schema');
+                setResultCollapsed(false);
+              }}
+              className={`rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors ${
                 resultTab === 'schema'
                   ? 'bg-[var(--bg-panel)] text-[var(--text-primary)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -2145,8 +2225,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             </button>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            {resultTab === 'data' && execResult?.is_query && execResult.rows.length > 0 && (
+          <div className="flex items-center gap-2">
+            {!resultCollapsed && resultTab === 'data' && execResult?.is_query && execResult.rows.length > 0 && (
               <div className="flex h-6 w-44 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 focus-within:border-[var(--accent)]">
                 <Search className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                 <input
@@ -2176,11 +2256,20 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 )}
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => setResultCollapsed((v) => !v)}
+              title={resultCollapsed ? '展开结果区' : '收起结果区以全屏编辑 SQL'}
+              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            >
+              {resultCollapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
           </div>
         </div>
 
         {/* Error banner */}
-        {execError && (
+        {!resultCollapsed && execError && (
           <div className="flex items-start justify-between gap-2 border-b border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3.5 py-2 text-xs text-[var(--danger)]">
             <div className="flex items-start gap-2 min-w-0">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -2205,6 +2294,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         )}
 
         {/* Result viewport */}
+        {!resultCollapsed && (
         <div className="flex-1 min-h-0 overflow-auto bg-[var(--bg-canvas)]">
           {resultTab === 'schema' ? (
             tableSchema ? (
@@ -2264,12 +2354,27 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               </div>
             )
           ) : !execResult ? (
-            <div className="p-10 text-center text-xs text-[var(--text-muted)]">
-              按{' '}
-              <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono-code">
-                ⌘Enter
-              </kbd>{' '}
-              运行 SQL 查询（框选片段可仅运行选中 SQL），或点击左侧表在独立预览页打开。
+            <div className="flex h-full flex-col items-center justify-center p-6 text-center text-xs text-[var(--text-muted)]">
+              <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+                <span className="inline-flex items-center gap-1.5">
+                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)]">
+                    ⌘Enter
+                  </kbd>
+                  <span>执行 SQL（框选仅运行选中）</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)]">
+                    ⌥/
+                  </kbd>
+                  <span>字段与表名补全</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)]">
+                    ⌘S
+                  </kbd>
+                  <span>保存脚本 · 点击左侧表打开独立预览</span>
+                </span>
+              </div>
             </div>
           ) : !execResult.is_query ? (
             <div className="p-6 text-xs text-[var(--success)]">
@@ -2420,6 +2525,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             </table>
           )}
         </div>
+        )}
 
         {/* Cross-module Cell & Row Inspector Bar */}
         {selectedCell && execResult?.is_query && execResult.rows[selectedCell.rowIdx] && (
@@ -2490,15 +2596,15 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               </button>
               <button
                 type="button"
-                onClick={() => sendToDevTool('json', selectedCell.value, true)}
+                onClick={() => sendToDevTool('json', selectedCell.value, false)}
                 className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border-subtle)] px-2 text-[11px] text-[var(--accent)] hover:bg-[var(--accent-soft)]"
               >
                 <Braces className="h-3 w-3" />
-                分屏 JSON
+                JSON 工具
               </button>
               <button
                 type="button"
-                onClick={() => sendToDevTool('timestamp', selectedCell.value, true)}
+                onClick={() => sendToDevTool('timestamp', selectedCell.value, false)}
                 className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border-subtle)] px-2 text-[11px] hover:bg-[var(--bg-hover)]"
               >
                 <Clock className="h-3 w-3" />
@@ -2824,13 +2930,13 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                   <button
                     type="button"
                     onClick={() => {
-                      sendToDevTool('json', cellDetailModal.value, true);
+                      sendToDevTool('json', cellDetailModal.value, false);
                       setCellDetailModal(null);
                     }}
                     className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 text-xs text-[var(--accent)] hover:bg-[var(--accent-soft)]"
                   >
                     <Braces className="h-3.5 w-3.5" />
-                    在右侧分屏打开 JSON 工具
+                    在 JSON 工具中打开
                   </button>
                   <div className="flex items-center gap-2">
                     <button

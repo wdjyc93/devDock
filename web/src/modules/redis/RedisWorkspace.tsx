@@ -904,7 +904,7 @@ export const RedisWorkspace: React.FC<RedisWorkspaceProps> = ({ connection, env 
                 <Key className="mb-2 h-7 w-7 opacity-40" />
                 <p>从左侧选择任意 Redis Key 查看或编辑</p>
                 <p className="mt-1 text-[11px]">
-                  输入关键字回车即可模糊搜索 Key · 支持原地 JSON 格式化与分屏工具解析
+                  输入关键字回车即可模糊搜索 Key · 支持原地 JSON 格式化与小工具解析
                 </p>
               </div>
             ) : (
@@ -985,8 +985,8 @@ export const RedisWorkspace: React.FC<RedisWorkspaceProps> = ({ connection, env 
                     </button>
                     <button
                       type="button"
-                      onClick={() => sendToDevTool('json', editValue, true)}
-                      title="发送到右侧分屏 JSON 工具（支持生成 TS/Go 类型）"
+                      onClick={() => sendToDevTool('json', editValue, false)}
+                      title="发送到 JSON 工具（支持生成 TS/Go 类型）"
                       className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     >
                       <Braces className="h-3.5 w-3.5" />

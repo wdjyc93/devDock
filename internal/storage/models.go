@@ -64,9 +64,14 @@ type ConnectionConfig struct {
 	TLS           bool   `json:"tls,omitempty"`
 	SkipTLSVerify bool   `json:"skip_tls_verify,omitempty"`
 	Sentinel      bool   `json:"sentinel,omitempty"`
-	MasterName  string `json:"master_name,omitempty"`
-	ReadOnly    bool   `json:"read_only,omitempty"`
-	Notes       string `json:"notes,omitempty"`
+	MasterName    string `json:"master_name,omitempty"`
+	ReadOnly      bool   `json:"read_only,omitempty"`
+	Notes         string `json:"notes,omitempty"`
+
+	JumpServerAssetID   string `json:"jumpserver_asset_id,omitempty"`
+	JumpServerAssetName string `json:"jumpserver_asset_name,omitempty"`
+	JumpServerAccount   string `json:"jumpserver_account,omitempty"`
+	JumpServerProtocol  string `json:"jumpserver_protocol,omitempty"`
 }
 
 type ConnectionSecret struct {

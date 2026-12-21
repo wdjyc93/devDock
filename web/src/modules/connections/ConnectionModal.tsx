@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, Shield, X } from 'lucide-react';
+import { Activity, ClipboardPaste, Shield, X } from 'lucide-react';
 import type { Connection, ConnectionType, Environment, SSHTunnel } from '@/types';
 import { api } from '@/lib/api';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -56,6 +56,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [smartPasteOpen, setSmartPasteOpen] = useState(false);
+  const [smartPasteText, setSmartPasteText] = useState('');
+  const [parsingPaste, setParsingPaste] = useState(false);
 
   useEffect(() => {
     if (!newConnectionModalOpen) return;
@@ -121,6 +124,35 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     activeEnvId,
     environments,
   ]);
+
+  const handleSmartParse = async (rawText?: string) => {
+    const src = (rawText ?? smartPasteText).trim();
+    if (!src) return;
+    setParsingPaste(true);
+    try {
+      const p = await api.parseConnectionText(src);
+      if (p.type && ['mysql', 'redis', 'es', 'ssh'].includes(p.type)) {
+        setType(p.type);
+      }
+      if (p.name && !name.trim()) setName(p.name);
+      if (p.host) setHost(p.host);
+      if (p.port) setPort(String(p.port));
+      if (p.username !== undefined && p.username !== '') setUsername(p.username);
+      if (p.password !== undefined && p.password !== '') {
+        setPassword(p.password);
+        if (p.type === 'es') setToken(p.password);
+      }
+      if (p.database) setDatabase(p.database);
+      if (p.tls) setTlsEnabled(true);
+      setSmartPasteOpen(false);
+      setSmartPasteText('');
+      pushToast({ kind: 'success', title: '已智能识别并填入连接字段' });
+    } catch (e) {
+      pushToast({ kind: 'error', title: '识别失败', detail: (e as Error).message });
+    } finally {
+      setParsingPaste(false);
+    }
+  };
 
   if (!newConnectionModalOpen) return null;
 
@@ -219,6 +251,44 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
         </div>
 
         <div className="max-h-[72vh] overflow-y-auto p-4 space-y-3">
+          {/* Smart paste parser for JumpServer / CLI / URI */}
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 px-3 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                支持从 JumpServer / <span className="font-mono-code">mysql -h</span> / URI 一键识别填充
+              </span>
+              <button
+                type="button"
+                onClick={() => setSmartPasteOpen((v) => !v)}
+                className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer"
+              >
+                <ClipboardPaste className="h-3 w-3" />
+                {smartPasteOpen ? '收起' : '粘贴识别'}
+              </button>
+            </div>
+            {smartPasteOpen && (
+              <div className="mt-2 space-y-2">
+                <textarea
+                  rows={3}
+                  value={smartPasteText}
+                  onChange={(e) => setSmartPasteText(e.target.value)}
+                  placeholder="粘贴整段 JumpServer 连接信息（主机/端口/用户名/密码）或 mysql -h ... 命令"
+                  className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2 font-mono-code text-[11px] outline-none focus:border-[var(--accent)]"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={parsingPaste || !smartPasteText.trim()}
+                    onClick={() => void handleSmartParse()}
+                    className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent)] px-3 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer"
+                  >
+                    {parsingPaste ? '解析中...' : '立即识别并填表'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Type selector */}
           <div className="grid grid-cols-4 gap-1.5">
             {(

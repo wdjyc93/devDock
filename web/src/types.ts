@@ -64,6 +64,10 @@ export interface ConnectionConfig {
   master_name?: string;
   read_only?: boolean;
   notes?: string;
+  jumpserver_asset_id?: string;
+  jumpserver_asset_name?: string;
+  jumpserver_account?: string;
+  jumpserver_protocol?: string;
 }
 
 export interface SFTPEntry {
@@ -361,4 +365,47 @@ export interface AIPendingRequest {
   prompt: string;
   context?: AIContextPayload;
   autoSend?: boolean;
+}
+
+export interface ParsedConnectionPayload {
+  type: ConnectionType;
+  name?: string;
+  host?: string;
+  port?: number;
+  username?: string;
+  password?: string;
+  database?: string;
+  tls?: boolean;
+}
+
+export interface JumpServerConfigSummary {
+  configured: boolean;
+  base_url: string;
+  default_env_id?: string;
+  skip_tls_verify?: boolean;
+  proxy_url?: string;
+  key_id_masked?: string;
+  has_secret?: boolean;
+}
+
+export interface JumpServerAssetAccount {
+  id: string;
+  name: string;
+  username: string;
+  alias?: string;
+  has_secret?: boolean;
+}
+
+export interface JumpServerAsset {
+  id: string;
+  name: string;
+  address: string;
+  category: string;
+  type: string;
+  devdock_type: ConnectionType;
+  protocol: string;
+  port: number;
+  db_name?: string;
+  accounts: JumpServerAssetAccount[];
+  comment?: string;
 }

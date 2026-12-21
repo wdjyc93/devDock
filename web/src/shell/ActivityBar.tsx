@@ -121,12 +121,15 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
         title={item.label}
         aria-label={item.label}
         onClick={() => handleSelect(item)}
-        className={`relative flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
+        className={`relative flex h-9 w-9 items-center justify-center rounded-md transition-colors cursor-pointer ${
           active
             ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
             : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
         }`}
       >
+        {active && (
+          <span className="absolute -left-1.5 top-2 bottom-2 w-0.5 rounded-r bg-[var(--accent)]" />
+        )}
         <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2 : 1.75} />
       </button>
     );

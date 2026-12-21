@@ -1167,15 +1167,63 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
           </div>
         </div>
 
-        {/* Row 1: Action Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-1.5">
+        {/* Unified single-row ES DSL toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-1.5">
+          {/* Primary execution controls */}
           <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 focus-within:border-[var(--accent)]">
+              <Database className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />
+              <select
+                aria-label="当前上下文索引"
+                value={activeIndex}
+                onChange={(e) => setActiveIndex(e.target.value)}
+                title="选择用于自动补全与模板的默认索引"
+                className="h-full min-w-32 max-w-56 bg-transparent font-mono-code text-xs text-[var(--text-primary)] outline-none cursor-pointer"
+              >
+                <option value="" className="bg-[var(--bg-panel)]">
+                  _all（全部索引）
+                </option>
+                {(cluster?.indices || []).map((idx) => (
+                  <option key={idx.index} value={idx.index} className="bg-[var(--bg-panel)]">
+                    {idx.index}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              disabled={running}
+              onClick={runActiveBlock}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer transition-colors"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              {running ? '请求中...' : '运行当前块 (⌘Enter)'}
+            </button>
+
+            {activeBlock && (
+              <span className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 font-mono-code text-[10.5px] text-[var(--text-secondary)] max-w-72 truncate">
+                <span className="font-semibold text-[var(--accent)]">{activeBlock.method}</span>
+                <span className="truncate">{activeBlock.path}</span>
+              </span>
+            )}
+
+            {isReadOnly && (
+              <span className="inline-flex h-6 items-center gap-1 rounded bg-[var(--danger-soft)] px-2 text-[11px] font-medium text-[var(--danger)]">
+                <ShieldAlert className="h-3 w-3" />
+                只读保护
+              </span>
+            )}
+          </div>
+
+          {/* Secondary editor actions */}
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               disabled={savingQuery}
               onClick={() => void handleSaveDSL()}
               title="保存 DSL (⌘S)"
-              className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
             >
               <Save className="h-3.5 w-3.5" />
               <span>{activeSubTab.savedQueryId ? '保存修改' : '保存'}</span>
@@ -1183,10 +1231,10 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
             <button
               type="button"
               onClick={handleFormatDSL}
-              className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
             >
               <Wand2 className="h-3.5 w-3.5" />
-              <span>格式化 JSON</span>
+              <span>格式化</span>
             </button>
             <button
               type="button"
@@ -1195,12 +1243,12 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
                 editorRef.current?.trigger('toolbar', 'editor.action.triggerSuggest', {});
               }}
               title="触发 Mapping 字段与 DSL 语法补全 (⌥/)"
-              className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
             >
               <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>字段补全</span>
+              <span>补全</span>
               {activeFieldCount > 0 && (
-                <span className="font-mono-code text-[10px] text-[var(--text-muted)]">
+                <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
                   {activeFieldCount}字段
                 </span>
               )}
@@ -1210,14 +1258,14 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
               <button
                 type="button"
                 onClick={() => setTemplateMenuOpen((v) => !v)}
-                className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
               >
                 <Layers className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span>DSL 模板</span>
+                <span>模板</span>
                 <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
               </button>
               {templateMenuOpen && (
-                <div className="absolute left-0 top-7 z-40 w-60 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl">
+                <div className="absolute right-0 top-8 z-40 w-60 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl">
                   {makeDSLTemplates(activeIndex).map((tpl) => (
                     <button
                       key={tpl.label}
@@ -1238,95 +1286,40 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
             <button
               type="button"
               onClick={() => setHistoryOpen((v) => !v)}
-              className={`inline-flex h-6 items-center gap-1 rounded px-2 text-xs cursor-pointer transition-colors ${
+              className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs cursor-pointer transition-colors ${
                 historyOpen
                   ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
               }`}
             >
               <History className="h-3.5 w-3.5" />
-              <span>执行历史</span>
+              <span>历史</span>
               {historyList.length > 0 && (
-                <span className="font-mono-code text-[10px] text-[var(--text-muted)]">
+                <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
                   {historyList.length}
                 </span>
               )}
             </button>
-          </div>
 
-          <div className="flex items-center gap-1.5">
-            {isReadOnly && (
-              <span className="inline-flex items-center gap-1 rounded bg-[var(--danger-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--danger)]">
-                <ShieldAlert className="h-3 w-3" />
-                只读保护中
-              </span>
-            )}
             {hitTable.rows.length > 0 && (
               <button
                 type="button"
                 onClick={() => void handleExportHitsCSV()}
-                className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
               >
                 <Download className="h-3 w-3" />
-                导出 CSV
+                CSV
               </button>
             )}
             {execResult?.formatted && (
               <button
                 type="button"
                 onClick={() => void handleExportJSON()}
-                className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
               >
                 <Download className="h-3 w-3" />
-                导出 JSON
+                JSON
               </button>
-            )}
-          </div>
-        </div>
-
-        {/* Row 2: Connection + Active Index + Active Block + Run button */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)]">
-              <SearchCode className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
-              <span className="max-w-44 truncate font-medium">{connection.name}</span>
-            </div>
-
-            <div className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2">
-              <Database className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />
-              <select
-                aria-label="当前上下文索引"
-                value={activeIndex}
-                onChange={(e) => setActiveIndex(e.target.value)}
-                title="选择用于自动补全与模板的默认索引"
-                className="h-full min-w-36 max-w-64 bg-transparent font-mono-code text-xs text-[var(--text-primary)] outline-none cursor-pointer"
-              >
-                <option value="" className="bg-[var(--bg-panel)]">
-                  _all（全部索引）
-                </option>
-                {(cluster?.indices || []).map((idx) => (
-                  <option key={idx.index} value={idx.index} className="bg-[var(--bg-panel)]">
-                    {idx.index}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <button
-              type="button"
-              disabled={running}
-              onClick={runActiveBlock}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer"
-            >
-              <Play className="h-3 w-3 fill-current" />
-              {running ? '请求中...' : '运行当前块 (⌘Enter)'}
-            </button>
-
-            {activeBlock && (
-              <span className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 font-mono-code text-[10.5px] text-[var(--text-secondary)] max-w-80 truncate">
-                <span className="font-semibold text-[var(--accent)]">{activeBlock.method}</span>
-                <span className="truncate">{activeBlock.path}</span>
-              </span>
             )}
           </div>
         </div>

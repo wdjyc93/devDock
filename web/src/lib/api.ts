@@ -12,6 +12,9 @@ import type {
   ESMappingResult,
   Environment,
   GuardDecision,
+  JumpServerAsset,
+  JumpServerConfigSummary,
+  ParsedConnectionPayload,
   Project,
   RedisInfoSummary,
   RedisKeyDetail,
@@ -32,11 +35,13 @@ import type {
 export class ApiError extends Error {
   status: number;
   guard?: GuardDecision;
+  mfaRequired?: boolean;
 
-  constructor(message: string, status: number, guard?: GuardDecision) {
+  constructor(message: string, status: number, guard?: GuardDecision, mfaRequired?: boolean) {
     super(message);
     this.status = status;
     this.guard = guard;
+    this.mfaRequired = mfaRequired;
   }
 }
 
@@ -52,7 +57,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new ApiError(data.error || `请求失败 (${res.status})`, res.status, data.guard);
+    throw new ApiError(
+      data.error || `请求失败 (${res.status})`,
+      res.status,
+      data.guard,
+      Boolean(data.mfa_required)
+    );
   }
   return data as T;
 }
@@ -386,4 +396,78 @@ export const api = {
 
   sftpDownloadUrl: (targetId: string, remotePath: string) =>
     `/api/v1/ssh/${encodeURIComponent(targetId)}/sftp/download?path=${encodeURIComponent(remotePath)}`,
+
+  // Connection smart paste & JumpServer integration
+  parseConnectionText: (text: string) =>
+    request<ParsedConnectionPayload>('/api/v1/connections/parse', {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+
+  jumpServerGetConfig: () =>
+    request<JumpServerConfigSummary>('/api/v1/integrations/jumpserver'),
+
+  jumpServerSaveConfig: (payload: {
+    base_url: string;
+    default_env_id?: string;
+    skip_tls_verify?: boolean;
+    proxy_url?: string;
+    key_id?: string;
+    secret_key?: string;
+  }) =>
+    request<{ ok: boolean }>('/api/v1/integrations/jumpserver', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  jumpServerTest: (payload?: {
+    base_url?: string;
+    skip_tls_verify?: boolean;
+    proxy_url?: string;
+    key_id?: string;
+    secret_key?: string;
+  }) =>
+    request<{ ok: boolean; profile?: { id: string; name: string; username: string } }>(
+      '/api/v1/integrations/jumpserver/test',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }
+    ),
+
+  jumpServerListAssets: (search = '') =>
+    request<{ assets: JumpServerAsset[] }>(
+      `/api/v1/integrations/jumpserver/assets${search.trim() ? `?search=${encodeURIComponent(search.trim())}` : ''}`
+    ),
+
+  jumpServerImport: (payload: {
+    env_id: string;
+    mfa_code?: string;
+    items: Array<{
+      asset_id: string;
+      asset_name: string;
+      type: ConnectionType;
+      protocol: string;
+      account: string;
+      db_name?: string;
+      address?: string;
+      port?: number;
+    }>;
+  }) =>
+    request<{ ok: boolean; created: Connection[]; updated: Connection[] }>(
+      '/api/v1/integrations/jumpserver/import',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  jumpServerRefreshConnection: (connectionId: string, mfaCode = '') =>
+    request<{ ok: boolean; connection: Connection }>(
+      `/api/v1/integrations/jumpserver/connections/${encodeURIComponent(connectionId)}/refresh`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ mfa_code: mfaCode }),
+      }
+    ),
 };

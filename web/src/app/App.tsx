@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Columns2,
   Compass,
   Database,
   FileEdit,
@@ -29,15 +28,34 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { SettingsModal } from '@/components/SettingsModal';
 import { ConnectionHub } from '@/modules/connections/ConnectionHub';
 import { ConnectionModal } from '@/modules/connections/ConnectionModal';
-import { SQLWorkspace } from '@/modules/sql/SQLWorkspace';
-import { RedisWorkspace } from '@/modules/redis/RedisWorkspace';
-import { ESWorkspace } from '@/modules/es/ESWorkspace';
-import { SSHWorkspace } from '@/modules/ssh/SSHWorkspace';
-import { TextEditorWorkspace } from '@/modules/editor/TextEditorWorkspace';
-import { DevToolsWorkspace } from '@/modules/devtools/DevToolsWorkspace';
-import { TunnelsWorkspace } from '@/modules/tunnels/TunnelsWorkspace';
-import { AuditWorkspace } from '@/modules/audit/AuditWorkspace';
-import { RoadmapWorkspace } from '@/modules/roadmap/RoadmapWorkspace';
+
+const SQLWorkspace = lazy(() =>
+  import('@/modules/sql/SQLWorkspace').then((m) => ({ default: m.SQLWorkspace }))
+);
+const RedisWorkspace = lazy(() =>
+  import('@/modules/redis/RedisWorkspace').then((m) => ({ default: m.RedisWorkspace }))
+);
+const ESWorkspace = lazy(() =>
+  import('@/modules/es/ESWorkspace').then((m) => ({ default: m.ESWorkspace }))
+);
+const SSHWorkspace = lazy(() =>
+  import('@/modules/ssh/SSHWorkspace').then((m) => ({ default: m.SSHWorkspace }))
+);
+const TextEditorWorkspace = lazy(() =>
+  import('@/modules/editor/TextEditorWorkspace').then((m) => ({ default: m.TextEditorWorkspace }))
+);
+const DevToolsWorkspace = lazy(() =>
+  import('@/modules/devtools/DevToolsWorkspace').then((m) => ({ default: m.DevToolsWorkspace }))
+);
+const TunnelsWorkspace = lazy(() =>
+  import('@/modules/tunnels/TunnelsWorkspace').then((m) => ({ default: m.TunnelsWorkspace }))
+);
+const AuditWorkspace = lazy(() =>
+  import('@/modules/audit/AuditWorkspace').then((m) => ({ default: m.AuditWorkspace }))
+);
+const RoadmapWorkspace = lazy(() =>
+  import('@/modules/roadmap/RoadmapWorkspace').then((m) => ({ default: m.RoadmapWorkspace }))
+);
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
@@ -56,7 +74,6 @@ export const App: React.FC = () => {
     sidebarOpen,
     tabs,
     activeTabId,
-    splitTabId,
     setActiveProject,
     setActiveEnv,
     setActiveTab,
@@ -64,7 +81,6 @@ export const App: React.FC = () => {
     closeOtherTabs,
     closeRightTabs,
     closeAllTabs,
-    setSplitTab,
     pushToast,
     openTab,
     enqueueEditorFiles,
@@ -308,7 +324,6 @@ export const App: React.FC = () => {
   }
 
   const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0];
-  const splitTab = splitTabId ? tabs.find((t) => t.id === splitTabId) : null;
   const showResourceSidebar =
     sidebarOpen &&
     (activeTab.kind === 'hub' ||
@@ -342,15 +357,14 @@ export const App: React.FC = () => {
 
         {/* Main multi-tab + split-pane workspace */}
         <main className="flex flex-1 min-w-0 flex-col overflow-hidden">
-          {/* Tab strip */}
+          {/* Integrated IDE Tab strip */}
           <div
             onContextMenu={(e) => e.preventDefault()}
-            className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-1 select-none"
+            className="flex h-9 shrink-0 items-end justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2 pt-1 select-none"
           >
-            <div className="flex flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar">
+            <div className="flex flex-1 items-end gap-0.5 overflow-x-auto no-scrollbar">
               {tabs.map((tab) => {
                 const isMain = tab.id === activeTab.id;
-                const isSplit = tab.id === splitTab?.id;
                 const canCloseThisTab = tabs.length > 1 || tab.id !== 'tab-hub';
                 const tabConn = tab.connectionId
                   ? data.connections.find((c) => c.id === tab.connectionId)
@@ -380,14 +394,19 @@ export const App: React.FC = () => {
                       const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuHeight - 8));
                       setTabContextMenu({ tabId: tab.id, x, y });
                     }}
-                    className={`group flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs cursor-pointer transition-colors ${
+                    style={
                       isMain
-                        ? isProdTab
-                          ? 'bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium ring-1 ring-[var(--danger)]/45 shadow-xs'
-                          : 'bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium shadow-xs'
-                        : isSplit
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                          : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                        ? {
+                            boxShadow: isProdTab
+                              ? 'inset 0 2px 0 0 var(--danger)'
+                              : 'inset 0 2px 0 0 var(--accent)',
+                          }
+                        : undefined
+                    }
+                    className={`group relative flex max-w-56 shrink-0 items-center gap-1.5 px-2.5 text-xs cursor-pointer transition-colors ${
+                      isMain
+                        ? 'h-8 rounded-t-md border-t border-x border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium -mb-px pb-px z-10'
+                        : 'h-7 mb-0.5 rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)]/80 hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {renderTabIcon(tab.kind)}
@@ -411,9 +430,6 @@ export const App: React.FC = () => {
                         </span>
                       )
                     )}
-                    {isSplit && (
-                      <span className="shrink-0 rounded bg-[var(--accent)]/20 px-1 text-[9px]">右屏</span>
-                    )}
                     {canCloseThisTab && (
                       <button
                         type="button"
@@ -421,7 +437,11 @@ export const App: React.FC = () => {
                           e.stopPropagation();
                           closeTab(tab.id);
                         }}
-                        className="ml-0.5 rounded p-0.5 opacity-60 hover:bg-[var(--bg-hover)] hover:opacity-100"
+                        className={`ml-0.5 rounded p-0.5 hover:bg-[var(--bg-hover)] transition-opacity ${
+                          isMain
+                            ? 'opacity-65 hover:opacity-100'
+                            : 'opacity-0 group-hover:opacity-70 hover:!opacity-100'
+                        }`}
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -430,35 +450,23 @@ export const App: React.FC = () => {
                 );
               })}
             </div>
-
-            {splitTab && (
-              <div className="flex items-center gap-1 pl-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setSplitTab(null)}
-                  title="关闭分屏"
-                  className="inline-flex h-6 items-center gap-1 rounded border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 text-[11px] text-[var(--accent)]"
-                >
-                  <Columns2 className="h-3 w-3" />
-                  退出分屏
-                </button>
-              </div>
-            )}
           </div>
 
-          {/* Pane(s) — keep opened tabs mounted so switching preserves SQL drafts, results, and scroll state */}
+          {/* Panes — keep opened tabs mounted so switching preserves SQL drafts, results, and scroll state */}
           <div className="flex flex-1 min-h-0 overflow-hidden">
             {tabs.map((tab) => {
               const isMain = tab.id === activeTab.id;
-              const isSplit = Boolean(splitTab && tab.id === splitTab.id);
-              const paneClass = isMain
-                ? `order-1 flex-1 min-w-0 h-full overflow-hidden ${splitTab ? 'border-r border-[var(--border-strong)]' : ''}`
-                : isSplit
-                  ? 'order-2 flex-1 min-w-0 h-full overflow-hidden'
-                  : 'hidden';
               return (
-                <div key={tab.id} className={paneClass}>
-                  {renderTabContent(tab, isSplit)}
+                <div key={tab.id} className={isMain ? 'flex-1 min-w-0 h-full overflow-hidden' : 'hidden'}>
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full items-center justify-center bg-[var(--bg-canvas)] text-xs text-[var(--text-muted)]">
+                        正在加载工作区...
+                      </div>
+                    }
+                  >
+                    {renderTabContent(tab, false)}
+                  </Suspense>
                 </div>
               );
             })}
@@ -522,7 +530,7 @@ export const App: React.FC = () => {
               ref={tabMenuRef}
               onContextMenu={(e) => e.preventDefault()}
               style={{ left: tabContextMenu.x, top: tabContextMenu.y }}
-              className="fixed z-[70] w-40 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl select-none"
+              className="devdock-glass devdock-pop fixed z-[70] w-40 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs shadow-2xl select-none"
             >
               <button
                 type="button"

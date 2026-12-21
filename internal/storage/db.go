@@ -128,6 +128,13 @@ func (s *Store) migrate() error {
 		field_count INTEGER NOT NULL DEFAULT 0,
 		updated_at DATETIME NOT NULL
 	);
+
+	CREATE TABLE IF NOT EXISTS integration_configs (
+		provider TEXT PRIMARY KEY,
+		config_json TEXT NOT NULL DEFAULT '{}',
+		encrypted_secret BLOB,
+		updated_at DATETIME NOT NULL
+	);
 	`
 	if _, err := s.db.Exec(schema); err != nil {
 		return err

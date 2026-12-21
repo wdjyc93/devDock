@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { syncDevDockMonacoTheme, type DevDockThemePreset } from '@/lib/monacoTheme';
 import type {
   AIContextPayload,
   AIPendingRequest,
@@ -9,14 +10,21 @@ import type {
 
 const SETTINGS_STORAGE_KEY = 'devdock.settings.v1';
 
+export type ThemePresetId = DevDockThemePreset;
+export type AccentPresetId = 'blue' | 'emerald' | 'violet' | 'amber';
+
 export interface AppSettings {
   theme: 'dark' | 'light';
+  themePreset: ThemePresetId;
+  accentPreset: AccentPresetId;
   uiFontSize: number;
   editorFontSize: number;
   editorFontFamily: string;
   sqlDefaultLimit: number;
   sqlLineNumbers: boolean;
   sqlWordWrap: boolean;
+  sqlHideSystemDatabases: boolean;
+  autoCollapseSidebarInWorkspace: boolean;
   autoCheckUpdate: boolean;
   aiProvider: AIProviderId;
   aiModel: string;
@@ -27,12 +35,16 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
+  themePreset: 'obsidian',
+  accentPreset: 'blue',
   uiFontSize: 13,
   editorFontSize: 13,
   editorFontFamily: 'JetBrains Mono, SF Mono, Menlo, Monaco, Consolas, monospace',
   sqlDefaultLimit: 100,
   sqlLineNumbers: true,
   sqlWordWrap: true,
+  sqlHideSystemDatabases: true,
+  autoCollapseSidebarInWorkspace: true,
   autoCheckUpdate: true,
   aiProvider: 'auto',
   aiModel: '',
@@ -46,8 +58,22 @@ function loadSavedSettings(): AppSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const resolvedPreset: ThemePresetId =
+      parsed.themePreset &&
+      ['obsidian', 'daylight', 'graphite', 'aurora'].includes(parsed.themePreset)
+        ? parsed.themePreset
+        : parsed.theme === 'light'
+          ? 'daylight'
+          : 'obsidian';
+    const resolvedTheme: 'dark' | 'light' = resolvedPreset === 'daylight' ? 'light' : 'dark';
+    const resolvedAccent: AccentPresetId =
+      parsed.accentPreset && ['blue', 'emerald', 'violet', 'amber'].includes(parsed.accentPreset)
+        ? parsed.accentPreset
+        : 'blue';
     return {
-      theme: parsed.theme === 'light' ? 'light' : 'dark',
+      theme: resolvedTheme,
+      themePreset: resolvedPreset,
+      accentPreset: resolvedAccent,
       uiFontSize:
         typeof parsed.uiFontSize === 'number' && parsed.uiFontSize >= 12 && parsed.uiFontSize <= 16
           ? parsed.uiFontSize
@@ -75,6 +101,14 @@ function loadSavedSettings(): AppSettings {
         typeof parsed.sqlWordWrap === 'boolean'
           ? parsed.sqlWordWrap
           : DEFAULT_SETTINGS.sqlWordWrap,
+      sqlHideSystemDatabases:
+        typeof parsed.sqlHideSystemDatabases === 'boolean'
+          ? parsed.sqlHideSystemDatabases
+          : DEFAULT_SETTINGS.sqlHideSystemDatabases,
+      autoCollapseSidebarInWorkspace:
+        typeof parsed.autoCollapseSidebarInWorkspace === 'boolean'
+          ? parsed.autoCollapseSidebarInWorkspace
+          : DEFAULT_SETTINGS.autoCollapseSidebarInWorkspace,
       autoCheckUpdate:
         typeof parsed.autoCheckUpdate === 'boolean'
           ? parsed.autoCheckUpdate
@@ -112,9 +146,27 @@ function saveSettings(settings: AppSettings) {
 export function applyVisualSettings(settings: AppSettings) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  root.classList.toggle('dark', settings.theme === 'dark');
+  const effectiveTheme: 'dark' | 'light' =
+    settings.themePreset === 'daylight' ? 'light' : settings.theme;
+  root.classList.toggle('dark', effectiveTheme === 'dark');
+  root.dataset.themePreset = settings.themePreset;
+  root.dataset.accentPreset = settings.accentPreset;
   root.style.setProperty('--ui-font-size', `${settings.uiFontSize}px`);
   root.style.setProperty('--font-mono', settings.editorFontFamily);
+  syncDevDockMonacoTheme(effectiveTheme, settings.themePreset);
+
+  const win = window as unknown as {
+    webkit?: {
+      messageHandlers?: {
+        devdockWindow?: { postMessage: (payload: unknown) => void };
+      };
+    };
+  };
+  win.webkit?.messageHandlers?.devdockWindow?.postMessage({
+    action: 'setTheme',
+    theme: effectiveTheme,
+    preset: settings.themePreset,
+  });
 }
 
 const initialSettings = loadSavedSettings();
@@ -213,6 +265,19 @@ interface WorkspaceState {
   resolveConfirm: (ok: boolean) => void;
 }
 
+const DEDICATED_WORKSPACE_SECTIONS = new Set<PrimarySection>(['sql', 'redis', 'es', 'ssh']);
+
+function resolveSidebarOpen(
+  currentOpen: boolean,
+  autoCollapse: boolean,
+  targetSection: PrimarySection
+): boolean {
+  if (!autoCollapse) return currentOpen;
+  if (DEDICATED_WORKSPACE_SECTIONS.has(targetSection)) return false;
+  if (targetSection === 'hub') return true;
+  return currentOpen;
+}
+
 const DEFAULT_HUB_TAB: WorkspaceTab = {
   id: 'tab-hub',
   title: '连接中心',
@@ -246,7 +311,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   confirmState: null,
 
   setTheme: (theme) => {
-    const nextSettings = { ...get().settings, theme };
+    const preset: ThemePresetId = theme === 'light' ? 'daylight' : 'obsidian';
+    const nextSettings = { ...get().settings, theme, themePreset: preset };
     applyVisualSettings(nextSettings);
     saveSettings(nextSettings);
     set({ theme, settings: nextSettings });
@@ -254,17 +320,31 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   toggleTheme: () => {
     const next: 'dark' | 'light' = get().theme === 'dark' ? 'light' : 'dark';
-    const nextSettings: AppSettings = { ...get().settings, theme: next };
+    const nextPreset: ThemePresetId = next === 'light' ? 'daylight' : 'obsidian';
+    const nextSettings: AppSettings = { ...get().settings, theme: next, themePreset: nextPreset };
     applyVisualSettings(nextSettings);
     saveSettings(nextSettings);
     set({ theme: next, settings: nextSettings });
   },
 
   updateSettings: (patch) => {
-    const nextSettings = { ...get().settings, ...patch };
+    const state = get();
+    const merged = { ...state.settings, ...patch };
+    if (patch.themePreset) {
+      merged.theme = patch.themePreset === 'daylight' ? 'light' : 'dark';
+    } else if (patch.theme) {
+      merged.themePreset = patch.theme === 'light' ? 'daylight' : 'obsidian';
+    }
+    const nextSettings = merged;
     applyVisualSettings(nextSettings);
     saveSettings(nextSettings);
-    set({ theme: nextSettings.theme, settings: nextSettings });
+    let nextSidebarOpen = state.sidebarOpen;
+    if (typeof patch.autoCollapseSidebarInWorkspace === 'boolean') {
+      nextSidebarOpen = patch.autoCollapseSidebarInWorkspace
+        ? resolveSidebarOpen(state.sidebarOpen, true, state.activeSection)
+        : true;
+    }
+    set({ theme: nextSettings.theme, settings: nextSettings, sidebarOpen: nextSidebarOpen });
   },
 
   resetSettings: () => {
@@ -307,24 +387,23 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   closeNewConnectionModal: () =>
     set({ newConnectionModalOpen: false, editingConnectionId: null, cloningConnectionId: null }),
 
-  openTab: (tab, openInSplit = false) =>
+  openTab: (tab, _openInSplit = false) =>
     set((state) => {
       const exists = state.tabs.find((t) => t.id === tab.id);
       const nextTabs = exists
         ? state.tabs.map((t) => (t.id === tab.id ? { ...t, ...tab } : t))
         : [...state.tabs, tab];
 
-      if (openInSplit && state.activeTabId !== tab.id) {
-        return {
-          tabs: nextTabs,
-          splitTabId: tab.id,
-          activeSection: tab.kind,
-        };
-      }
       return {
         tabs: nextTabs,
         activeTabId: tab.id,
+        splitTabId: null,
         activeSection: tab.kind,
+        sidebarOpen: resolveSidebarOpen(
+          state.sidebarOpen,
+          state.settings.autoCollapseSidebarInWorkspace,
+          tab.kind
+        ),
       };
     }),
 
@@ -336,11 +415,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         state.activeTabId === id ? nextTabs[nextTabs.length - 1].id : state.activeTabId;
       const nextSplit = state.splitTabId === id ? null : state.splitTabId;
       const activeObj = nextTabs.find((t) => t.id === nextActive);
+      const nextSection = activeObj ? activeObj.kind : 'hub';
       return {
         tabs: nextTabs,
         activeTabId: nextActive,
         splitTabId: nextSplit === nextActive ? null : nextSplit,
-        activeSection: activeObj ? activeObj.kind : 'hub',
+        activeSection: nextSection,
+        sidebarOpen: resolveSidebarOpen(
+          state.sidebarOpen,
+          state.settings.autoCollapseSidebarInWorkspace,
+          nextSection
+        ),
       };
     }),
 
@@ -353,6 +438,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         activeTabId: target.id,
         splitTabId: null,
         activeSection: target.kind,
+        sidebarOpen: resolveSidebarOpen(
+          state.sidebarOpen,
+          state.settings.autoCollapseSidebarInWorkspace,
+          target.kind
+        ),
       };
     }),
 
@@ -368,28 +458,45 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           ? state.splitTabId
           : null;
       const activeObj = nextTabs.find((t) => t.id === nextActive);
+      const nextSection = activeObj ? activeObj.kind : 'hub';
       return {
         tabs: nextTabs,
         activeTabId: nextActive,
         splitTabId: nextSplit,
-        activeSection: activeObj ? activeObj.kind : 'hub',
+        activeSection: nextSection,
+        sidebarOpen: resolveSidebarOpen(
+          state.sidebarOpen,
+          state.settings.autoCollapseSidebarInWorkspace,
+          nextSection
+        ),
       };
     }),
 
   closeAllTabs: () =>
-    set(() => ({
+    set((state) => ({
       tabs: [DEFAULT_HUB_TAB],
       activeTabId: DEFAULT_HUB_TAB.id,
       splitTabId: null,
       activeSection: 'hub',
+      sidebarOpen: resolveSidebarOpen(
+        state.sidebarOpen,
+        state.settings.autoCollapseSidebarInWorkspace,
+        'hub'
+      ),
     })),
 
   setActiveTab: (id) =>
     set((state) => {
       const tab = state.tabs.find((t) => t.id === id);
+      const nextSection = tab ? tab.kind : state.activeSection;
       return {
         activeTabId: id,
-        activeSection: tab ? tab.kind : state.activeSection,
+        activeSection: nextSection,
+        sidebarOpen: resolveSidebarOpen(
+          state.sidebarOpen,
+          state.settings.autoCollapseSidebarInWorkspace,
+          nextSection
+        ),
       };
     }),
 
@@ -398,7 +505,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       splitTabId: id && id !== state.activeTabId ? id : null,
     })),
 
-  sendToDevTool: (toolId, payload, split = true) => {
+  sendToDevTool: (toolId, payload, _split = false) => {
     const tab: WorkspaceTab = {
       id: 'tab-devtools',
       title: '开发小工具箱',
@@ -406,7 +513,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       toolId,
       initialPayload: payload,
     };
-    get().openTab(tab, split);
+    get().openTab(tab, false);
   },
 
   pushToast: (toast) => {

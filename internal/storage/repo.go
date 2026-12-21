@@ -632,3 +632,54 @@ func (s *Store) DeleteSchemaMemory(connectionID string) error {
 	_, err := s.db.Exec(`DELETE FROM ai_schema_memory WHERE connection_id = ?`, connectionID)
 	return err
 }
+
+// --- Integration Configs (JumpServer, etc.) ---
+
+func (s *Store) GetIntegration(provider string, cfgOut any, secOut any) (bool, bool, error) {
+	var cfgRaw string
+	var enc []byte
+	err := s.db.QueryRow(
+		`SELECT config_json, encrypted_secret FROM integration_configs WHERE provider = ?`,
+		provider,
+	).Scan(&cfgRaw, &enc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	if cfgOut != nil && cfgRaw != "" {
+		if err := json.Unmarshal([]byte(cfgRaw), cfgOut); err != nil {
+			return false, false, err
+		}
+	}
+	hasSecret := len(enc) > 0
+	if hasSecret && secOut != nil {
+		if err := s.cipher.DecryptJSON(enc, secOut); err != nil {
+			return false, false, fmt.Errorf("decrypt integration secret: %w", err)
+		}
+	}
+	return true, hasSecret, nil
+}
+
+func (s *Store) SaveIntegration(provider string, cfg any, encSecret []byte) error {
+	cfgBytes, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	_, err = s.db.Exec(
+		`INSERT INTO integration_configs (provider, config_json, encrypted_secret, updated_at)
+		 VALUES (?, ?, ?, ?)
+		 ON CONFLICT(provider) DO UPDATE SET
+		   config_json = excluded.config_json,
+		   encrypted_secret = excluded.encrypted_secret,
+		   updated_at = excluded.updated_at`,
+		provider, string(cfgBytes), encSecret, now,
+	)
+	return err
+}
+
+func (s *Store) EncryptSecretJSON(v any) ([]byte, error) {
+	return s.cipher.EncryptJSON(v)
+}

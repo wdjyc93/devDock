@@ -273,11 +273,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 pt-[12vh] px-4"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 backdrop-blur-[2px] pt-[12vh] px-4"
       onClick={() => setCommandPaletteOpen(false)}
     >
       <div
-        className="w-full max-w-xl overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl"
+        className="devdock-glass devdock-pop w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--border-strong)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
@@ -355,7 +355,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3.5 py-1.5 text-[11px] text-[var(--text-muted)]">
-          <span>↑↓ 选择 · Enter 打开 · Shift+Enter 在右侧分屏打开</span>
+          <span>↑↓ 选择 · Enter 打开 · Esc 关闭</span>
           <span className="inline-flex items-center gap-2">
             <Shield className="h-3 w-3" />
             <History className="h-3 w-3" />
