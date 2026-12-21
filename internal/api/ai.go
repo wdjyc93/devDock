@@ -200,6 +200,9 @@ func (s *Server) enrichRequestWithMemory(ctx context.Context, req *ai.StreamRequ
 	if err != nil || (conn.Type != "mysql" && conn.Type != "es") {
 		return nil
 	}
+	req.CanQueryReadOnly = true
+	req.QueryEngine = conn.Type
+	req.QueryConnection = conn.Name
 
 	scope := req.Scope
 	if scope == "" {
@@ -223,7 +226,15 @@ func (s *Server) enrichRequestWithMemory(ctx context.Context, req *ai.StreamRequ
 	}
 
 	var memCtx string
-	searchInput := req.Prompt + "\n" + req.Context
+	// Include recent user turns when user sends short follow-ups like "继续" so schema search retains topic keywords
+	var histPrompt strings.Builder
+	for i := len(req.History) - 1; i >= 0 && histPrompt.Len() < 400; i-- {
+		if req.History[i].Role == "user" {
+			histPrompt.WriteString(req.History[i].Content)
+			histPrompt.WriteByte('\n')
+		}
+	}
+	searchInput := req.Prompt + "\n" + histPrompt.String() + "\n" + req.Context
 	if conn.Type == "mysql" {
 		var snap sqldriver.ConnectionSchemaSnapshot
 		if json.Unmarshal([]byte(rec.SnapshotJSON), &snap) == nil && len(snap.Tables) > 0 {
@@ -237,14 +248,33 @@ func (s *Server) enrichRequestWithMemory(ctx context.Context, req *ai.StreamRequ
 	}
 
 	if memCtx != "" {
-		if strings.TrimSpace(req.Context) != "" {
-			req.Context = memCtx + "\n--- 当前编辑器实时片段 ---\n" + strings.TrimSpace(req.Context)
+		liveSnippet := extractLiveEditorSnippet(req.Context)
+		if liveSnippet != "" {
+			// Place live editor SQL / request block right at the top of context before schema memory
+			req.Context = "--- 当前编辑器实时片段 ---\n" + liveSnippet + "\n\n" + memCtx
 		} else {
 			req.Context = memCtx
 		}
 		return memorySummaryPayload(rec, true)
 	}
 	return nil
+}
+
+func extractLiveEditorSnippet(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	for _, marker := range []string{"当前编辑器 SQL:", "当前光标请求块:", "当前索引 Mapping 字段:"} {
+		if idx := strings.Index(trimmed, marker); idx >= 0 {
+			return strings.TrimSpace(trimmed[idx:])
+		}
+	}
+	// If frontend already did not include bulk table dump, keep trimmed context up to 3KB
+	if !strings.Contains(trimmed, "当前表结构(") {
+		return trimmed
+	}
+	return ""
 }
 
 func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +307,7 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 
 	// Enrich prompt with persistent cross-DB / cross-index schema memory when connected
@@ -285,24 +315,135 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 
 	start := time.Now()
 	var usedProvider string
+	var metaSent bool
+	var roundResults strings.Builder
+	var lastVisibleEndsWithNL = true
+	var needSepBeforeNextText bool
 
-	err := s.aiSvc.Stream(
-		ctx,
-		req,
-		func(p ai.ProviderInfo) {
-			usedProvider = string(p.ID)
-			sendEvent("meta", map[string]any{
-				"provider": p.ID,
-				"name":     p.Name,
-				"version":  p.Version,
-				"path":     p.BinaryPath,
-				"memory":   memMeta,
+	var err error
+	for round := 0; round <= aiMaxQueryRounds; round++ {
+		if round == aiMaxQueryRounds {
+			// Final synthesis round: disable additional devdock_query blocks so AI always delivers a complete answer.
+			req.CanQueryReadOnly = false
+			req.FinalSummaryOnly = true
+		}
+
+		var roundRaw strings.Builder
+		var prepSent bool
+		filter := ai.NewDevDockQueryStreamFilter(func() {
+			if !prepSent {
+				prepSent = true
+				sendEvent("tool", map[string]any{
+					"id":      fmt.Sprintf("r%d-prep", round),
+					"phase":   "running",
+					"engine":  req.QueryEngine,
+					"label":   "AI 正在组织只读查询...",
+					"summary": "",
+				})
+			}
+		})
+
+		err = s.aiSvc.Stream(
+			ctx,
+			req,
+			func(p ai.ProviderInfo) {
+				usedProvider = string(p.ID)
+				if !metaSent {
+					metaSent = true
+					sendEvent("meta", map[string]any{
+						"provider":           p.ID,
+						"name":               p.Name,
+						"version":            p.Version,
+						"path":               p.BinaryPath,
+						"memory":             memMeta,
+						"can_query_readonly": req.CanQueryReadOnly,
+						"query_engine":       req.QueryEngine,
+					})
+				}
+			},
+			func(chunk string) {
+				roundRaw.WriteString(chunk)
+				visible := filter.Write(chunk)
+				if visible != "" {
+					if needSepBeforeNextText && !strings.HasPrefix(visible, "\n") {
+						sendEvent("delta", map[string]any{"text": "\n\n"})
+					}
+					needSepBeforeNextText = false
+					lastVisibleEndsWithNL = strings.HasSuffix(visible, "\n")
+					sendEvent("delta", map[string]any{"text": visible})
+				}
+			},
+		)
+		if rem := filter.Flush(); rem != "" {
+			if needSepBeforeNextText && !strings.HasPrefix(rem, "\n") {
+				sendEvent("delta", map[string]any{"text": "\n\n"})
+			}
+			needSepBeforeNextText = false
+			lastVisibleEndsWithNL = strings.HasSuffix(rem, "\n")
+			sendEvent("delta", map[string]any{"text": rem})
+		}
+		if prepSent {
+			sendEvent("tool", map[string]any{
+				"id":      fmt.Sprintf("r%d-prep", round),
+				"phase":   "done",
+				"engine":  req.QueryEngine,
+				"label":   "已解析只读查询指令",
+				"summary": "",
 			})
-		},
-		func(chunk string) {
-			sendEvent("delta", map[string]any{"text": chunk})
-		},
-	)
+		}
+		if err != nil {
+			break
+		}
+
+		specs := ai.ExtractDevDockQueries(roundRaw.String())
+		if len(specs) == 0 || !req.CanQueryReadOnly {
+			break
+		}
+
+		if len(specs) > aiMaxQueriesPerRnd {
+			specs = specs[:aiMaxQueriesPerRnd]
+		}
+		if roundResults.Len() > 0 {
+			roundResults.WriteByte('\n')
+		}
+		roundResults.WriteString(fmt.Sprintf("### 第 %d 轮只读查询结果\n", round+1))
+		for idx, spec := range specs {
+			qID := fmt.Sprintf("r%d-q%d", round, idx)
+			label := queryDisplayLabel(req.QueryEngine, spec)
+			sendEvent("tool", map[string]any{
+				"id":      qID,
+				"phase":   "running",
+				"engine":  req.QueryEngine,
+				"label":   label,
+				"summary": "只读执行中（单条超过 60 秒自动断连）...",
+			})
+			formatted, pillSummary, qErr := s.executeAIReadOnlyQuery(ctx, req.ConnectionID, req.ActiveTarget, spec)
+			if qErr != nil {
+				sendEvent("tool", map[string]any{
+					"id":      qID,
+					"phase":   "error",
+					"engine":  req.QueryEngine,
+					"label":   label,
+					"summary": truncateString(qErr.Error(), 120),
+				})
+				roundResults.WriteString(fmt.Sprintf("- 查询 `%s` 失败：%s\n", label, qErr.Error()))
+				continue
+			}
+			sendEvent("tool", map[string]any{
+				"id":      qID,
+				"phase":   "done",
+				"engine":  req.QueryEngine,
+				"label":   label,
+				"summary": pillSummary,
+			})
+			roundResults.WriteString(formatted)
+		}
+
+		req.QueryRoundResults = truncateUTF8BytesLocal(roundResults.String(), aiTotalRoundBytes)
+		if !lastVisibleEndsWithNL {
+			needSepBeforeNextText = true
+		}
+	}
 
 	durMs := time.Since(start).Milliseconds()
 	taskName := req.Task

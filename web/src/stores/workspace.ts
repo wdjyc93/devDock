@@ -369,9 +369,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   closeAIDrawer: () => set({ aiDrawerOpen: false }),
   toggleAIDrawer: () => set((s) => ({ aiDrawerOpen: !s.aiDrawerOpen })),
   setAIContext: (ctx, applyHandler) =>
-    set({
-      aiContext: ctx,
-      aiApplyHandler: applyHandler ?? null,
+    set((s) => {
+      const nextHandler = applyHandler ?? null;
+      if (s.aiContext === ctx && s.aiApplyHandler === nextHandler) {
+        return s;
+      }
+      return {
+        aiContext: ctx,
+        aiApplyHandler: nextHandler,
+      };
     }),
   clearAIPendingRequest: () => set({ aiPendingRequest: null }),
 

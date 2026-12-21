@@ -21,12 +21,23 @@ export interface AIStreamMeta {
   version?: string;
   path?: string;
   memory?: AISchemaMemorySummary;
+  can_query_readonly?: boolean;
+  query_engine?: string;
+}
+
+export interface AIToolEvent {
+  id: string;
+  phase: 'running' | 'done' | 'error';
+  engine?: string;
+  label: string;
+  summary?: string;
 }
 
 export async function streamAIChat(
   params: AIStreamParams,
   callbacks: {
     onMeta?: (meta: AIStreamMeta) => void;
+    onTool?: (tool: AIToolEvent) => void;
     onDelta: (text: string) => void;
     onDone?: (durationMs: number) => void;
   },
@@ -74,6 +85,8 @@ export async function streamAIChat(
 
     if (eventName === 'meta' && callbacks.onMeta) {
       callbacks.onMeta(parsed as unknown as AIStreamMeta);
+    } else if (eventName === 'tool' && callbacks.onTool) {
+      callbacks.onTool(parsed as unknown as AIToolEvent);
     } else if (eventName === 'delta') {
       const text = typeof parsed.text === 'string' ? parsed.text : '';
       if (text) callbacks.onDelta(text);

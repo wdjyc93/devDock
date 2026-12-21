@@ -6,7 +6,9 @@ export interface SQLCompletionSchema {
   databases: string[];
   tables: SQLTableInfo[];
   columnsByTable: Record<string, SQLColumnInfo[]>;
-  fetchTableColumns?: (tableName: string) => Promise<SQLColumnInfo[]>;
+  fetchTableColumns?: (tableName: string, dbName?: string) => Promise<SQLColumnInfo[]>;
+  fetchDatabaseTables?: (dbName: string) => Promise<SQLTableInfo[]>;
+  getCachedTableColumns?: (tableName: string, dbName?: string) => SQLColumnInfo[] | undefined;
 }
 
 const schemaByModelUri = new Map<string, SQLCompletionSchema>();
@@ -268,32 +270,45 @@ function getCurrentStatement(fullText: string, cursorOffset: number): { statemen
   };
 }
 
+interface TableRef {
+  db?: string;
+  table: string;
+}
+
 interface ParsedTableRefs {
-  aliasToTable: Map<string, string>; // lower alias -> canonical table name
+  aliasToRef: Map<string, TableRef>; // lower alias -> { db?, table }
   tableToAlias: Map<string, string>; // canonical table name -> display alias
-  referencedTables: string[]; // canonical table names in order of appearance
+  tableToDb: Map<string, string>; // lower table name -> canonical db name
+  referencedRefs: TableRef[]; // referenced tables in order of appearance
 }
 
 function parseTableReferences(
   statement: string,
-  tableLookup: Map<string, string>
+  tableLookup: Map<string, string>,
+  databaseLookup: Map<string, string>
 ): ParsedTableRefs {
   const cleaned = stripCommentsAndStrings(statement);
-  const aliasToTable = new Map<string, string>();
+  const aliasToRef = new Map<string, TableRef>();
   const tableToAlias = new Map<string, string>();
+  const tableToDb = new Map<string, string>();
   const referencedSet = new Set<string>();
-  const referencedTables: string[] = [];
+  const referencedRefs: TableRef[] = [];
 
-  const registerRef = (rawTable: string, rawAlias?: string) => {
-    const canonical = tableLookup.get(rawTable.toLowerCase()) || rawTable;
-    if (!referencedSet.has(canonical)) {
-      referencedSet.add(canonical);
-      referencedTables.push(canonical);
+  const registerRef = (rawDb: string | undefined, rawTable: string, rawAlias?: string) => {
+    const db = rawDb ? databaseLookup.get(rawDb.toLowerCase()) || rawDb : undefined;
+    const canonical = db ? rawTable : tableLookup.get(rawTable.toLowerCase()) || rawTable;
+    const dedupeKey = `${(db || '').toLowerCase()}::${canonical.toLowerCase()}`;
+    if (!referencedSet.has(dedupeKey)) {
+      referencedSet.add(dedupeKey);
+      referencedRefs.push({ db, table: canonical });
+    }
+    if (db && !tableToDb.has(canonical.toLowerCase())) {
+      tableToDb.set(canonical.toLowerCase(), db);
     }
     if (rawAlias) {
       const upperAlias = rawAlias.toUpperCase();
       if (!NON_ALIAS_KEYWORDS.has(upperAlias)) {
-        aliasToTable.set(rawAlias.toLowerCase(), canonical);
+        aliasToRef.set(rawAlias.toLowerCase(), { db, table: canonical });
         if (!tableToAlias.has(canonical)) {
           tableToAlias.set(canonical, rawAlias);
         }
@@ -303,17 +318,18 @@ function parseTableReferences(
 
   // Match FROM / JOIN / UPDATE / INTO [db.]table [AS] [alias]
   const refRegex =
-    /\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:(?:`[^`]+`|[a-zA-Z0-9_$]+)\s*\.\s*)?(?:`([^`]+)`|([a-zA-Z0-9_$]+))(?:\s+(?:AS\s+)?(?:`([^`]+)`|([a-zA-Z0-9_$]+)))?/gi;
+    /\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:(?:`([^`]+)`|([a-zA-Z0-9_$]+))\s*\.\s*)?(?:`([^`]+)`|([a-zA-Z0-9_$]+))(?:\s+(?:AS\s+)?(?:`([^`]+)`|([a-zA-Z0-9_$]+)))?/gi;
   let m: RegExpExecArray | null;
   while ((m = refRegex.exec(cleaned)) !== null) {
-    const tbl = m[1] || m[2];
-    const alias = m[3] || m[4];
+    const rawDb = m[1] || m[2];
+    const tbl = m[3] || m[4];
+    const alias = m[5] || m[6];
     if (tbl && !NON_ALIAS_KEYWORDS.has(tbl.toUpperCase())) {
-      registerRef(tbl, alias);
+      registerRef(rawDb, tbl, alias);
     }
   }
 
-  // Also parse comma-separated table lists in FROM clause: FROM a t1, b t2 WHERE ...
+  // Also parse comma-separated table lists in FROM clause: FROM a t1, other_db.b t2 WHERE ...
   const fromClauseRegex = /\bFROM\s+([\s\S]*?)(?:\bWHERE\b|\bJOIN\b|\bLEFT\b|\bRIGHT\b|\bINNER\b|\bCROSS\b|\bGROUP\b|\bORDER\b|\bHAVING\b|\bLIMIT\b|\bUNION\b|$)/gi;
   while ((m = fromClauseRegex.exec(cleaned)) !== null) {
     const segment = m[1];
@@ -322,18 +338,19 @@ function parseTableReferences(
     for (const part of parts) {
       const pm = part
         .trim()
-        .match(/^(?:(?:`[^`]+`|[a-zA-Z0-9_$]+)\s*\.\s*)?(?:`([^`]+)`|([a-zA-Z0-9_$]+))(?:\s+(?:AS\s+)?(?:`([^`]+)`|([a-zA-Z0-9_$]+)))?/i);
+        .match(/^(?:(?:`([^`]+)`|([a-zA-Z0-9_$]+))\s*\.\s*)?(?:`([^`]+)`|([a-zA-Z0-9_$]+))(?:\s+(?:AS\s+)?(?:`([^`]+)`|([a-zA-Z0-9_$]+)))?/i);
       if (pm) {
-        const tbl = pm[1] || pm[2];
-        const alias = pm[3] || pm[4];
+        const rawDb = pm[1] || pm[2];
+        const tbl = pm[3] || pm[4];
+        const alias = pm[5] || pm[6];
         if (tbl && !NON_ALIAS_KEYWORDS.has(tbl.toUpperCase())) {
-          registerRef(tbl, alias);
+          registerRef(rawDb, tbl, alias);
         }
       }
     }
   }
 
-  return { aliasToTable, tableToAlias, referencedTables };
+  return { aliasToRef, tableToAlias, tableToDb, referencedRefs };
 }
 
 function detectClauseContext(textBeforeCursor: string): ClauseContext {
@@ -465,6 +482,11 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
         const columnsByTable = schema?.columnsByTable || {};
         const activeDB = schema?.activeDB || '';
 
+        const databaseLookup = new Map<string, string>();
+        for (const db of databases) {
+          databaseLookup.set(db.toLowerCase(), db);
+        }
+
         const tableLookup = new Map<string, string>();
         for (const t of tables) {
           tableLookup.set(t.name.toLowerCase(), t.name);
@@ -474,6 +496,71 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
             tableLookup.set(tName.toLowerCase(), tName);
           }
         }
+
+        const resolveColumnsForRef = async (ref: TableRef): Promise<SQLColumnInfo[]> => {
+          const targetDB = ref.db || activeDB;
+          const isCurrentDB = !targetDB || targetDB === activeDB;
+          let cols = isCurrentDB
+            ? columnsByTable[ref.table]
+            : schema?.getCachedTableColumns?.(ref.table, targetDB);
+          if ((!cols || cols.length === 0) && schema?.fetchTableColumns) {
+            try {
+              cols = await schema.fetchTableColumns(ref.table, targetDB);
+            } catch {
+              cols = [];
+            }
+          }
+          return cols || [];
+        };
+
+        const buildColumnSuggestionsForRef = (
+          cols: SQLColumnInfo[],
+          displayTable: string,
+          replaceRange: Monaco.IRange
+        ): Monaco.languages.CompletionItem[] => {
+          const suggestions: Monaco.languages.CompletionItem[] = cols.map((col, idx) => ({
+            label: {
+              label: col.name,
+              detail: ` ${col.data_type}`,
+              description: col.comment || (col.primary_key ? 'PK' : displayTable),
+            },
+            kind: monaco.languages.CompletionItemKind.Field,
+            insertText: col.name,
+            detail: formatColumnDetail(col, displayTable),
+            documentation: { value: formatColumnDocs(col, displayTable) },
+            sortText: `0_${String(idx).padStart(4, '0')}_${col.name}`,
+            range: replaceRange,
+          }));
+          suggestions.push({
+            label: '*',
+            kind: monaco.languages.CompletionItemKind.Operator,
+            insertText: '*',
+            detail: `${displayTable} 全部字段`,
+            sortText: '1_*',
+            range: replaceRange,
+          });
+          return suggestions;
+        };
+
+        const buildTableSuggestionsForDB = (
+          dbTables: SQLTableInfo[],
+          targetDB: string,
+          replaceRange: Monaco.IRange
+        ): Monaco.languages.CompletionItem[] =>
+          dbTables.map((t, idx) => ({
+            label: {
+              label: t.name,
+              description: t.type === 'VIEW' ? `${targetDB} · VIEW` : `${targetDB} · TABLE`,
+            },
+            kind:
+              t.type === 'VIEW'
+                ? monaco.languages.CompletionItemKind.Interface
+                : monaco.languages.CompletionItemKind.Class,
+            insertText: t.name,
+            detail: formatTableDetail(t, targetDB),
+            sortText: `0_${String(idx).padStart(4, '0')}_${t.name}`,
+            range: replaceRange,
+          }));
 
         const fullText = model.getValue();
         const cursorOffset = model.getOffsetAt(position);
@@ -492,15 +579,54 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
           }
         }
 
-        const { aliasToTable, tableToAlias, referencedTables } = parseTableReferences(
+        const { aliasToRef, tableToAlias, tableToDb, referencedRefs } = parseTableReferences(
           statement,
-          tableLookup
+          tableLookup,
+          databaseLookup
         );
 
         const lineContent = model.getLineContent(position.lineNumber);
         const lineUntilCursor = lineContent.slice(0, position.column - 1);
 
-        // 1. Check dot-qualified completion: alias.col | table.col | db.table
+        // 1a. Check two-level dot-qualified completion: db.table.col
+        const twoDotMatch = lineUntilCursor.match(
+          /(?:`([^`]+)`|([a-zA-Z0-9_$]+))\s*\.\s*(?:`([^`]+)`|([a-zA-Z0-9_$]+))\s*\.\s*`?([a-zA-Z0-9_$]*)$/
+        );
+        if (twoDotMatch) {
+          const rawDb = (twoDotMatch[1] || twoDotMatch[2] || '').trim();
+          const rawTable = (twoDotMatch[3] || twoDotMatch[4] || '').trim();
+          const partial = twoDotMatch[5] || '';
+          const matchedDb = databaseLookup.get(rawDb.toLowerCase());
+          if (matchedDb && rawTable) {
+            const replaceRange: Monaco.IRange = {
+              startLineNumber: position.lineNumber,
+              endLineNumber: position.lineNumber,
+              startColumn: position.column - partial.length,
+              endColumn: position.column,
+            };
+            const dbTables =
+              matchedDb === activeDB
+                ? tables
+                : schema?.fetchDatabaseTables
+                  ? await schema.fetchDatabaseTables(matchedDb)
+                  : [];
+            const canonicalTbl =
+              dbTables.find((t) => t.name.toLowerCase() === rawTable.toLowerCase())?.name ||
+              rawTable;
+            const cols = await resolveColumnsForRef({ db: matchedDb, table: canonicalTbl });
+            if (cols.length > 0) {
+              return {
+                suggestions: buildColumnSuggestionsForRef(
+                  cols,
+                  `${matchedDb}.${canonicalTbl}`,
+                  replaceRange
+                ),
+              };
+            }
+          }
+        }
+
+        // 1b. Check single-level dot-qualified completion: alias.col | table.col | db.table
         const dotMatch = lineUntilCursor.match(
           /(?:`([^`]+)`|([a-zA-Z0-9_$]+))\s*\.\s*`?([a-zA-Z0-9_$]*)$/
         );
@@ -515,60 +641,53 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
             endColumn: position.column,
           };
 
-          const resolvedTable =
-            aliasToTable.get(qualifierLower) || tableLookup.get(qualifierLower);
-          if (resolvedTable) {
-            let cols = columnsByTable[resolvedTable];
-            if ((!cols || cols.length === 0) && schema?.fetchTableColumns) {
-              try {
-                cols = await schema.fetchTableColumns(resolvedTable);
-              } catch {
-                cols = [];
-              }
-            }
-            if (cols && cols.length > 0) {
-              const suggestions: Monaco.languages.CompletionItem[] = cols.map((col, idx) => ({
-                label: {
-                  label: col.name,
-                  detail: ` ${col.data_type}`,
-                  description: col.comment || (col.primary_key ? 'PK' : resolvedTable),
-                },
-                kind: monaco.languages.CompletionItemKind.Field,
-                insertText: col.name,
-                detail: formatColumnDetail(col, resolvedTable),
-                documentation: { value: formatColumnDocs(col, resolvedTable) },
-                sortText: `0_${String(idx).padStart(4, '0')}_${col.name}`,
-                range: replaceRange,
-              }));
-              suggestions.push({
-                label: '*',
-                kind: monaco.languages.CompletionItemKind.Operator,
-                insertText: '*',
-                detail: `${resolvedTable} 全部字段`,
-                sortText: '1_*',
-                range: replaceRange,
-              });
-              return { suggestions };
+          const ctxBeforeDot = detectClauseContext(
+            textBeforeCursorInStmt.slice(0, Math.max(0, textBeforeCursorInStmt.length - dotMatch[0].length))
+          );
+          const matchedDb = databaseLookup.get(qualifierLower);
+          const aliasRef = aliasToRef.get(qualifierLower);
+          const currentTable = tableLookup.get(qualifierLower);
+          const crossDbForTable = tableToDb.get(qualifierLower);
+
+          const suggestTablesForMatchedDB = async (dbName: string) => {
+            const dbTables =
+              dbName === activeDB
+                ? tables
+                : schema?.fetchDatabaseTables
+                  ? await schema.fetchDatabaseTables(dbName)
+                  : [];
+            return { suggestions: buildTableSuggestionsForDB(dbTables, dbName, replaceRange) };
+          };
+
+          if (ctxBeforeDot === 'table' && matchedDb) {
+            return await suggestTablesForMatchedDB(matchedDb);
+          }
+
+          if (aliasRef) {
+            const cols = await resolveColumnsForRef(aliasRef);
+            if (cols.length > 0) {
+              const display =
+                aliasRef.db && aliasRef.db !== activeDB
+                  ? `${aliasRef.db}.${aliasRef.table}`
+                  : aliasRef.table;
+              return { suggestions: buildColumnSuggestionsForRef(cols, display, replaceRange) };
             }
           }
 
-          // Match current database name: db.table
-          if (activeDB && qualifierLower === activeDB.toLowerCase()) {
-            const suggestions: Monaco.languages.CompletionItem[] = tables.map((t, idx) => ({
-              label: {
-                label: t.name,
-                description: t.type === 'VIEW' ? 'VIEW' : 'TABLE',
-              },
-              kind:
-                t.type === 'VIEW'
-                  ? monaco.languages.CompletionItemKind.Interface
-                  : monaco.languages.CompletionItemKind.Class,
-              insertText: t.name,
-              detail: formatTableDetail(t, activeDB),
-              sortText: `0_${String(idx).padStart(4, '0')}_${t.name}`,
-              range: replaceRange,
-            }));
-            return { suggestions };
+          if (currentTable || crossDbForTable) {
+            const ref: TableRef = currentTable
+              ? { db: activeDB, table: currentTable }
+              : { db: crossDbForTable, table: qualifier };
+            const cols = await resolveColumnsForRef(ref);
+            if (cols.length > 0) {
+              const display =
+                ref.db && ref.db !== activeDB ? `${ref.db}.${ref.table}` : ref.table;
+              return { suggestions: buildColumnSuggestionsForRef(cols, display, replaceRange) };
+            }
+          }
+
+          if (matchedDb) {
+            return await suggestTablesForMatchedDB(matchedDb);
           }
 
           return { suggestions: [] };
@@ -628,32 +747,41 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
           });
         };
 
-        const addReferencedColumns = (priority: string) => {
+        const addReferencedColumns = async (priority: string) => {
           // Suggest aliases first if user has aliased tables in this statement
           let aliasIdx = 0;
-          for (const tbl of referencedTables) {
-            const alias = tableToAlias.get(tbl);
+          for (const ref of referencedRefs) {
+            const alias = tableToAlias.get(ref.table);
             if (alias) {
+              const targetLabel = ref.db && ref.db !== activeDB ? `${ref.db}.${ref.table}` : ref.table;
               pushUnique(`alias:${alias}`, {
                 label: {
                   label: alias,
-                  description: `表别名 -> ${tbl}`,
+                  description: `表别名 -> ${targetLabel}`,
                 },
                 kind: monaco.languages.CompletionItemKind.Variable,
                 insertText: alias,
-                detail: `别名 (${tbl})`,
+                detail: `别名 (${targetLabel})`,
                 sortText: `${priority}_0_${String(aliasIdx++).padStart(3, '0')}_${alias}`,
                 range,
               });
             }
           }
 
-          referencedTables.forEach((tbl, tIdx) => {
-            const cols = columnsByTable[tbl] || [];
+          const resolvedRefsCols = await Promise.all(
+            referencedRefs.slice(0, 4).map(async (ref) => ({
+              ref,
+              cols: await resolveColumnsForRef(ref),
+            }))
+          );
+
+          resolvedRefsCols.forEach(({ ref, cols }, tIdx) => {
+            const tbl = ref.table;
             const alias = tableToAlias.get(tbl);
-            const prefixLabel = alias || tbl;
+            const fullTable = ref.db && ref.db !== activeDB ? `${ref.db}.${tbl}` : tbl;
+            const prefixLabel = alias || fullTable;
             cols.forEach((col, cIdx) => {
-              pushUnique(`refcol:${tbl}.${col.name}`, {
+              pushUnique(`refcol:${fullTable}.${col.name}`, {
                 label: {
                   label: col.name,
                   detail: ` ${col.data_type}`,
@@ -661,9 +789,9 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
                 },
                 kind: monaco.languages.CompletionItemKind.Field,
                 insertText: col.name,
-                filterText: `${col.name} ${prefixLabel}.${col.name} ${tbl}.${col.name}`,
-                detail: formatColumnDetail(col, tbl),
-                documentation: { value: formatColumnDocs(col, tbl) },
+                filterText: `${col.name} ${prefixLabel}.${col.name} ${fullTable}.${col.name}`,
+                detail: formatColumnDetail(col, fullTable),
+                documentation: { value: formatColumnDocs(col, fullTable) },
                 sortText: `${priority}_1_${String(tIdx).padStart(2, '0')}_${String(cIdx).padStart(4, '0')}_${col.name}`,
                 range,
               });
@@ -672,7 +800,7 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
         };
 
         const addAllOtherColumns = (priority: string, maxItems = 400) => {
-          const refSet = new Set(referencedTables);
+          const refSet = new Set(referencedRefs.map((r) => r.table));
           let count = 0;
           for (const [tbl, cols] of Object.entries(columnsByTable)) {
             if (refSet.has(tbl)) continue;
@@ -752,20 +880,22 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
         } else if (clause === 'post_table') {
           addKeywords('0', POST_TABLE_KEYWORDS);
           addTables('1');
-          addKeywords('2');
+          addDatabases('2');
+          addKeywords('3');
         } else if (clause === 'column') {
-          addReferencedColumns('0');
+          await addReferencedColumns('0');
           addFunctions('1');
           addKeywords('2');
           addTables('3');
-          if (referencedTables.length === 0) {
+          if (referencedRefs.length === 0) {
             addAllOtherColumns('4');
           }
+          addDatabases('5');
         } else {
           addSnippets('0');
           addKeywords('1');
           addTables('2');
-          addReferencedColumns('3');
+          await addReferencedColumns('3');
           addFunctions('4');
           addDatabases('5');
         }

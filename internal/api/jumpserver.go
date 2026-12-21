@@ -504,6 +504,10 @@ func isJumpServerAuthMessage(msg string) bool {
 		"noauth",
 		"err auth",
 		"auth failed",
+		"unauthorized",
+		"expired",
+		"无效",
+		"过期",
 	} {
 		if strings.Contains(lower, pat) {
 			return true

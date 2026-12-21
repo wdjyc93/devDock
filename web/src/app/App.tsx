@@ -58,6 +58,44 @@ const RoadmapWorkspace = lazy(() =>
   import('@/modules/roadmap/RoadmapWorkspace').then((m) => ({ default: m.RoadmapWorkspace }))
 );
 
+interface WorkspaceErrorBoundaryState {
+  error: Error | null;
+}
+
+class WorkspaceErrorBoundary extends React.Component<
+  { tabTitle: string; children: React.ReactNode },
+  WorkspaceErrorBoundaryState
+> {
+  state: WorkspaceErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): WorkspaceErrorBoundaryState {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] p-6 text-center">
+          <div className="text-sm font-semibold text-[var(--danger)]">
+            工作区「{this.props.tabTitle}」加载异常
+          </div>
+          <div className="max-w-lg break-all rounded-md border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3 py-2 font-mono-code text-xs text-[var(--danger)]">
+            {this.state.error.message}
+          </div>
+          <button
+            type="button"
+            onClick={() => this.setState({ error: null })}
+            className="h-8 rounded-md bg-[var(--accent)] px-4 text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
+          >
+            重试加载
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
   const [togglingRO, setTogglingRO] = useState(false);
@@ -466,15 +504,17 @@ export const App: React.FC = () => {
               const isMain = tab.id === activeTab.id;
               return (
                 <div key={tab.id} className={isMain ? 'flex-1 min-w-0 h-full overflow-hidden' : 'hidden'}>
-                  <Suspense
-                    fallback={
-                      <div className="flex h-full items-center justify-center bg-[var(--bg-canvas)] text-xs text-[var(--text-muted)]">
-                        正在加载工作区...
-                      </div>
-                    }
-                  >
-                    {renderTabContent(tab, false)}
-                  </Suspense>
+                  <WorkspaceErrorBoundary tabTitle={tab.title}>
+                    <Suspense
+                      fallback={
+                        <div className="flex h-full items-center justify-center bg-[var(--bg-canvas)] text-xs text-[var(--text-muted)]">
+                          正在加载工作区...
+                        </div>
+                      }
+                    >
+                      {renderTabContent(tab, false)}
+                    </Suspense>
+                  </WorkspaceErrorBoundary>
                 </div>
               );
             })}

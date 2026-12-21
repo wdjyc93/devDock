@@ -2,6 +2,22 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.4 (2026-12-21)
+
+- **Windows 原生 WebView2 独立桌面客户端 &本机 AI CLI 探测适配**：
+  - Windows 版改为纯 Go 内嵌 Edge WebView2 桌面窗口（`-H=windowsgui` 无黑框终端），自带 `.exe` 与任务栏图标及 PerMonitorV2 高分屏清单，保留单文件 `.exe` 免安装与在线自更新体验。
+  - 修复 Windows 下本机 AI CLI（`agy` / `claude` / `codex` / `gemini` / `ollama`）路径探测与执行，补充 `~/.gemini/bin`、`%LOCALAPPDATA%\Programs\Antigravity\bin`、`%APPDATA%\npm` 及注册表 `PATH` 扫描，隐藏 `.cmd`/`.exe` 子进程黑框。
+- **AI 助手严格只读直查闭环 & 过程折叠**：
+  - 打通 `agy` / `claude` / `codex` / `gemini` / `ollama` 对当前 MySQL / ES 连接的后端受控只读直查（`guard` 强制 `readOnly=true` 拦截一切写入与 DDL），支持最多 6 轮多步深挖及强制收尾汇总轮，单条 SQL 执行超过 60 秒自动断开并清理数据库连接。
+  - 查询过程优化为单行实时进度条与完成后自动折叠摘要胶囊，支持点击展开查看每条 SQL、行数与耗时明细。
+  - 优化超大库 Schema 记忆预算与提示词顺序，彻底解决 `ecology` 等数千张表场景下上下文截断导致的提示丢失问题。
+- **SQL / ES 工作区与界面打磨**：
+  - 新增 MySQL 跨库表名与字段自动补全（`库名.表名` / `库名.表名.字段` / 表别名字段），移除工具栏多余统计徽标。
+  - 修复 ES 工作区进入空白崩溃问题（消除 `setAIContext` 循环更新并增加工作区错误边界兜底）。
+  - 增强连接卡片「测速」失败/异常内联状态显示与 JumpServer 令牌异常识别，精简更新弹窗「已是最新版本」底栏。
+
+---
+
 ## v0.2.0 (2026-12-20)
 
 - **Elasticsearch & OpenSearch DSL 工作区**：

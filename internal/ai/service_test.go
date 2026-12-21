@@ -54,15 +54,28 @@ func TestParseStreamLine(t *testing.T) {
 func TestBuildPromptAndInvocation(t *testing.T) {
 	p := BuildPrompt(StreamRequest{
 		Task:    "sql_gen",
-		Context: "database: pms_db\ntables: orders(id, amount)",
+		Context: "database: pms_db\ntables: orders(id, amount)" + strings.Repeat("x", 30000),
 		Prompt:  "查最近 10 条订单",
 	})
 	if !strings.Contains(p, "```sql") || !strings.Contains(p, "pms_db") || !strings.Contains(p, "查最近 10 条订单") {
 		t.Fatalf("unexpected prompt: %s", p)
 	}
+	reqIdx := strings.Index(p, "当前请求：")
+	ctxIdx := strings.Index(p, "--- 当前工作区脱敏上下文 ---")
+	if reqIdx < 0 || ctxIdx < 0 || reqIdx > ctxIdx {
+		t.Fatalf("expected user prompt before bulk context, reqIdx=%d ctxIdx=%d", reqIdx, ctxIdx)
+	}
+	if len(p) > 30*1024 {
+		t.Fatalf("expected bounded BuildPrompt size <= 30KB, got %d bytes", len(p))
+	}
 
 	args, stdin := buildCLIInvocation(ProviderInfo{ID: ProviderAgy}, StreamRequest{Model: "gemini-4-hydrogen", Effort: "low"}, "hi")
 	if stdin != "" || args[len(args)-1] != "-p=hi" {
 		t.Fatalf("unexpected agy invocation: args=%v stdin=%q", args, stdin)
+	}
+
+	winExts := candidateExtensionsForOS("windows")
+	if len(winExts) != 3 || winExts[0] != ".exe" || winExts[1] != ".cmd" {
+		t.Fatalf("expected windows candidate extensions without extensionless shim, got %v", winExts)
 	}
 }

@@ -9,6 +9,7 @@ import {
   KeyRound,
   LayoutGrid,
   List,
+  Loader2,
   Pencil,
   Plus,
   RefreshCw,
@@ -195,11 +196,14 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
         }));
         pushToast({ kind: 'success', title: `连接成功：${c.name}`, detail: res.version });
       } else {
-        setTestBadges((prev) => ({ ...prev, [c.id]: { ok: false, label: res.message || '连接失败' } }));
-        pushToast({ kind: 'error', title: `连接失败：${c.name}`, detail: res.message });
+        const errMsg = res.message || '连接失败';
+        setTestBadges((prev) => ({ ...prev, [c.id]: { ok: false, label: errMsg } }));
+        pushToast({ kind: 'error', title: `连接失败：${c.name}`, detail: errMsg });
       }
     } catch (e) {
-      pushToast({ kind: 'error', title: '测速异常', detail: (e as Error).message });
+      const errMsg = (e as Error).message || '测速请求异常';
+      setTestBadges((prev) => ({ ...prev, [c.id]: { ok: false, label: errMsg } }));
+      pushToast({ kind: 'error', title: '测速异常', detail: errMsg });
     } finally {
       setTestingId(null);
     }
@@ -620,11 +624,18 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                       <button
                         type="button"
                         disabled={testingId === c.id}
-                        onClick={() => handleTest(c)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleTest(c);
+                        }}
                         title="测试连接与延迟"
-                        className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                        className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-60 cursor-pointer transition-colors"
                       >
-                        <Activity className="h-3 w-3" />
+                        {testingId === c.id ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Activity className="h-3 w-3" />
+                        )}
                         {testingId === c.id ? '测速中' : '测速'}
                       </button>
                     </div>
@@ -734,12 +745,19 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                     <button
                       type="button"
                       disabled={testingId === c.id}
-                      onClick={() => handleTest(c)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleTest(c);
+                      }}
                       title="测试连接与延迟"
-                      className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-60 cursor-pointer"
                     >
-                      <Activity className="h-3.5 w-3.5" />
-                      {testingId === c.id ? '测试中...' : '测速'}
+                      {testingId === c.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Activity className="h-3.5 w-3.5" />
+                      )}
+                      {testingId === c.id ? '测速中' : '测速'}
                     </button>
                     <button
                       type="button"

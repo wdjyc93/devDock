@@ -289,7 +289,6 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const [selectedTable, setSelectedTable] = useState<string>('');
   const [tableSchema, setTableSchema] = useState<SQLTableSchema | null>(null);
   const [loadingMeta, setLoadingMeta] = useState(false);
-  const [loadingColumns, setLoadingColumns] = useState(false);
 
   // Tree UI & horizontal resize states
   const [treeWidth, setTreeWidth] = useState<number>(readSavedTreeWidth);
@@ -425,6 +424,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   activeDBRef.current = activeDB;
   const schemaReqSeqRef = useRef(0);
   const inflightTableColsRef = useRef<Map<string, Promise<SQLColumnInfo[]>>>(new Map());
+  const crossDbColsCacheRef = useRef<Map<string, SQLColumnInfo[]>>(new Map());
+  const crossDbTablesCacheRef = useRef<Map<string, SQLTableInfo[]>>(new Map());
+  const inflightDbTablesRef = useRef<Map<string, Promise<SQLTableInfo[]>>>(new Map());
 
   // Dismiss context menus on outside click / Escape
   useEffect(() => {
@@ -467,11 +469,50 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     return () => window.removeEventListener('keydown', onKey);
   }, [cellDetailModal]);
 
+  const getCachedTableColumns = useCallback(
+    (tableName: string, dbName?: string): SQLColumnInfo[] | undefined => {
+      const db = dbName || activeDBRef.current;
+      if (!db || !tableName) return undefined;
+      return crossDbColsCacheRef.current.get(`${db}::${tableName}`);
+    },
+    []
+  );
+
+  const fetchDatabaseTables = useCallback(
+    async (dbName: string): Promise<SQLTableInfo[]> => {
+      const db = dbName.trim();
+      if (!db) return [];
+      const cached = crossDbTablesCacheRef.current.get(db);
+      if (cached) return cached;
+      const existing = inflightDbTablesRef.current.get(db);
+      if (existing) return existing;
+
+      const req = api
+        .sqlTables(connection.id, db)
+        .then((res) => {
+          const list = res.tables || [];
+          crossDbTablesCacheRef.current.set(db, list);
+          return list;
+        })
+        .catch(() => [] as SQLTableInfo[])
+        .finally(() => {
+          inflightDbTablesRef.current.delete(db);
+        });
+
+      inflightDbTablesRef.current.set(db, req);
+      return req;
+    },
+    [connection.id]
+  );
+
   const fetchTableColumns = useCallback(
-    async (tableName: string): Promise<SQLColumnInfo[]> => {
-      const db = activeDBRef.current;
+    async (tableName: string, dbName?: string): Promise<SQLColumnInfo[]> => {
+      const db = dbName || activeDBRef.current;
       if (!db || !tableName) return [];
       const cacheKey = `${db}::${tableName}`;
+      const cached = crossDbColsCacheRef.current.get(cacheKey);
+      if (cached && cached.length > 0) return cached;
+
       const existing = inflightTableColsRef.current.get(cacheKey);
       if (existing) return existing;
 
@@ -479,6 +520,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         .sqlSchema(connection.id, db, tableName)
         .then((schema) => {
           const cols = schema.columns || [];
+          crossDbColsCacheRef.current.set(cacheKey, cols);
           if (activeDBRef.current === db) {
             setColumnsByTable((prev) =>
               prev[tableName]?.length ? prev : { ...prev, [tableName]: cols }
@@ -503,6 +545,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     tables,
     columnsByTable,
     fetchTableColumns,
+    fetchDatabaseTables,
+    getCachedTableColumns,
   });
   latestSchemaRef.current = {
     activeDB,
@@ -510,6 +554,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     tables,
     columnsByTable,
     fetchTableColumns,
+    fetchDatabaseTables,
+    getCachedTableColumns,
   };
 
   const loadSavedQueries = useCallback(async () => {
@@ -529,7 +575,6 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         setTables([]);
         setRoutines([]);
         setColumnsByTable({});
-        setLoadingColumns(false);
         return;
       }
 
@@ -538,29 +583,31 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         api.sqlRoutines(connection.id, db).catch(() => ({ routines: [] as SQLRoutineInfo[] })),
       ]);
       if (schemaReqSeqRef.current !== reqSeq) return;
+      crossDbTablesCacheRef.current.set(db, tblRes.tables);
       setTables(tblRes.tables);
       setRoutines(rtnRes.routines || []);
       setColumnsByTable({});
 
-      setLoadingColumns(true);
       api
         .sqlColumns(connection.id, db)
         .then((colRes) => {
           if (schemaReqSeqRef.current !== reqSeq) return;
-          setColumnsByTable((prev) => ({ ...prev, ...(colRes.columns || {}) }));
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (schemaReqSeqRef.current === reqSeq) {
-            setLoadingColumns(false);
+          const colsMap = colRes.columns || {};
+          for (const [tblName, cols] of Object.entries(colsMap)) {
+            crossDbColsCacheRef.current.set(`${db}::${tblName}`, cols);
           }
-        });
+          setColumnsByTable((prev) => ({ ...prev, ...colsMap }));
+        })
+        .catch(() => {});
     },
     [connection.id]
   );
 
   const loadMetadata = useCallback(async () => {
     setLoadingMeta(true);
+    crossDbTablesCacheRef.current.clear();
+    crossDbColsCacheRef.current.clear();
+    inflightDbTablesRef.current.clear();
     try {
       const [dbRes] = await Promise.all([api.sqlDatabases(connection.id), loadSavedQueries()]);
       setDatabases(dbRes.databases);
@@ -660,8 +707,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       tables,
       columnsByTable,
       fetchTableColumns,
+      fetchDatabaseTables,
+      getCachedTableColumns,
     });
-  }, [activeDB, databases, tables, columnsByTable, fetchTableColumns]);
+  }, [activeDB, databases, tables, columnsByTable, fetchTableColumns, fetchDatabaseTables, getCachedTableColumns]);
 
   useEffect(() => {
     return () => {
@@ -685,11 +734,6 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     }
     return [...biz, ...sys];
   }, [databases, settings.sqlHideSystemDatabases, activeDB, connection.config.database]);
-
-  const totalColumnsCount = useMemo(
-    () => Object.values(columnsByTable).reduce((sum, cols) => sum + cols.length, 0),
-    [columnsByTable]
-  );
 
   // Split & filter objects for the Navicat-style tree
   const normalizedFilter = treeFilter.trim().toLowerCase();
@@ -1232,13 +1276,6 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const saveQueryShortcutRef = useRef<() => void>(() => {});
   saveQueryShortcutRef.current = () => {
     void handleSaveButtonClick();
-  };
-
-  const triggerAutocomplete = () => {
-    const ed = editorRef.current;
-    if (!ed) return;
-    ed.focus();
-    ed.trigger('toolbar', 'editor.action.triggerSuggest', {});
   };
 
   const applySQLFromAI = useCallback(
@@ -2040,26 +2077,6 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             >
               <Wand2 className="h-3.5 w-3.5" />
               <span>美化</span>
-            </button>
-            <button
-              type="button"
-              onClick={triggerAutocomplete}
-              title="触发 SQL 智能补全（支持表名、别名.字段、函数与常用模板；快捷键 ⌥/ 或 ⌃Space）"
-              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>补全</span>
-              <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
-                {tables.length > 0
-                  ? `${tables.length}表${
-                      totalColumnsCount > 0
-                        ? `·${totalColumnsCount}列`
-                        : loadingColumns
-                          ? '·加载中'
-                          : ''
-                    }`
-                  : '⌥/'}
-              </span>
             </button>
             <button
               type="button"

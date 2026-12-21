@@ -373,9 +373,12 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
     }
   }, [activeIndex, mappingsByIndex, ensureMapping]);
 
-  const updateActiveSubTab = (patch: Partial<DSLSubTab>) => {
-    setSubTabs((prev) => prev.map((t) => (t.id === activeSubTab.id ? { ...t, ...patch } : t)));
-  };
+  const updateActiveSubTab = useCallback(
+    (patch: Partial<DSLSubTab>) => {
+      setSubTabs((prev) => prev.map((t) => (t.id === activeSubTab.id ? { ...t, ...patch } : t)));
+    },
+    [activeSubTab.id]
+  );
 
   const createNewDSLSubTab = (initialDSL?: string, title?: string) => {
     const num = subTabs.filter((t) => t.kind === 'dsl').length + 1;
@@ -805,12 +808,17 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
     (code: string) => {
       const cleaned = code.trim();
       if (!cleaned) return;
-      const cur = activeSubTab.dsl.trim();
-      updateActiveSubTab({ dsl: cur ? `${activeSubTab.dsl.replace(/\s+$/, '')}\n\n${cleaned}` : cleaned });
+      setSubTabs((prev) =>
+        prev.map((t) => {
+          if (t.id !== activeSubTab.id) return t;
+          const cur = t.dsl.trim();
+          return { ...t, dsl: cur ? `${t.dsl.replace(/\s+$/, '')}\n\n${cleaned}` : cleaned };
+        })
+      );
       setTimeout(() => editorRef.current?.focus(), 20);
       pushToast({ kind: 'success', title: '已填入 DSL 编辑器' });
     },
-    [activeSubTab.dsl, updateActiveSubTab, pushToast]
+    [activeSubTab.id, pushToast]
   );
 
   const esAIContext = useMemo(() => {
@@ -820,7 +828,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
     const parts = [
       `引擎: ${cluster?.distribution === 'opensearch' ? 'OpenSearch' : 'Elasticsearch'} ${cluster?.version || ''} (${connection.name})`,
       `当前索引: ${activeIndex || '_all'}`,
-      `索引总数: ${cluster?.indices.length ?? 0}`,
+      `索引总数: ${cluster?.indices?.length ?? 0}`,
     ];
     if (fieldLines.length > 0) {
       parts.push(`当前索引 Mapping 字段:\n${fieldLines.join('\n')}`);
@@ -882,7 +890,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
                 {cluster.distribution === 'opensearch' ? 'OpenSearch' : 'ES'} {cluster.version}
               </span>
               <span className="font-mono-code tabular-nums">
-                {cluster.number_of_nodes} 节点 · {cluster.indices.length} 索引
+                {cluster.number_of_nodes} 节点 · {(cluster.indices || []).length} 索引
               </span>
               {cluster.unassigned_shards > 0 && (
                 <span className="rounded bg-[var(--warning-soft)] px-1 py-0.5 font-mono-code text-[var(--warning)]">

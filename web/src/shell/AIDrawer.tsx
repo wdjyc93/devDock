@@ -5,6 +5,8 @@ import {
   BookmarkPlus,
   Brain,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   CornerDownLeft,
   RefreshCw,
@@ -15,7 +17,12 @@ import {
 } from 'lucide-react';
 import type { AIChatMessage, AIProviderId, AISchemaMemorySummary } from '@/types';
 import { api } from '@/lib/api';
-import { splitMarkdownSegments, streamAIChat, type AIStreamMeta } from '@/lib/aiStream';
+import {
+  splitMarkdownSegments,
+  streamAIChat,
+  type AIStreamMeta,
+  type AIToolEvent,
+} from '@/lib/aiStream';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 interface ChatTurn {
@@ -24,6 +31,7 @@ interface ChatTurn {
   content: string;
   contextLabel?: string;
   meta?: AIStreamMeta;
+  toolEvents?: AIToolEvent[];
   startedAt?: number;
   thinkingMs?: number;
   error?: string;
@@ -202,6 +210,7 @@ export const AIDrawer: React.FC = () => {
   const [lastMeta, setLastMeta] = useState<AIStreamMeta | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [savedTurnIds, setSavedTurnIds] = useState<Record<string, boolean>>({});
+  const [expandedToolTurns, setExpandedToolTurns] = useState<Record<string, boolean>>({});
 
   // Persistent Schema Memory state
   const [memory, setMemory] = useState<AISchemaMemorySummary | null>(null);
@@ -393,6 +402,25 @@ export const AIDrawer: React.FC = () => {
             updateBucketTurns(targetBucket, (prev) =>
               prev.map((t) => (t.id === assistantTurnId ? { ...t, meta } : t))
             );
+          },
+          onTool: (tool) => {
+            updateBucketTurns(targetBucket, (prev) =>
+              prev.map((t) => {
+                if (t.id !== assistantTurnId) return t;
+                const list = [...(t.toolEvents ?? [])];
+                if (tool.id.endsWith('-prep') && tool.phase === 'done') {
+                  return { ...t, toolEvents: list.filter((item) => item.id !== tool.id) };
+                }
+                const existingIdx = list.findIndex((item) => item.id === tool.id);
+                if (existingIdx >= 0) {
+                  list[existingIdx] = tool;
+                } else {
+                  list.push(tool);
+                }
+                return { ...t, toolEvents: list };
+              })
+            );
+            scrollToBottom();
           },
           onDelta: (chunk) => {
             if (recordedThinkingMs === undefined) {
@@ -619,43 +647,51 @@ export const AIDrawer: React.FC = () => {
               </span>
             </label>
             {hasConnMemoryCap && includeContext && (
-              <div className="inline-flex shrink-0 items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-0.5 text-[10px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setScope('connection');
-                    try {
-                      localStorage.setItem(AI_SCOPE_KEY, 'connection');
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                  className={`rounded px-1.5 py-0.5 cursor-pointer transition-colors ${
-                    scope === 'connection'
-                      ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span
+                  title="已开启只读直查：AI 可通过后端安全代理执行 SELECT/SHOW/ES 查询（写操作全部拦截，单条 SQL 超过 60 秒自动断开连接）"
+                  className="inline-flex items-center gap-1 rounded border border-[var(--success)]/30 bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--success)]"
                 >
-                  全连接
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setScope('current');
-                    try {
-                      localStorage.setItem(AI_SCOPE_KEY, 'current');
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                  className={`rounded px-1.5 py-0.5 cursor-pointer transition-colors ${
-                    scope === 'current'
-                      ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  仅当前
-                </button>
+                  只读直查
+                </span>
+                <div className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-0.5 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScope('connection');
+                      try {
+                        localStorage.setItem(AI_SCOPE_KEY, 'connection');
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className={`rounded px-1.5 py-0.5 cursor-pointer transition-colors ${
+                      scope === 'connection'
+                        ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    全连接
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScope('current');
+                      try {
+                        localStorage.setItem(AI_SCOPE_KEY, 'current');
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className={`rounded px-1.5 py-0.5 cursor-pointer transition-colors ${
+                      scope === 'current'
+                        ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    仅当前
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -773,7 +809,7 @@ export const AIDrawer: React.FC = () => {
                 有什么可以帮你？
               </div>
               <p className="text-[11px] leading-relaxed text-[var(--text-muted)] max-w-64">
-                直连本机 <code className="font-mono-code text-[var(--accent)]">agy</code> CLI，支持跨库精准定位与持久记住表属性（仅读元数据，绝不自动写入）。
+                直连本机 <code className="font-mono-code text-[var(--accent)]">agy</code> CLI，支持跨库只读直查与持久记住表属性（单条 SQL 超过 60s 断连，绝不写入）。
               </p>
             </div>
             <div className="w-full max-w-xs space-y-1.5 pt-1">
@@ -857,6 +893,118 @@ export const AIDrawer: React.FC = () => {
 
                 {/* Assistant content stream */}
                 <div className="pl-6.5 space-y-2.5">
+                  {turn.toolEvents && turn.toolEvents.length > 0 && (() => {
+                    const events = turn.toolEvents;
+                    const realEvents = events.filter((e) => !e.id.endsWith('-prep'));
+                    const displayEvents = realEvents.length > 0 ? realEvents : events;
+                    const runningEv = [...displayEvents].reverse().find((e) => e.phase === 'running');
+                    const doneCount = displayEvents.filter((e) => e.phase === 'done').length;
+                    const errorCount = displayEvents.filter((e) => e.phase === 'error').length;
+                    const totalMs = displayEvents.reduce((acc, ev) => {
+                      if (!ev.summary) return acc;
+                      const m = ev.summary.match(/(\d+)\s*ms/);
+                      return m ? acc + Number(m[1]) : acc;
+                    }, 0);
+                    const isExpanded = Boolean(expandedToolTurns[turn.id]);
+
+                    return (
+                      <div className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedToolTurns((prev) => ({
+                              ...prev,
+                              [turn.id]: !isExpanded,
+                            }))
+                          }
+                          className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)]/60 cursor-pointer transition-colors"
+                          title={isExpanded ? '点击收起只读查询过程明细' : '点击展开只读查询过程明细'}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                runningEv
+                                  ? 'bg-[var(--accent)] animate-pulse'
+                                  : errorCount > 0
+                                    ? 'bg-[var(--danger)]'
+                                    : 'bg-[var(--success)]'
+                              }`}
+                            />
+                            {runningEv ? (
+                              <span className="truncate text-[var(--text-secondary)]">
+                                正在执行只读查询
+                                {doneCount > 0 ? `（已完成 ${doneCount} 条）` : ''}：
+                                <span className="font-mono-code text-[var(--text-primary)]">
+                                  {runningEv.label}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="truncate text-[var(--text-secondary)]">
+                                {doneCount > 0
+                                  ? `已执行 ${doneCount} 次只读查询`
+                                  : '只读查询记录'}
+                                {totalMs > 0 && (
+                                  <span className="text-[var(--text-muted)] tabular-nums">
+                                    {' '}· 耗时 {totalMs}ms
+                                  </span>
+                                )}
+                                {errorCount > 0 && (
+                                  <span className="text-[var(--danger)]">
+                                    {' '}· {errorCount} 条异常/拦截
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                          </div>
+                          <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-[var(--text-muted)]">
+                            <span>{isExpanded ? '收起' : `明细 (${displayEvents.length})`}</span>
+                            {isExpanded ? (
+                              <ChevronDown className="h-3 w-3" />
+                            ) : (
+                              <ChevronRight className="h-3 w-3" />
+                            )}
+                          </span>
+                        </button>
+
+                        {isExpanded && (
+                          <div className="max-h-56 overflow-y-auto divide-y divide-[var(--border-subtle)]/60 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/40">
+                            {displayEvents.map((ev) => (
+                              <div key={ev.id} className="flex flex-col gap-0.5 px-2.5 py-1.5">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                      ev.phase === 'running'
+                                        ? 'bg-[var(--accent)] animate-pulse'
+                                        : ev.phase === 'error'
+                                          ? 'bg-[var(--danger)]'
+                                          : 'bg-[var(--success)]'
+                                    }`}
+                                  />
+                                  <span
+                                    className="truncate font-mono-code text-[10.5px] text-[var(--text-primary)]"
+                                    title={ev.label}
+                                  >
+                                    {ev.label}
+                                  </span>
+                                </div>
+                                {ev.summary && (
+                                  <div
+                                    className={`pl-3 text-[10px] truncate ${
+                                      ev.phase === 'error' ? 'text-[var(--danger)]' : 'text-[var(--text-muted)]'
+                                    }`}
+                                    title={ev.summary}
+                                  >
+                                    {ev.summary}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {turn.content ? (
                     splitMarkdownSegments(turn.content).map((seg, i) =>
                       seg.kind === 'text' ? (

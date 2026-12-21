@@ -59,6 +59,11 @@ type StreamRequest struct {
 	Scope             string            `json:"scope,omitempty"`         // current | connection
 	ActiveTarget      string            `json:"active_target,omitempty"` // activeDB or activeIndex
 	History           []ChatMessage     `json:"history,omitempty"`
+	CanQueryReadOnly  bool              `json:"-"` // Server-populated only; never trust client input
+	FinalSummaryOnly  bool              `json:"-"` // Server-populated on final synthesis round after max query rounds
+	QueryEngine       string            `json:"-"` // "mysql" | "es"
+	QueryConnection   string            `json:"-"`
+	QueryRoundResults string            `json:"-"`
 }
 
 type providerSpec struct {
@@ -135,6 +140,7 @@ func buildSearchPaths() []string {
 	home, _ := os.UserHomeDir()
 	if home != "" {
 		add(filepath.Join(home, ".local", "bin"))
+		add(filepath.Join(home, ".gemini", "bin"))
 		add(filepath.Join(home, ".gemini", "antigravity", "bin"))
 		add(filepath.Join(home, "Library", "Application Support", "Antigravity", "bin"))
 		add(filepath.Join(home, ".npm-global", "bin"))
@@ -160,11 +166,21 @@ func buildSearchPaths() []string {
 	} else if runtime.GOOS == "linux" {
 		add("/usr/local/bin")
 	}
+	for _, p := range platformSearchPaths(home) {
+		add(p)
+	}
 
 	for _, part := range filepath.SplitList(os.Getenv("PATH")) {
 		add(part)
 	}
 	return dirs
+}
+
+func candidateExtensionsForOS(goos string) []string {
+	if goos == "windows" {
+		return []string{".exe", ".cmd", ".bat"}
+	}
+	return []string{""}
 }
 
 func resolveBinary(name string, customPath string) string {
@@ -174,10 +190,7 @@ func resolveBinary(name string, customPath string) string {
 		}
 	}
 	dirs := buildSearchPaths()
-	exts := []string{""}
-	if runtime.GOOS == "windows" {
-		exts = []string{"", ".exe", ".cmd", ".bat"}
-	}
+	exts := candidateExtensionsForOS(runtime.GOOS)
 	for _, d := range dirs {
 		for _, ext := range exts {
 			cand := filepath.Join(d, name+ext)
@@ -215,7 +228,7 @@ func enrichedEnv() []string {
 func probeVersion(ctx context.Context, binPath string) string {
 	vctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(vctx, binPath, "--version")
+	cmd := execPlatformCLI(vctx, binPath, "--version")
 	cmd.Env = enrichedEnv()
 	raw, err := cmd.CombinedOutput()
 	if err != nil && len(raw) == 0 {
@@ -302,12 +315,33 @@ func (s *Service) DetectProviders(ctx context.Context, customPaths map[string]st
 }
 
 // BuildPrompt composes a security-conscious, task-specific prompt without including credentials.
+// User question & recent history come BEFORE the bulk workspace context so CLI tail limits never drop the question.
 func BuildPrompt(req StreamRequest) string {
 	var b strings.Builder
 
 	b.WriteString("你是 DevDock（本地多数据源开发工作台）内置只读技术助手。请严格遵循：\n")
 	b.WriteString("1. 仅根据下面给出的数据库 Schema / ES Mapping / 日志报错等上下文作答，不要编造不存在的字段或索引。\n")
-	b.WriteString("2. 不要调用任何文件编辑、本地命令执行或浏览工具；直接输出技术分析与可执行代码。\n")
+	if req.FinalSummaryOnly {
+		b.WriteString("2. 不要调用本地文件编辑、终端命令执行或浏览工具；本轮已关闭自动查询，严禁再输出任何 ```devdock_query 代码块。请立刻基于下面已查到的 `DevDock 只读查询实查结果`，直接输出最终结论与完整可执行的 SQL / ES DSL（如有个别未确认细节请顺带标注说明，但必须给出完整可用的最终答复）。\n")
+	} else if req.CanQueryReadOnly {
+		b.WriteString("2. 不要调用本地文件编辑、终端命令执行或浏览工具；但你可以且应当在需要核实真实表名/字段/关联关系/样例数据时，通过 DevDock 后端代理执行【严格只读】数据库/ES查询（写入/DDL 会被平台强制拦截，且不会暴露任何连接凭据）。\n")
+		switch req.QueryEngine {
+		case "es":
+			b.WriteString("   只读查询调用方式：当你需要实时查询 Elasticsearch / OpenSearch（例如 `_cat/indices`、`_mapping` 或只读 `_search`/`_count`）时，在回复中输出如下专用代码块：\n")
+			b.WriteString("   ```devdock_query\n")
+			b.WriteString("   {\"method\":\"GET\",\"path\":\"/_cat/indices?v\"}\n")
+			b.WriteString("   ```\n")
+			b.WriteString("   如果需要带 JSON 请求体的只读检索，可填写 `\"method\":\"POST\",\"path\":\"/<index>/_search\",\"body\":{\"size\":5}`。尽量在单次回复中合并列出独立查询（最多 5 条）以减少轮次；发出后请等待回传结果，绝对不要声称没有查询权限。\n")
+		default:
+			b.WriteString("   只读查询调用方式：当上下文里表字段或映射（例如泛微 `workflow_base` 的 `formid` 与 `formtable_main_*`、跨库字段详情、枚举值样例）不够明确，或用户直接要求你执行只读 SQL 查询时，在回复中输出如下专用代码块：\n")
+			b.WriteString("   ```devdock_query\n")
+			b.WriteString("   {\"database\":\"可选默认库名\",\"sql\":\"SELECT ... LIMIT 20\"}\n")
+			b.WriteString("   ```\n")
+			b.WriteString("   支持一次输出 1~5 条独立的 `SELECT`/`SHOW`/`DESCRIBE`/`EXPLAIN`（系统会自动并行/顺序执行并 `LIMIT 50` 脱敏返回结果，请尽量在同一轮合并所需探查以减少轮次）。若上下文涉及泛微 `ecology` 表单，字段中文名通常位于 `workflow_billfield` JOIN `HtmlLabelInfo(id=fieldlabel AND languageid=7)`，选项位于 `workflow_selectitem`。信息足够后请直接给出最终结论或完整 SQL，绝对不要声称没有权限执行查询。\n")
+		}
+	} else {
+		b.WriteString("2. 不要调用任何文件编辑、本地命令执行或浏览工具；直接输出技术分析与可执行代码。\n")
+	}
 	b.WriteString("3. 默认用简洁中文回答，代码段使用标准 Markdown 代码块。\n")
 
 	switch req.Task {
@@ -325,30 +359,51 @@ func BuildPrompt(req StreamRequest) string {
 		b.WriteString("用户偏好补充：" + ci + "\n")
 	}
 
-	if ctxText := strings.TrimSpace(req.Context); ctxText != "" {
-		b.WriteString("\n--- 当前工作区脱敏上下文 ---\n")
-		b.WriteString(ctxText)
-		b.WriteString("\n--- 上下文结束 ---\n")
+	b.WriteString("\n当前请求：\n")
+	b.WriteString(strings.TrimSpace(req.Prompt))
+	b.WriteString("\n")
+
+	if qr := strings.TrimSpace(req.QueryRoundResults); qr != "" {
+		b.WriteString("\n--- DevDock 只读查询实查结果（已由工作台后端安全执行） ---\n")
+		b.WriteString(qr)
+		if req.FinalSummaryOnly {
+			b.WriteString("\n本轮只读查询已结束，请直接根据以上全部实查结果给出最终结论、字段映射与完整可执行的 SQL/DSL（禁止输出 devdock_query 代码块）。\n")
+		} else {
+			b.WriteString("\n请基于以上实查结果继续推理：若仍需查询下钻，可继续输出 ```devdock_query 代码块；若信息已充分，请直接输出最终分析或完整可执行 SQL/DSL（勿重复此前已输出的前言，也不要输出 devdock_query 块）。\n")
+		}
+		b.WriteString("--- 实查结果结束 ---\n")
 	}
 
 	if len(req.History) > 0 {
 		b.WriteString("\n--- 最近对话记录 ---\n")
 		start := 0
-		if len(req.History) > 8 {
-			start = len(req.History) - 8
+		if len(req.History) > 6 {
+			start = len(req.History) - 6
 		}
+		var histBuf strings.Builder
 		for _, m := range req.History[start:] {
 			role := "用户"
+			limit := 800
 			if m.Role == "assistant" {
 				role = "助手"
+				limit = 1200
 			}
-			b.WriteString(role + "：" + strings.TrimSpace(m.Content) + "\n")
+			line := role + "：" + truncateInline(m.Content, limit) + "\n"
+			if histBuf.Len()+len(line) > 5*1024 && histBuf.Len() > 0 {
+				break
+			}
+			histBuf.WriteString(line)
 		}
+		b.WriteString(histBuf.String())
 		b.WriteString("--- 对话记录结束 ---\n")
 	}
 
-	b.WriteString("\n当前请求：\n")
-	b.WriteString(strings.TrimSpace(req.Prompt))
+	if ctxText := strings.TrimSpace(req.Context); ctxText != "" {
+		b.WriteString("\n--- 当前工作区脱敏上下文 ---\n")
+		b.WriteString(truncateUTF8Bytes(ctxText, 24*1024))
+		b.WriteString("\n--- 上下文结束 ---\n")
+	}
+
 	return b.String()
 }
 
@@ -554,7 +609,7 @@ func (s *Service) Stream(
 	}
 
 	args, stdinData := buildCLIInvocation(*chosen, req, fullPrompt)
-	cmd := exec.CommandContext(ctx, chosen.BinaryPath, args...)
+	cmd := execPlatformCLI(ctx, chosen.BinaryPath, args...)
 	cmd.Dir = s.sandboxDir
 	cmd.Env = enrichedEnv()
 	if stdinData != "" {

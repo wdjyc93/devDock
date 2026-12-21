@@ -19,7 +19,7 @@ build-win:
 	rm -rf internal/webui/dist
 	cp -R web/dist internal/webui/dist
 	touch internal/webui/dist/.gitkeep
-	PATH="/opt/homebrew/bin:/usr/local/go/bin:$$PATH" GOOS=windows GOARCH=amd64 $(GO) build -o bin/devdock-windows-amd64.exe ./cmd/devdock
+	PATH="/opt/homebrew/bin:/usr/local/go/bin:$$PATH" CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -ldflags="-H=windowsgui -s -w" -o bin/devdock-windows-amd64.exe ./cmd/devdock
 
 mac-app:
 	chmod +x scripts/build-mac.sh

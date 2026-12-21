@@ -98,9 +98,16 @@ func (m *Manager) CloseAll() {
 }
 
 func (m *Manager) openDB(conn storage.Connection, sec storage.ConnectionSecret, overrideDB string) (*sql.DB, error) {
+	return m.openDBWithReadTimeout(conn, sec, overrideDB, 30*time.Second)
+}
+
+func (m *Manager) openDBWithReadTimeout(conn storage.Connection, sec storage.ConnectionSecret, overrideDB string, readTimeout time.Duration) (*sql.DB, error) {
 	dbName := conn.Config.Database
 	if overrideDB != "" {
 		dbName = overrideDB
+	}
+	if readTimeout <= 0 {
+		readTimeout = 30 * time.Second
 	}
 	switch conn.Type {
 	case "mysql":
@@ -119,7 +126,7 @@ func (m *Manager) openDB(conn storage.Connection, sec storage.ConnectionSecret, 
 		cfg.DBName = dbName
 		cfg.ParseTime = true
 		cfg.Timeout = 10 * time.Second
-		cfg.ReadTimeout = 30 * time.Second
+		cfg.ReadTimeout = readTimeout
 		cfg.WriteTimeout = 30 * time.Second
 		cfg.MultiStatements = false
 
@@ -353,15 +360,86 @@ func (m *Manager) ListRoutines(ctx context.Context, conn storage.Connection, sec
 	return out, rows.Err()
 }
 
+type sqlExecutor interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 func (m *Manager) Execute(ctx context.Context, conn storage.Connection, sec storage.ConnectionSecret, database, query string, maxRows int) (ExecResult, error) {
+	db, err := m.getDB(conn, sec, database)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	return m.runSQLStatements(ctx, db, query, maxRows)
+}
+
+// ExecuteWithHardTimeout runs SQL on a dedicated ephemeral connection with a strict per-execution
+// deadline. If execution exceeds timeout (or ctx is canceled), it immediately closes the TCP socket
+// and attempts best-effort MySQL KILL CONNECTION so slow queries do not keep occupying DB resources.
+func (m *Manager) ExecuteWithHardTimeout(ctx context.Context, conn storage.Connection, sec storage.ConnectionSecret, database, query string, maxRows int, timeout time.Duration) (ExecResult, error) {
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	// Allow driver ReadTimeout slightly above timeout so context deadline triggers cleanly at exactly timeout.
+	db, err := m.openDBWithReadTimeout(conn, sec, database, timeout+5*time.Second)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(0)
+	defer db.Close()
+
+	execCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	sqlConn, err := db.Conn(execCtx)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(execCtx.Err(), context.DeadlineExceeded) {
+			_ = db.Close()
+			return ExecResult{}, fmt.Errorf("SQL 连接/执行超过 %d 秒，已直接断开数据库连接", int(timeout.Seconds()))
+		}
+		return ExecResult{}, err
+	}
+
+	var mysqlConnID int64
+	if conn.Type == "mysql" {
+		_ = sqlConn.QueryRowContext(execCtx, "SELECT CONNECTION_ID()").Scan(&mysqlConnID)
+	}
+
+	res, err := m.runSQLStatements(execCtx, sqlConn, query, maxRows)
+	// Always drop this ephemeral connection immediately after execution.
+	_ = sqlConn.Close()
+	_ = db.Close()
+
+	if err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(execCtx.Err(), context.DeadlineExceeded)) {
+		m.killMySQLConnection(conn, sec, mysqlConnID)
+		return ExecResult{}, fmt.Errorf("SQL 执行超过 %d 秒，已强制断开数据库连接", int(timeout.Seconds()))
+	}
+	if err != nil && (errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)) {
+		m.killMySQLConnection(conn, sec, mysqlConnID)
+	}
+	return res, err
+}
+
+func (m *Manager) killMySQLConnection(conn storage.Connection, sec storage.ConnectionSecret, mysqlConnID int64) {
+	if conn.Type != "mysql" || mysqlConnID <= 0 {
+		return
+	}
+	killCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ctrlDB, err := m.openDBWithReadTimeout(conn, sec, "", 3*time.Second)
+	if err != nil {
+		return
+	}
+	defer ctrlDB.Close()
+	_, _ = ctrlDB.ExecContext(killCtx, fmt.Sprintf("KILL %d", mysqlConnID))
+}
+
+func (m *Manager) runSQLStatements(ctx context.Context, exec sqlExecutor, query string, maxRows int) (ExecResult, error) {
 	if maxRows <= 0 {
 		maxRows = 100
 	} else if maxRows > 10000 {
 		maxRows = 10000
-	}
-	db, err := m.getDB(conn, sec, database)
-	if err != nil {
-		return ExecResult{}, err
 	}
 
 	trimmed := strings.TrimSpace(query)
@@ -382,7 +460,7 @@ func (m *Manager) Execute(ctx context.Context, conn storage.Connection, sec stor
 		var lastResult *ExecResult
 		succeeded := 0
 		for i, stmt := range stmts {
-			res, err := m.executeSingle(ctx, db, stmt, maxRows, start)
+			res, err := m.executeSingle(ctx, exec, stmt, maxRows, start)
 			if err != nil {
 				if succeeded > 0 {
 					return ExecResult{}, fmt.Errorf("第 %d/%d 条语句执行失败（前 %d 条已成功，累计影响 %d 行）：%w",
@@ -416,7 +494,7 @@ func (m *Manager) Execute(ctx context.Context, conn storage.Connection, sec stor
 		}, nil
 	}
 
-	res, err := m.executeSingle(ctx, db, stmts[0], maxRows, start)
+	res, err := m.executeSingle(ctx, exec, stmts[0], maxRows, start)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -424,7 +502,7 @@ func (m *Manager) Execute(ctx context.Context, conn storage.Connection, sec stor
 	return res, nil
 }
 
-func (m *Manager) executeSingle(ctx context.Context, db *sql.DB, stmt string, maxRows int, start time.Time) (ExecResult, error) {
+func (m *Manager) executeSingle(ctx context.Context, db sqlExecutor, stmt string, maxRows int, start time.Time) (ExecResult, error) {
 	isQuery := isQuerySQL(stmt)
 
 	if !isQuery {

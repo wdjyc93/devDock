@@ -4,7 +4,6 @@ import {
   ArrowUpCircle,
   CheckCircle2,
   Download,
-  ExternalLink,
   Loader2,
   Lock,
   RefreshCw,
@@ -209,8 +208,16 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
       {/* Update Dialog */}
       {modalOpen && updateInfo && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
-          <div className="devdock-glass devdock-pop w-full max-w-md overflow-hidden rounded-xl border border-[var(--border-strong)] shadow-2xl">
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
+          onClick={() => {
+            if (updateStatus?.state !== 'restarting') setModalOpen(false);
+          }}
+        >
+          <div
+            className="devdock-glass devdock-pop w-full max-w-md overflow-hidden rounded-xl border border-[var(--border-strong)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
               <div className="flex items-center gap-2">
                 {updateInfo.has_update ? (
@@ -315,55 +322,46 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2.5">
-              <button
-                type="button"
-                disabled={updateStatus?.state === 'restarting'}
-                onClick={() => setModalOpen(false)}
-                className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
-              >
-                {isUpdating ? '后台继续' : '关闭'}
-              </button>
-              {updateInfo.release_url && (
-                <a
-                  href={updateInfo.release_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  查看 Release
-                </a>
-              )}
-              {updateInfo.has_update && updateInfo.can_self_update && !isUpdating && (
+            {(updateInfo.has_update || isUpdating) && (
+              <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2.5">
                 <button
                   type="button"
-                  disabled={startingUpdate}
-                  onClick={handleApplyUpdate}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60 cursor-pointer"
+                  disabled={updateStatus?.state === 'restarting'}
+                  onClick={() => setModalOpen(false)}
+                  className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
                 >
-                  {startingUpdate ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <ArrowUpCircle className="h-3.5 w-3.5" />
-                  )}
-                  立即更新并重启
+                  {isUpdating ? '后台继续' : '关闭'}
                 </button>
-              )}
-              {updateInfo.has_update &&
-                updateInfo.download_url &&
-                (!updateInfo.can_self_update || updateStatus?.state === 'error') && (
-                  <a
-                    href={updateInfo.download_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+                {updateInfo.has_update && updateInfo.can_self_update && !isUpdating && (
+                  <button
+                    type="button"
+                    disabled={startingUpdate}
+                    onClick={handleApplyUpdate}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60 cursor-pointer"
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    手动下载{updateInfo.asset_name ? ` (${updateInfo.asset_name})` : ''}
-                  </a>
+                    {startingUpdate ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ArrowUpCircle className="h-3.5 w-3.5" />
+                    )}
+                    立即更新并重启
+                  </button>
                 )}
-            </div>
+                {updateInfo.has_update &&
+                  updateInfo.download_url &&
+                  (!updateInfo.can_self_update || updateStatus?.state === 'error') && (
+                    <a
+                      href={updateInfo.download_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      手动下载{updateInfo.asset_name ? ` (${updateInfo.asset_name})` : ''}
+                    </a>
+                  )}
+              </div>
+            )}
           </div>
         </div>
       )}

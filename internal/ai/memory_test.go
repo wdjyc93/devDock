@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -65,5 +66,54 @@ func TestBuildESMemoryContext(t *testing.T) {
 	ctx := BuildESMemoryContext("日志ES", snap, "orders-2026", "", "查 trace_id 异常日志", "connection")
 	if !strings.Contains(ctx, "logs-2026: trace_id(keyword)") {
 		t.Fatalf("expected cross-index matched trace_id, got: %s", ctx)
+	}
+}
+
+func TestBuildSQLMemoryContextLargeSchemaBudgetAndDomainRanking(t *testing.T) {
+	tables := make([]sqldriver.TableMemory, 0, 6405)
+	for i := 0; i < 6400; i++ {
+		tables = append(tables, sqldriver.TableMemory{
+			Database: "ecology",
+			Name:     fmt.Sprintf("aaa_temp_%04d", i),
+			Comment:  "临时归档数据表",
+			Columns: []sqldriver.ColumnInfo{
+				{Name: "id", DataType: "bigint", PrimaryKey: true},
+				{Name: "remark", DataType: "varchar(255)"},
+			},
+		})
+	}
+	tables = append(tables,
+		sqldriver.TableMemory{
+			Database: "ecology",
+			Name:     "workflow_base",
+			Comment:  "流程定义基础表",
+			Columns: []sqldriver.ColumnInfo{
+				{Name: "id", DataType: "int", PrimaryKey: true},
+				{Name: "workflowname", DataType: "varchar(200)", Comment: "流程名称"},
+				{Name: "formid", DataType: "int", Comment: "表单ID"},
+			},
+		},
+		sqldriver.TableMemory{
+			Database: "ecology",
+			Name:     "workflow_requestbase",
+			Comment:  "流程请求主表",
+			Columns: []sqldriver.ColumnInfo{
+				{Name: "requestid", DataType: "int", PrimaryKey: true},
+				{Name: "workflowid", DataType: "int"},
+				{Name: "createdate", DataType: "varchar(10)"},
+			},
+		},
+	)
+	snap := sqldriver.ConnectionSchemaSnapshot{
+		Databases: []string{"ecology"},
+		Tables:    tables,
+	}
+
+	ctx := BuildSQLMemoryContext("泛微", snap, "ecology", "", "帮我写今年销售政策申请流程的SQL", "connection")
+	if len(ctx) > 26*1024 {
+		t.Fatalf("expected large schema memory context <= 26KB, got %d bytes", len(ctx))
+	}
+	if !strings.Contains(ctx, "workflow_base") || !strings.Contains(ctx, "workflow_requestbase") {
+		t.Fatalf("expected workflow tables to rank into context, got: %s", ctx)
 	}
 }

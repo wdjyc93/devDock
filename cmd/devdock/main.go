@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -32,12 +33,21 @@ func main() {
 		DataDir: config.DefaultDataDir(),
 	}
 	var parentPID int
+	var headless bool
 	flag.StringVar(&cfg.Host, "host", cfg.Host, "listen host (default 127.0.0.1)")
 	flag.IntVar(&cfg.Port, "port", cfg.Port, "listen port")
 	flag.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "local data directory")
 	flag.BoolVar(&cfg.DevMode, "dev", false, "run in development mode (disables session token check for local Vite proxy)")
 	flag.IntVar(&parentPID, "parent-pid", 0, "exit cleanly when parent process terminates")
+	flag.BoolVar(&headless, "headless", false, "run HTTP server only without opening desktop window")
 	flag.Parse()
+
+	portExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "port" {
+			portExplicit = true
+		}
+	})
 
 	if !cfg.DevMode {
 		cfg.SessionToken = config.GenerateToken()
@@ -45,11 +55,11 @@ func main() {
 
 	cipher, err := vault.NewFromDir(cfg.DataDir)
 	if err != nil {
-		log.Fatalf("init vault: %v", err)
+		showFatalStartupError("初始化本地密钥库失败: %v", err)
 	}
 	store, err := storage.Open(cfg.DataDir, cipher)
 	if err != nil {
-		log.Fatalf("init store: %v", err)
+		showFatalStartupError("初始化本地数据库失败: %v", err)
 	}
 	defer store.Close()
 
@@ -78,20 +88,23 @@ func main() {
 	}
 
 	srv := api.NewServer(cfg, store, tunnelPool, sqlMgr, redisMgr, sshMgr, esMgr, aiSvc, uiFS)
-	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	ln, actualAddr, err := listenLocal(cfg.Host, cfg.Port, portExplicit)
+	if err != nil {
+		showFatalStartupError("绑定本地端口失败: %v", err)
+	}
 	httpSrv := &http.Server{
-		Addr:              addr,
+		Addr:              actualAddr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	go func() {
 		if cfg.DevMode {
-			log.Printf("DevDock API listening at http://%s (dev mode)", addr)
+			log.Printf("DevDock API listening at http://%s (dev mode)", actualAddr)
 		} else {
-			log.Printf("DevDock ready -> http://%s/auth?token=%s", addr, cfg.SessionToken)
+			log.Printf("DevDock ready -> http://%s/auth?token=%s", actualAddr, cfg.SessionToken)
 		}
-		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("http server error: %v", err)
 		}
 	}()
@@ -100,12 +113,15 @@ func main() {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 
 	doneCh := make(chan struct{}, 1)
-	go func() {
-		<-sigCh
+	triggerDone := func() {
 		select {
 		case doneCh <- struct{}{}:
 		default:
 		}
+	}
+	go func() {
+		<-sigCh
+		triggerDone()
 	}()
 
 	if parentPID > 0 {
@@ -114,19 +130,37 @@ func main() {
 			defer ticker.Stop()
 			for range ticker.C {
 				if os.Getppid() != parentPID {
-					select {
-					case doneCh <- struct{}{}:
-					default:
-					}
+					triggerDone()
 					return
 				}
 			}
 		}()
 	}
 
-	<-doneCh
+	runDesktopUI(actualAddr, cfg.SessionToken, cfg.DataDir, headless, doneCh, triggerDone)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(ctx)
+}
+
+func listenLocal(host string, port int, strict bool) (net.Listener, string, error) {
+	addr := fmt.Sprintf("%s:%d", host, port)
+	ln, err := net.Listen("tcp", addr)
+	if err == nil || strict {
+		if ln != nil {
+			return ln, ln.Addr().String(), nil
+		}
+		return nil, "", err
+	}
+	for candidate := port + 1; candidate <= port+30; candidate++ {
+		if tryLn, tryErr := net.Listen("tcp", fmt.Sprintf("%s:%d", host, candidate)); tryErr == nil {
+			return tryLn, tryLn.Addr().String(), nil
+		}
+	}
+	ln, err = net.Listen("tcp", fmt.Sprintf("%s:0", host))
+	if err != nil {
+		return nil, "", err
+	}
+	return ln, ln.Addr().String(), nil
 }
