@@ -2,6 +2,16 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.10 (2026-12-22)
+
+- **Windows 标准安装包（NSIS）与快捷方式管理**：
+  - 新增 `DevDock-Setup-amd64.exe` 标准安装向导（免管理员 UAC，默认安装至 `%LOCALAPPDATA%\Programs\DevDock\DevDock.exe`），安装时默认创建桌面与开始菜单快捷方式，可选勾选资源管理器右键「使用 DevDock 打开」，并注册系统卸载入口（卸载保留 `~/.devdock` 数据）。
+  - 保留 `devdock-windows-amd64.exe` 绿色便携版并在「偏好设置 → 关于与更新」新增 Windows 快捷方式管理卡片，支持实时查看状态、一键创建/修复桌面与开始菜单快捷方式或移除。
+  - 修复 Windows 在线自更新资产筛选逻辑，确保双产物发布时热更新始终下载主程序 `.exe` 原地替换而非安装包，已有快捷方式持续有效。
+  - 更新 GitHub Actions 发版流水线与本地 `scripts/build-win.ps1 -Installer`，支持自动同时产出便携版与 NSIS 安装包。
+
+---
+
 ## v0.2.9 (2026-12-21)
 
 - **HTTP / API 调试器（Go 代理免 CORS，Postman 风格重构）**：
