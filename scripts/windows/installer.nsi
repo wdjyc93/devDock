@@ -3,7 +3,7 @@
 !include "MUI2.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.2.11"
+  !define APP_VERSION "0.2.12"
 !endif
 !ifndef BIN_PATH
   !define BIN_PATH "..\..\bin\devdock-windows-amd64.exe"
@@ -12,7 +12,7 @@
   !define ICON_PATH "..\..\cmd\devdock\devdock.ico"
 !endif
 !ifndef OUT_PATH
-  !define OUT_PATH "..\..\bin\DevDock-Setup-amd64.exe"
+  !define OUT_PATH "..\..\bin\setup-devdock-amd64.exe"
 !endif
 
 !define APP_NAME "DevDock"

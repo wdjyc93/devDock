@@ -100,6 +100,7 @@ func TestSelectReleaseAssetPrefersPortableOverSetup(t *testing.T) {
 			{Name: "DevDock-macOS-arm64.dmg", BrowserDownloadURL: "https://example.com/mac.dmg"},
 			{Name: "DevDock-Setup-amd64.exe", BrowserDownloadURL: "https://example.com/setup.exe"},
 			{Name: "devdock-windows-amd64.exe", BrowserDownloadURL: "https://example.com/app.exe"},
+			{Name: "setup-devdock-amd64.exe", BrowserDownloadURL: "https://example.com/setup-new.exe"},
 		},
 	}
 	dl, name, _ := selectReleaseAssetForOS(rel, "windows")
@@ -109,5 +110,12 @@ func TestSelectReleaseAssetPrefersPortableOverSetup(t *testing.T) {
 	macDL, macName, _ := selectReleaseAssetForOS(rel, "darwin")
 	if macName != "DevDock-macOS-arm64.dmg" || macDL != "https://example.com/mac.dmg" {
 		t.Fatalf("expected mac dmg, got name=%q url=%q", macName, macDL)
+	}
+	// Ensure portable exe sorts before setup installer in both ASCII and case-insensitive order
+	// so older clients (<= v0.2.9) picking the first .exe still receive the standalone binary.
+	portable := "devdock-windows-amd64.exe"
+	installer := "setup-devdock-amd64.exe"
+	if !(portable < installer && strings.ToLower(portable) < strings.ToLower(installer)) {
+		t.Fatalf("expected %q to sort before %q", portable, installer)
 	}
 }

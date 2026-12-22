@@ -97,7 +97,7 @@ try {
         Write-Host "==> Building Windows NSIS Installer (v$appVer)..." -ForegroundColor Cyan
         & $makensis "/DAPP_VERSION=$appVer" (Join-Path $RepoRoot "scripts\windows\installer.nsi")
         if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
-        $setupItem = Get-Item -LiteralPath (Join-Path $RepoRoot "bin\DevDock-Setup-amd64.exe")
+        $setupItem = Get-Item -LiteralPath (Join-Path $RepoRoot "bin\setup-devdock-amd64.exe")
         Write-Host ("==> Installer ready: {0} ({1:N1} MB)" -f $setupItem.FullName, ($setupItem.Length / 1MB)) -ForegroundColor Green
     }
 

@@ -67,4 +67,4 @@ jobs:
         with:
           files: |
             bin/devdock-windows-amd64.exe
-            bin/DevDock-Setup-amd64.exe
+            bin/setup-devdock-amd64.exe
