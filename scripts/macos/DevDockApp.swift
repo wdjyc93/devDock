@@ -16,10 +16,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private let themePresetDefaultsKey = "DevDockPreferredThemePreset"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        sanitizeTempDirEnvironment()
         setupSignalHandlers()
         setupMenu()
         setupWindow()
         startBackendAndLoad()
+    }
+
+    private func sanitizeTempDirEnvironment() {
+        guard let tmpDir = ProcessInfo.processInfo.environment["TMPDIR"], !tmpDir.isEmpty else {
+            return
+        }
+        var isDir: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: tmpDir, isDirectory: &isDir) && isDir.boolValue
+        let isStaleUpdaterDir = (tmpDir as NSString).lastPathComponent.hasPrefix("devdock-update-")
+        if exists && !isStaleUpdaterDir {
+            return
+        }
+        var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
+        if confstr(_CS_DARWIN_USER_TEMP_DIR, &buf, buf.count) > 0 {
+            setenv("TMPDIR", String(cString: buf), 1)
+        } else {
+            unsetenv("TMPDIR")
+        }
     }
 
     private func setupSignalHandlers() {

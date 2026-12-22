@@ -2,6 +2,14 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.15 (2026-12-22)
+
+- **修复 macOS 自动更新临时目录失效问题**：
+  - 修复 `apply-update.sh` 覆写系统环境变量 `TMPDIR` 并在重启新版 `DevDock.app` 后删除该目录，导致下一次自动更新报 `创建临时目录失败: stat .../devdock-update-*: no such file or directory` 的问题（改为独立变量 `WORK_DIR` 并在 `open -n` 前校验/恢复系统 `TMPDIR`）。
+  - 为自更新临时目录创建增加多级兜底与 `TMPDIR` 自愈逻辑，同时在 macOS 原生启动壳启动阶段自动清理失效的 `devdock-update-*` 临时目录变量，兼容从旧版本升级上来的场景。
+
+---
+
 ## v0.2.14 (2026-12-22)
 
 - **修复侧边栏列表滑动抖动**：

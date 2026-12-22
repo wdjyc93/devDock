@@ -1,6 +1,9 @@
 package api
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -110,6 +113,35 @@ func TestBuildMacUpdateScript(t *testing.T) {
 	}
 	if !strings.Contains(script, "PARENT_PID=100") || !strings.Contains(script, "BACKEND_PID=200") {
 		t.Fatalf("missing PIDs in mac updater script: %s", script)
+	}
+	if strings.Contains(script, "\nTMPDIR=") {
+		t.Fatalf("mac updater script must not overwrite TMPDIR env var: %s", script)
+	}
+	if !strings.Contains(script, "WORK_DIR='/tmp/upd'") || !strings.Contains(script, `rm -rf "$WORK_DIR"`) {
+		t.Fatalf("expected WORK_DIR staging variable in mac updater script: %s", script)
+	}
+}
+
+func TestCreateUpdateTempDirWithDanglingTMPDIR(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("TMPDIR override behavior is Unix/macOS specific")
+	}
+	root := t.TempDir()
+	dangling := filepath.Join(root, "devdock-update-1805673913")
+	t.Setenv("TMPDIR", dangling)
+
+	dataDir := filepath.Join(root, "data")
+	created, err := createUpdateTempDir(dataDir)
+	if err != nil {
+		t.Fatalf("createUpdateTempDir failed with dangling TMPDIR: %v", err)
+	}
+	defer os.RemoveAll(created)
+
+	if filepath.Dir(created) != root {
+		t.Fatalf("expected fallback to parent temp dir %q, got %q", root, created)
+	}
+	if got := os.Getenv("TMPDIR"); got != root {
+		t.Fatalf("expected TMPDIR to be repaired to %q, got %q", root, got)
 	}
 }
 

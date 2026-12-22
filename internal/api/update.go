@@ -494,7 +494,7 @@ func (s *Server) downloadAndInstallUpdate(version, dlURL, assetName string, expe
 		})
 	}
 
-	tmpDir, err := os.MkdirTemp("", "devdock-update-*")
+	tmpDir, err := createUpdateTempDir(s.cfg.DataDir)
 	if err != nil {
 		fail("创建临时目录失败", err)
 		return
@@ -621,6 +621,50 @@ func (s *Server) downloadAndInstallUpdate(version, dlURL, assetName string, expe
 	}
 }
 
+// createUpdateTempDir creates a temporary working directory for self-update downloads.
+// If the process inherited a dangling TMPDIR (e.g. a deleted devdock-update-* dir from
+// an earlier macOS updater), it falls back to the parent/system temp directory or DataDir
+// and repairs TMPDIR for the running process.
+func createUpdateTempDir(dataDir string) (string, error) {
+	dir, err := os.MkdirTemp("", "devdock-update-*")
+	if err == nil {
+		return dir, nil
+	}
+
+	var candidates []string
+	curTmp := filepath.Clean(os.TempDir())
+	if strings.HasPrefix(filepath.Base(curTmp), "devdock-update-") {
+		parent := filepath.Dir(curTmp)
+		if parent != "" && parent != "." && parent != curTmp {
+			candidates = append(candidates, parent)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		candidates = append(candidates, "/tmp")
+	}
+	if dataDir != "" {
+		candidates = append(candidates, filepath.Join(dataDir, "tmp"))
+	}
+
+	for _, base := range candidates {
+		if base == "" {
+			continue
+		}
+		if info, statErr := os.Stat(base); statErr != nil || !info.IsDir() {
+			if mkErr := os.MkdirAll(base, 0o700); mkErr != nil {
+				continue
+			}
+		}
+		if fallbackDir, mkErr := os.MkdirTemp(base, "devdock-update-*"); mkErr == nil {
+			if runtime.GOOS != "windows" {
+				_ = os.Setenv("TMPDIR", base)
+			}
+			return fallbackDir, nil
+		}
+	}
+	return "", err
+}
+
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }
@@ -644,7 +688,7 @@ func launchMacUpdater(tmpDir, dmgPath, targetApp, logPath string) error {
 	return cmd.Start()
 }
 
-func buildMacUpdateScript(logPath, dmgPath, mountPoint, targetApp, tmpDir string, parentPID, backendPID int) string {
+func buildMacUpdateScript(logPath, dmgPath, mountPoint, targetApp, workDir string, parentPID, backendPID int) string {
 	return fmt.Sprintf(`#!/usr/bin/env bash
 set -euo pipefail
 trap '' HUP TERM
@@ -653,7 +697,7 @@ LOG=%s
 DMG=%s
 MNT=%s
 TARGET=%s
-TMPDIR=%s
+WORK_DIR=%s
 PARENT_PID=%d
 BACKEND_PID=%d
 
@@ -711,14 +755,24 @@ mv "$STAGE_APP" "$TARGET"
 rm -rf "$BACKUP_APP"
 
 echo "Update installed successfully, relaunching $TARGET"
+# Ensure relaunched app does not inherit a stale/deleted TMPDIR from older updaters
+if [ -n "${TMPDIR:-}" ] && { [ ! -d "$TMPDIR" ] || [[ "$(basename "$TMPDIR")" == devdock-update-* ]]; }; then
+  unset TMPDIR
+fi
+if [ -z "${TMPDIR:-}" ] && command -v getconf >/dev/null 2>&1; then
+  SYS_TMPDIR="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)"
+  if [ -n "$SYS_TMPDIR" ] && [ -d "$SYS_TMPDIR" ]; then
+    export TMPDIR="$SYS_TMPDIR"
+  fi
+fi
 open -n "$TARGET"
-rm -rf "$TMPDIR" || true
+rm -rf "$WORK_DIR" || true
 `,
 		shellQuote(logPath),
 		shellQuote(dmgPath),
 		shellQuote(mountPoint),
 		shellQuote(targetApp),
-		shellQuote(tmpDir),
+		shellQuote(workDir),
 		parentPID,
 		backendPID,
 	)
