@@ -27,6 +27,21 @@ export function extractTableTargetFromSQL(
   return { table: first };
 }
 
+export function extractSingleTableTargetFromSQL(
+  sql?: string
+): { db?: string; table: string } | null {
+  if (!sql) return null;
+  const stripped = sql
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/#[^\n]*/g, ' ')
+    .trim();
+  if (!stripped) return null;
+  if (/^(SHOW|EXPLAIN|SET|USE)\b/i.test(stripped)) return null;
+  if (/\b(JOIN|UNION)\b/i.test(stripped)) return null;
+  return extractTableTargetFromSQL(stripped);
+}
+
 export function quoteIdent(name: string): string {
   return '`' + name.replace(/`/g, '``') + '`';
 }

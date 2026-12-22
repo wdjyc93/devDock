@@ -5,7 +5,6 @@ import {
   ArrowUpCircle,
   CheckCircle2,
   Download,
-  ExternalLink,
   Loader2,
   RefreshCw,
   X,
@@ -357,46 +356,41 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-5 py-3">
-          <div className="flex items-center gap-3 min-w-0">
-            {updateInfo.release_url && (
-              <a
-                href={updateInfo.release_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-              >
-                <span>查看 Release</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
-            {!hasUpdate && !isUpdating && (
-              <button
-                type="button"
-                disabled={checking}
-                onClick={onRecheck}
-                className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer transition-colors"
-              >
-                <RefreshCw className={`h-3 w-3 ${checking ? 'animate-spin' : ''}`} />
-                <span>{checking ? '检查中...' : '重新检查'}</span>
-              </button>
-            )}
-          </div>
+        {(() => {
+          const showRecheck = !hasUpdate && !isUpdating;
+          const showBgContinue = isUpdating && canDismiss;
+          const showManualDownload = Boolean(
+            hasUpdate && updateInfo.download_url && (!updateInfo.can_self_update || isError)
+          );
+          const showApplyUpdate = Boolean(hasUpdate && updateInfo.can_self_update && !isUpdating);
+          if (!showRecheck && !showBgContinue && !showManualDownload && !showApplyUpdate) {
+            return null;
+          }
+          return (
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-5 py-3">
+              {showRecheck && (
+                <button
+                  type="button"
+                  disabled={checking}
+                  onClick={onRecheck}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer transition-colors"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} />
+                  <span>{checking ? '检查中...' : '重新检查'}</span>
+                </button>
+              )}
 
-          <div className="flex shrink-0 items-center gap-2">
-            {canDismiss && (
-              <button
-                type="button"
-                onClick={onClose}
-                className="h-8 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-              >
-                {isUpdating ? '后台继续' : '关闭'}
-              </button>
-            )}
+              {showBgContinue && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="h-8 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                >
+                  后台继续
+                </button>
+              )}
 
-            {hasUpdate &&
-              updateInfo.download_url &&
-              (!updateInfo.can_self_update || isError) && (
+              {showManualDownload && (
                 <a
                   href={updateInfo.download_url}
                   target="_blank"
@@ -413,25 +407,26 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                 </a>
               )}
 
-            {hasUpdate && updateInfo.can_self_update && !isUpdating && (
-              <button
-                type="button"
-                disabled={startingUpdate}
-                onClick={onApplyUpdate}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60 cursor-pointer transition-colors"
-              >
-                {startingUpdate ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : isError ? (
-                  <RefreshCw className="h-3.5 w-3.5" />
-                ) : (
-                  <ArrowUpCircle className="h-3.5 w-3.5" />
-                )}
-                <span>{isError ? '重试更新' : '立即更新并重启'}</span>
-              </button>
-            )}
-          </div>
-        </div>
+              {showApplyUpdate && (
+                <button
+                  type="button"
+                  disabled={startingUpdate}
+                  onClick={onApplyUpdate}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60 cursor-pointer transition-colors"
+                >
+                  {startingUpdate ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : isError ? (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  ) : (
+                    <ArrowUpCircle className="h-3.5 w-3.5" />
+                  )}
+                  <span>{isError ? '重试更新' : '立即更新并重启'}</span>
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
