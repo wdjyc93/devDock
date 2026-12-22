@@ -3,7 +3,7 @@
 !include "MUI2.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.2.15"
+  !define APP_VERSION "0.2.16"
 !endif
 !ifndef BIN_PATH
   !define BIN_PATH "..\..\bin\devdock-windows-amd64.exe"
