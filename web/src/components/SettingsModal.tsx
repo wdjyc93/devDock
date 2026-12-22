@@ -184,6 +184,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsModalOpen, activeTab]);
 
+  useEffect(() => {
+    if (!settingsModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeSettingsModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settingsModalOpen, closeSettingsModal]);
+
   if (!settingsModalOpen) return null;
 
   const displayVersion = `v${(version || '0.1.3').replace(/^v/, '')}`;
@@ -473,7 +485,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                         // ignore
                       }
                     }}
-                    className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono-code text-xs text-[var(--text-primary)] outline-none cursor-pointer"
+                    className="h-8 shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono-code text-xs leading-8 text-[var(--text-primary)] outline-none cursor-pointer"
                   >
                     {SQL_LIMIT_OPTIONS.map((opt) => (
                       <option key={opt} value={opt} className="bg-[var(--bg-panel)]">
@@ -534,8 +546,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
 
             {activeTab === 'ai' && (
               <div className="space-y-4">
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">
-                  <div>
+                <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">
+                  <div className="min-w-0 flex-1">
                     <div className="text-xs font-medium text-[var(--text-primary)]">
                       默认 AI CLI 引擎
                     </div>
@@ -547,7 +559,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                     aria-label="默认 AI CLI 引擎"
                     value={settings.aiProvider}
                     onChange={(e) => updateSettings({ aiProvider: e.target.value as AIProviderId })}
-                    className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none cursor-pointer"
+                    className="h-8 w-44 shrink-0 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs leading-8 text-[var(--text-primary)] outline-none cursor-pointer"
                   >
                     <option value="auto" className="bg-[var(--bg-panel)]">
                       自动首选 ({aiDefaultProvider || 'agy 优先'})
@@ -570,8 +582,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                   </select>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">
-                  <div>
+                <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">
+                  <div className="min-w-0 flex-1">
                     <div className="text-xs font-medium text-[var(--text-primary)]">
                       生成中发送消息时
                     </div>
@@ -587,7 +599,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                         aiSendWhileBusy: e.target.value as 'interrupt' | 'queue',
                       })
                     }
-                    className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none cursor-pointer"
+                    className="h-8 w-44 shrink-0 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs leading-8 text-[var(--text-primary)] outline-none cursor-pointer"
                   >
                     <option value="interrupt" className="bg-[var(--bg-panel)]">
                       立刻打断并发送（推荐）
@@ -723,12 +735,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                           aiEffort: e.target.value as '' | 'low' | 'medium' | 'high',
                         })
                       }
-                      className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs outline-none cursor-pointer"
+                      className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs leading-8 text-[var(--text-primary)] outline-none cursor-pointer"
                     >
-                      <option value="">CLI 默认</option>
-                      <option value="low">Low（更快响应）</option>
-                      <option value="medium">Medium（均衡）</option>
-                      <option value="high">High（深度排查）</option>
+                      <option value="" className="bg-[var(--bg-panel)]">CLI 默认</option>
+                      <option value="low" className="bg-[var(--bg-panel)]">Low（更快响应）</option>
+                      <option value="medium" className="bg-[var(--bg-panel)]">Medium（均衡）</option>
+                      <option value="high" className="bg-[var(--bg-panel)]">High（深度排查）</option>
                     </select>
                   </div>
                 </div>

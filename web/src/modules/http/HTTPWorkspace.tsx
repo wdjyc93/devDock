@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import {
   Check,
@@ -9,6 +9,7 @@ import {
   Download,
   FileJson,
   Folder,
+  FolderMinus,
   FolderOpen,
   Globe,
   History,
@@ -487,6 +488,37 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
   const [saveFolder, setSaveFolder] = useState('');
   const [savingReq, setSavingReq] = useState(false);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [folderRenameTarget, setFolderRenameTarget] = useState<string | null>(null);
+  const [folderRenameValue, setFolderRenameValue] = useState('');
+  const [renamingFolder, setRenamingFolder] = useState(false);
+  const [folderCtxMenu, setFolderCtxMenu] = useState<{
+    folder: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const folderCtxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!folderCtxMenu) return;
+    const closeOnDown = (e: MouseEvent) => {
+      if (folderCtxRef.current && folderCtxRef.current.contains(e.target as Node)) return;
+      setFolderCtxMenu(null);
+    };
+    const closeOnKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFolderCtxMenu(null);
+    };
+    const close = () => setFolderCtxMenu(null);
+    window.addEventListener('mousedown', closeOnDown);
+    window.addEventListener('keydown', closeOnKey);
+    window.addEventListener('resize', close);
+    window.addEventListener('blur', close);
+    return () => {
+      window.removeEventListener('mousedown', closeOnDown);
+      window.removeEventListener('keydown', closeOnKey);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('blur', close);
+    };
+  }, [folderCtxMenu]);
 
   const [curlImportOpen, setCurlImportOpen] = useState(false);
   const [curlInput, setCurlInput] = useState('');
@@ -731,6 +763,113 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
     }
   };
 
+  const handleNewRequestInFolder = (folder: string) => {
+    const next = emptyDraft();
+    next.folder = folder;
+    setDraft(next);
+    setResult(null);
+    setExecError(null);
+  };
+
+  const openRenameFolder = (folder: string) => {
+    setFolderRenameTarget(folder);
+    setFolderRenameValue(folder);
+  };
+
+  const submitRenameFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!folderRenameTarget) return;
+    const oldName = folderRenameTarget;
+    const nextName = folderRenameValue.trim();
+    if (!nextName) {
+      pushToast({ kind: 'warning', title: '分组名称不能为空' });
+      return;
+    }
+    if (nextName === oldName) {
+      setFolderRenameTarget(null);
+      return;
+    }
+    const targets = savedList.filter((item) => (item.folder || '').trim() === oldName);
+    if (targets.length === 0) {
+      setFolderRenameTarget(null);
+      return;
+    }
+    setRenamingFolder(true);
+    try {
+      await Promise.all(
+        targets.map((item) =>
+          api.updateHTTPRequest(item.id, {
+            folder: nextName,
+            name: item.name,
+            method: item.method,
+            url: item.url,
+            params_json: item.params_json,
+            headers_json: item.headers_json,
+            auth_json: item.auth_json,
+            body_type: item.body_type,
+            body: item.body,
+            options_json: item.options_json,
+          })
+        )
+      );
+      setCollapsedFolders((prev) => {
+        const copy = { ...prev };
+        if (copy[oldName] !== undefined) {
+          copy[nextName] = copy[oldName];
+          delete copy[oldName];
+        }
+        return copy;
+      });
+      if ((draft.folder || '').trim() === oldName) {
+        setDraft((prev) => ({ ...prev, folder: nextName }));
+      }
+      setFolderRenameTarget(null);
+      pushToast({ kind: 'success', title: `已重命名分组：${nextName}` });
+      void loadSidebarData();
+    } catch (err) {
+      pushToast({ kind: 'error', title: '重命名分组失败', detail: (err as Error).message });
+    } finally {
+      setRenamingFolder(false);
+    }
+  };
+
+  const handleDissolveFolder = async (folder: string) => {
+    const targets = savedList.filter((item) => (item.folder || '').trim() === folder);
+    if (targets.length === 0) return;
+    const ok = await confirmAction({
+      title: '解散分组',
+      description: `确定要解散分组「${folder}」吗？组内的接口不会被删除，会移至「未分组」。`,
+      confirmText: '确认解散',
+      danger: false,
+    });
+    if (!ok) return;
+    try {
+      await Promise.all(
+        targets.map((item) =>
+          api.updateHTTPRequest(item.id, {
+            folder: '',
+            name: item.name,
+            method: item.method,
+            url: item.url,
+            params_json: item.params_json,
+            headers_json: item.headers_json,
+            auth_json: item.auth_json,
+            body_type: item.body_type,
+            body: item.body,
+            options_json: item.options_json,
+          })
+        )
+      );
+      if ((draft.folder || '').trim() === folder) {
+        setDraft((prev) => ({ ...prev, folder: '' }));
+      }
+      pushToast({ kind: 'info', title: `已解散分组：${folder}` });
+      void loadSidebarData();
+    } catch (err) {
+      pushToast({ kind: 'error', title: '解散分组失败', detail: (err as Error).message });
+    }
+  };
+
   const handleImportCurl = () => {
     try {
       const parsed = parseCurlCommand(curlInput);
@@ -882,32 +1021,32 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
     <div className="flex h-full overflow-hidden bg-[var(--bg-canvas)] text-xs">
       {/* Left Sidebar: Saved Collections & History */}
       {sidebarOpen && (
-        <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]">
-          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-2.5 py-2">
-            <div className="flex items-center rounded-md bg-[var(--bg-panel)] p-0.5 text-[11px]">
+        <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none">
+          <div className="flex h-10 shrink-0 items-center justify-between gap-2 px-2.5">
+            <div className="flex flex-1 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-shell)] p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => setSidebarTab('saved')}
-                className={`inline-flex items-center gap-1 rounded px-2 py-1 cursor-pointer transition-colors ${
+                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 cursor-pointer transition-colors ${
                   sidebarTab === 'saved'
-                    ? 'bg-[var(--bg-elevated)] font-medium text-[var(--text-primary)] shadow-2xs'
+                    ? 'bg-[var(--bg-panel)] font-medium text-[var(--text-primary)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <FolderOpen className="h-3 w-3" />
-                收藏 ({savedList.length})
+                <FolderOpen className="h-3 w-3 shrink-0" />
+                <span>收藏</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSidebarTab('history')}
-                className={`inline-flex items-center gap-1 rounded px-2 py-1 cursor-pointer transition-colors ${
+                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 cursor-pointer transition-colors ${
                   sidebarTab === 'history'
-                    ? 'bg-[var(--bg-elevated)] font-medium text-[var(--text-primary)] shadow-2xs'
+                    ? 'bg-[var(--bg-panel)] font-medium text-[var(--text-primary)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <History className="h-3 w-3" />
-                历史 ({historyList.length})
+                <History className="h-3 w-3 shrink-0" />
+                <span>历史</span>
               </button>
             </div>
             <button
@@ -918,29 +1057,30 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                 setExecError(null);
               }}
               title="新建空白请求"
-              className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] cursor-pointer"
+              aria-label="新建空白请求"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
             </button>
           </div>
 
-          <div className="border-b border-[var(--border-subtle)] p-2">
+          <div className="px-2.5 pb-2">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--text-muted)]" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" strokeWidth={1.75} />
               <input
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
                 placeholder="筛选接口名或 URL..."
-                className="h-7 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] pl-6 pr-2 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                className="h-7 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-shell)] pl-7 pr-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)] transition-colors"
               />
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
+          <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-1">
             {sidebarTab === 'saved' ? (
               filteredSaved.length === 0 ? (
-                <div className="px-3 py-8 text-center text-[11px] text-[var(--text-muted)]">
-                  暂无保存的接口，可点上方「保存」或导入 cURL。
+                <div className="rounded-xl border border-dashed border-[var(--border-strong)] mx-0.5 mt-1 px-3 py-6 text-center text-[11px] text-[var(--text-muted)]">
+                  暂无保存的接口，可点上方「收藏」或导入 cURL。
                 </div>
               ) : (
                 (() => {
@@ -949,37 +1089,40 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                     return (
                       <div
                         key={item.id}
+                        title={`${item.name}\n${item.method} ${item.url}`}
                         onClick={() => {
                           setDraft(parseSavedRecord(item));
                           setResult(null);
                           setExecError(null);
                         }}
-                        className={`group flex items-center justify-between gap-1 rounded-md py-1.5 pr-1.5 cursor-pointer transition-colors ${
-                          indented ? 'pl-4' : 'pl-2'
+                        className={`group relative flex items-start gap-2 rounded-lg py-1.5 pr-2 cursor-pointer ${
+                          indented ? 'pl-5' : 'pl-2'
                         } ${
                           active
-                            ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                            ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                             : 'hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]'
                         }`}
                       >
+                        <span
+                          className={`mt-px w-10 shrink-0 font-mono-code text-[11px] font-semibold ${methodColorClass(
+                            item.method
+                          )}`}
+                        >
+                          {item.method}
+                        </span>
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`w-9 shrink-0 font-mono-code text-[11px] font-semibold ${methodColorClass(
-                                item.method
-                              )}`}
-                            >
-                              {item.method}
-                            </span>
-                            <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
-                              {item.name}
-                            </span>
+                          <div className="truncate text-[12px] leading-snug font-medium text-[var(--text-primary)]">
+                            {item.name}
                           </div>
-                          <div className="truncate pl-10.5 font-mono-code text-[11px] text-[var(--text-muted)]">
+                          <div className="truncate font-mono-code text-[11px] leading-snug text-[var(--text-muted)]">
                             {item.url}
                           </div>
                         </div>
-                        <div className="flex items-center shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div
+                          className={`absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 rounded-md px-0.5 py-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto ${
+                            active ? 'bg-[var(--bg-active)]' : 'bg-[var(--bg-hover)]'
+                          }`}
+                        >
                           <button
                             type="button"
                             onClick={(e) => {
@@ -987,7 +1130,8 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                               openEditSavedMeta(item);
                             }}
                             title="修改名称或分组"
-                            className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
+                            aria-label={`编辑接口 ${item.name}`}
+                            className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--accent)] cursor-pointer"
                           >
                             <Pencil className="h-3 w-3" />
                           </button>
@@ -998,7 +1142,8 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                               void handleDeleteSaved(item);
                             }}
                             title="删除接口"
-                            className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                            aria-label={`删除接口 ${item.name}`}
+                            className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -1014,26 +1159,67 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                         const isCollapsed = Boolean(collapsedFolders[folder]) && !searchText.trim();
                         return (
                           <div key={folder} className="space-y-0.5">
-                            <button
-                              type="button"
+                            <div
                               onClick={() =>
                                 setCollapsedFolders((prev) => ({ ...prev, [folder]: !isCollapsed }))
                               }
-                              className="flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-1 text-left text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 188));
+                                const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 160));
+                                setFolderCtxMenu({ folder, x, y });
+                              }}
+                              className="group relative flex h-7 w-full items-center justify-between gap-1.5 rounded-lg px-1.5 text-left text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                             >
-                              <span className="flex items-center gap-1.5 min-w-0">
+                              <span className="flex items-center gap-1.5 min-w-0 pr-16">
                                 {isCollapsed ? (
-                                  <ChevronRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                                 ) : (
-                                  <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                                 )}
-                                <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                                <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ds-http)]" strokeWidth={1.85} />
                                 <span className="truncate">{folder}</span>
                               </span>
-                              <span className="shrink-0 rounded bg-[var(--bg-panel)] px-1.5 py-px font-mono-code text-[11px] text-[var(--text-muted)]">
-                                {items.length}
-                              </span>
-                            </button>
+                              <div className="absolute right-1 flex items-center gap-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
+                                <button
+                                  type="button"
+                                  title="在此分组新建接口"
+                                  aria-label={`在分组 ${folder} 新建接口`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleNewRequestInFolder(folder);
+                                  }}
+                                  className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] cursor-pointer"
+                                >
+                                  <Plus className="h-3 w-3" strokeWidth={2} />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="重命名分组"
+                                  aria-label={`重命名分组 ${folder}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openRenameFolder(folder);
+                                  }}
+                                  className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--accent)] cursor-pointer"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="解散分组（保留接口）"
+                                  aria-label={`解散分组 ${folder}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleDissolveFolder(folder);
+                                  }}
+                                  className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer"
+                                >
+                                  <FolderMinus className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
                             {!isCollapsed && (
                               <div className="space-y-0.5">
                                 {items.map((item) => renderSavedRow(item, true))}
@@ -1046,8 +1232,8 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                       {groupedSaved.ungrouped.length > 0 && (
                         <div className="space-y-0.5">
                           {hasFolders && (
-                            <div className="px-2 pt-1 text-[11px] font-medium text-[var(--text-muted)]">
-                              未分组 ({groupedSaved.ungrouped.length})
+                            <div className="px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                              未分组
                             </div>
                           )}
                           {groupedSaved.ungrouped.map((item) => renderSavedRow(item, false))}
@@ -1083,12 +1269,12 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                       key={h.id}
                       type="button"
                       onClick={() => restoreFromHistory(h)}
-                      className="w-full rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                      className="w-full rounded-lg px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                     >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
                           <span
-                            className={`shrink-0 font-mono-code text-[11px] font-semibold ${methodColorClass(
+                            className={`w-10 shrink-0 font-mono-code text-[11px] font-semibold ${methodColorClass(
                               h.method
                             )}`}
                           >
@@ -1100,19 +1286,19 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                         </div>
                         {h.status_code > 0 ? (
                           <span
-                            className={`shrink-0 rounded px-1 py-px font-mono-code text-[11px] ${statusBadgeClass(
+                            className={`shrink-0 rounded px-1.5 py-px font-mono-code text-[11px] ${statusBadgeClass(
                               h.status_code
                             )}`}
                           >
                             {h.status_code}
                           </span>
                         ) : (
-                          <span className="shrink-0 rounded bg-[var(--danger-soft)] px-1 py-px font-mono-code text-[11px] text-[var(--danger)]">
+                          <span className="shrink-0 rounded bg-[var(--danger-soft)] px-1.5 py-px font-mono-code text-[11px] text-[var(--danger)]">
                             ERR
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 flex items-center justify-between font-mono-code text-[11px] text-[var(--text-muted)]">
+                      <div className="mt-0.5 flex items-center justify-between pl-12 font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                         <span>{h.duration_ms}ms</span>
                         <span>{new Date(h.created_at).toLocaleTimeString('zh-CN', { hour12: false })}</span>
                       </div>
@@ -1222,11 +1408,11 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
 
           {/* Postman-style Method + URL Bar + Send Button */}
           <div className="flex items-center gap-2">
-            <div className="flex flex-1 min-w-0 items-center overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)]/40 focus-within:border-[var(--accent)] focus-within:bg-[var(--bg-canvas)] transition-colors">
+            <div className="flex flex-1 min-w-0 items-center overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] focus-within:border-[var(--accent)] transition-colors">
               <select
                 value={draft.method}
                 onChange={(e) => setDraft((prev) => ({ ...prev, method: e.target.value as HTTPMethod }))}
-                className={`h-9 bg-transparent pl-3 pr-2 font-mono-code text-xs font-bold outline-none cursor-pointer ${methodColorClass(
+                className={`h-9 shrink-0 bg-transparent pl-3 pr-2 font-mono-code text-xs font-bold leading-9 outline-none cursor-pointer ${methodColorClass(
                   draft.method
                 )}`}
               >
@@ -1263,10 +1449,10 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
               disabled={sending}
               onClick={() => void handleSend(false)}
               title={`发送请求 (${formatShortcut('Enter')})`}
-              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer transition-colors shadow-xs"
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer transition-colors"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
-              <span>{sending ? '发送中...' : 'Send'}</span>
+              <span>{sending ? '发送中...' : '发送'}</span>
             </button>
           </div>
 
@@ -1275,8 +1461,31 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
               <span>解析预览：</span>
               <span className="text-[var(--text-secondary)] truncate">{liveURLPreview.resolved}</span>
               {liveURLPreview.missing.length > 0 && (
-                <span className="text-[var(--danger)] shrink-0">
-                  未定义变量：{liveURLPreview.missing.join(', ')}
+                <span className="inline-flex items-center gap-1.5 shrink-0 text-[var(--danger)]">
+                  <span>未定义变量：{liveURLPreview.missing.join(', ')}</span>
+                  {env && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEnvVarsOpen(true);
+                        const missingKeys = liveURLPreview.missing.filter(
+                          (k) => !envVarRows.some((r) => r.key.trim() === k)
+                        );
+                        if (missingKeys.length > 0) {
+                          setEnvVarRows((prev) => [
+                            ...prev,
+                            ...missingKeys.map((k) => ({
+                              key: k,
+                              value: k === 'base_url' ? 'http://127.0.0.1:8080' : '',
+                            })),
+                          ]);
+                        }
+                      }}
+                      className="rounded bg-[var(--danger-soft)] px-1.5 py-0.5 font-sans text-[11px] font-medium text-[var(--danger)] hover:opacity-85 cursor-pointer"
+                    >
+                      配置变量
+                    </button>
+                  )}
                 </span>
               )}
             </div>
@@ -2206,6 +2415,105 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Folder Right-Click Context Menu */}
+      {folderCtxMenu && (
+        <div
+          ref={folderCtxRef}
+          onContextMenu={(e) => e.preventDefault()}
+          style={{ left: folderCtxMenu.x, top: folderCtxMenu.y }}
+          className="devdock-glass devdock-pop fixed z-[70] w-44 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs select-none"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const target = folderCtxMenu.folder;
+              setFolderCtxMenu(null);
+              handleNewRequestInFolder(target);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <span>在此分组新建接口</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const target = folderCtxMenu.folder;
+              setFolderCtxMenu(null);
+              openRenameFolder(target);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <Pencil className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <span>重命名分组</span>
+          </button>
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+          <button
+            type="button"
+            onClick={() => {
+              const target = folderCtxMenu.folder;
+              setFolderCtxMenu(null);
+              void handleDissolveFolder(target);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+          >
+            <FolderMinus className="h-3.5 w-3.5" />
+            <span>解散分组</span>
+          </button>
+        </div>
+      )}
+
+      {/* Rename Folder Modal */}
+      {folderRenameTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={submitRenameFolder}
+            className="devdock-glass devdock-pop w-full max-w-sm space-y-3 rounded-xl border border-[var(--border-strong)] p-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">重命名分组</h3>
+              <button
+                type="button"
+                onClick={() => setFolderRenameTarget(null)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-[var(--text-muted)]">分组名称 *</label>
+              <input
+                required
+                autoFocus
+                value={folderRenameValue}
+                onChange={(e) => setFolderRenameValue(e.target.value)}
+                placeholder="输入新的分组名称"
+                className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              />
+              <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+                如果与现有分组同名，组内接口会自动合并过去。
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setFolderRenameTarget(null)}
+                className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={renamingFolder}
+                className="h-8 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer"
+              >
+                {renamingFolder ? '保存中...' : '确认修改'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

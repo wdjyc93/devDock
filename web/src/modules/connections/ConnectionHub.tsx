@@ -700,7 +700,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                       <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-muted)]">
                         <span className="font-mono-code truncate max-w-md">{endpoint}</span>
                         {c.config.notes && (
-                          <span className="hidden md:inline truncate max-w-xs">{c.config.notes}</span>
+                          <span className="hidden md:inline truncate max-w-xl">{c.config.notes}</span>
                         )}
                       </div>
                     </div>

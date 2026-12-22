@@ -1291,7 +1291,7 @@ export const TextEditorWorkspace: React.FC = () => {
             aria-label="语法高亮语言"
             value={activeDoc.language}
             onChange={(e) => updateActiveDoc({ language: e.target.value })}
-            className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-primary)] outline-none cursor-pointer"
+            className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs leading-7 text-[var(--text-primary)] outline-none cursor-pointer"
           >
             {LANGUAGES.map((l) => (
               <option key={l.id} value={l.id} className="bg-[var(--bg-panel)]">

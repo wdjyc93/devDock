@@ -9,6 +9,7 @@
 
 :root,
 [data-theme-preset="daylight"] {
+  color-scheme: light;
   --bg-shell: #e6eaf1;
   --bg-sidebar: #eff2f7;
   --bg-canvas: #f7f9fc;
@@ -56,6 +57,7 @@
 /* Direction A (Default): Precision Dark Workbench */
 .dark,
 [data-theme-preset="obsidian"] {
+  color-scheme: dark;
   --bg-shell: #0b0d11;
   --bg-sidebar: #101319;
   --bg-canvas: #141820;
@@ -249,7 +251,16 @@
   box-sizing: border-box;
 }
 
-html, body, #root {
+html {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  /* Keep root at 16px so Tailwind v4 rem utilities (text-xs=12px, h-7=28px) stay razor-sharp on PC */
+  font-size: 16px;
+}
+
+body, #root {
   height: 100%;
   margin: 0;
   padding: 0;
@@ -318,6 +329,11 @@ input, textarea {
 
 button, input, select, textarea {
   font-family: inherit;
+}
+
+select {
+  padding-block: 0;
+  vertical-align: middle;
 }
 
 /* Accessible keyboard focus rings (avoiding unstyled browser outlines without hiding focus) */
