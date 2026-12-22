@@ -1076,20 +1076,22 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
                         ]);
                         setActiveSubTabId(id);
                       }}
-                      className={`group flex items-center justify-between rounded px-1.5 py-1 cursor-pointer ${
+                      className={`group relative flex h-[26px] items-center justify-between gap-2 rounded px-1.5 cursor-pointer ${
                         activeSubTab.savedQueryId === q.id
                           ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
                           : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span className="truncate text-[11px]">{q.title}</span>
+                      <span className="truncate pr-5 text-[11px]">{q.title}</span>
                       <button
                         type="button"
+                        title="删除查询"
+                        aria-label={`删除查询 ${q.title}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           void handleDeleteSavedQuery(q);
                         }}
-                        className="hidden group-hover:inline-flex rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--danger)]"
+                        className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:text-[var(--danger)] cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>

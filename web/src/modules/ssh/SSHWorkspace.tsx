@@ -937,7 +937,7 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
                         const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 200));
                         setSftpCtxMenu({ entry, x, y });
                       }}
-                      className="group flex items-center justify-between gap-1.5 rounded px-1.5 py-1 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="group relative flex h-[28px] items-center justify-between gap-2 rounded px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         {entry.is_dir ? (
@@ -951,14 +951,14 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="relative flex h-5 shrink-0 items-center justify-end min-w-[42px]">
                         {!entry.is_dir && (
-                          <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums group-hover:hidden">
+                          <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums group-hover:opacity-0 group-focus-within:opacity-0">
                             {formatSize(entry.size)}
                           </span>
                         )}
                         {!entry.is_dir && (
-                          <div className="hidden group-hover:flex items-center gap-0.5">
+                          <div className="absolute right-0 flex items-center gap-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
                             <button
                               type="button"
                               title="在线查看/编辑文本"

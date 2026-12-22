@@ -1656,7 +1656,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                     const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 230));
                                     setTableCtxMenu({ name: t.name, isView: false, x, y });
                                   }}
-                                  className={`group flex items-center justify-between rounded px-1.5 py-1 cursor-pointer transition-colors ${
+                                  className={`group relative flex h-[26px] items-center justify-between gap-2 rounded px-1.5 cursor-pointer ${
                                     selectedTable === t.name
                                       ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
                                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -1666,20 +1666,21 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                     <Table2 className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                                     <span className="truncate font-mono-code text-[11px]">{t.name}</span>
                                   </div>
-                                  <div className="flex items-center gap-1 shrink-0">
+                                  <div className="relative flex h-5 shrink-0 items-center justify-end min-w-[20px]">
                                     {typeof t.rows === 'number' && t.rows > 0 && (
-                                      <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums group-hover:hidden">
+                                      <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums group-hover:opacity-0 group-focus-within:opacity-0">
                                         {t.rows}
                                       </span>
                                     )}
                                     <button
                                       type="button"
                                       title="查看表结构与 DDL"
+                                      aria-label={`查看 ${t.name} 表结构与 DDL`}
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         handleTableClick(t.name, true);
                                       }}
-                                      className="hidden group-hover:inline-flex rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)]"
+                                      className="absolute right-0 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] cursor-pointer"
                                     >
                                       <FileCode2 className="h-3 w-3" />
                                     </button>
@@ -1729,24 +1730,25 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                     const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 210));
                                     setTableCtxMenu({ name: v.name, isView: true, x, y });
                                   }}
-                                  className={`group flex items-center justify-between rounded px-1.5 py-1 cursor-pointer transition-colors ${
+                                  className={`group relative flex h-[26px] items-center justify-between gap-2 rounded px-1.5 cursor-pointer ${
                                     selectedTable === v.name
                                       ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
                                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                                   }`}
                                 >
-                                  <div className="flex items-center gap-1.5 min-w-0">
+                                  <div className="flex items-center gap-1.5 min-w-0 pr-5">
                                     <Eye className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                                     <span className="truncate font-mono-code text-[11px]">{v.name}</span>
                                   </div>
                                   <button
                                     type="button"
                                     title="查看视图结构与 DDL"
+                                    aria-label={`查看 ${v.name} 视图结构与 DDL`}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       handleTableClick(v.name, true);
                                     }}
-                                    className="hidden group-hover:inline-flex rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)]"
+                                    className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] cursor-pointer"
                                   >
                                     <FileCode2 className="h-3 w-3" />
                                   </button>
@@ -1788,7 +1790,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                   key={`${r.type}-${r.name}`}
                                   onClick={() => handleRoutineClick(r)}
                                   title={`查看 ${r.type} ${r.name} 定义`}
-                                  className="flex items-center justify-between rounded px-1.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                                  className="flex h-[26px] items-center justify-between gap-2 rounded px-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0">
                                     <FunctionSquare className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
@@ -1847,24 +1849,25 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                 <div
                                   key={q.id}
                                   onClick={() => handleOpenSavedQuery(q)}
-                                  className={`group flex items-center justify-between rounded px-1.5 py-1 cursor-pointer transition-colors ${
+                                  className={`group relative flex h-[26px] items-center justify-between gap-2 rounded px-1.5 cursor-pointer ${
                                     activeQueryId === q.id
                                       ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
                                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                                   }`}
                                 >
-                                  <div className="flex items-center gap-1.5 min-w-0">
+                                  <div className="flex items-center gap-1.5 min-w-0 pr-5">
                                     <FileText className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                                     <span className="truncate text-[11px]">{q.title}</span>
                                   </div>
                                   <button
                                     type="button"
                                     title="删除查询"
+                                    aria-label={`删除查询 ${q.title}`}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       handleDeleteSavedQuery(q);
                                     }}
-                                    className="hidden group-hover:inline-flex rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--danger)]"
+                                    className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:text-[var(--danger)] cursor-pointer"
                                   >
                                     <Trash2 className="h-3 w-3" />
                                   </button>

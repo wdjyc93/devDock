@@ -2,6 +2,14 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.14 (2026-12-22)
+
+- **修复侧边栏列表滑动抖动**：
+  - 修复 `SQLWorkspace`（表 / 视图 / 函数 / 保存查询）、`SSHWorkspace`（SFTP 文件列表）和 `ESWorkspace`（保存的 DSL 列表）在鼠标悬停/滑动时因 `group-hover:hidden` 与 `hidden group-hover:inline-flex` 切换导致的宽高变化和列表抖动。
+  - 统一固定行高（`26px` / `28px`），右侧行数/文件大小改用 `opacity-0` 占位保持宽度不变，操作按钮改为绝对定位叠放并支持键盘 `focus-within`。
+
+---
+
 ## v0.2.13 (2026-12-22)
 
 - **Windows 发布收敛为单一标准安装包 + 静默无感自更新**：
