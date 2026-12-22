@@ -26,6 +26,7 @@ type UpdateCheckResult struct {
 	LatestVersion  string `json:"latest_version"`
 	HasUpdate      bool   `json:"has_update"`
 	CanSelfUpdate  bool   `json:"can_self_update"`
+	ForceUpdate    bool   `json:"force_update"`
 	ReleaseURL     string `json:"release_url"`
 	DownloadURL    string `json:"download_url"`
 	AssetName      string `json:"asset_name,omitempty"`
@@ -361,6 +362,28 @@ func canSelfUpdate(assetName string) bool {
 	}
 }
 
+func hasOptionalUpdateMarker(notes string) bool {
+	lower := strings.ToLower(notes)
+	for _, marker := range []string{
+		"<!-- optional-update -->",
+		"<!-- no-force-update -->",
+		"[optional-update]",
+		"[no-force]",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func shouldForceUpdate(hasUpdate, canSelfUpdate, devMode bool, assetName, notes string) bool {
+	if !hasUpdate || !canSelfUpdate || devMode || strings.TrimSpace(assetName) == "" {
+		return false
+	}
+	return !hasOptionalUpdateMarker(notes)
+}
+
 func (s *Server) handleCheckUpdate(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
@@ -385,15 +408,19 @@ func (s *Server) handleCheckUpdate(w http.ResponseWriter, r *http.Request) {
 	if dlURL == "" {
 		dlURL = rel.HTMLURL
 	}
+	hasUpdate := isNewerVersion(latest, config.AppVersion)
+	selfUpdatable := !s.cfg.DevMode && canSelfUpdate(assetName)
+	notes := strings.TrimSpace(rel.Body)
 	result := UpdateCheckResult{
 		CurrentVersion: config.AppVersion,
 		LatestVersion:  latest,
-		HasUpdate:      isNewerVersion(latest, config.AppVersion),
-		CanSelfUpdate:  canSelfUpdate(assetName),
+		HasUpdate:      hasUpdate,
+		CanSelfUpdate:  selfUpdatable,
+		ForceUpdate:    shouldForceUpdate(hasUpdate, selfUpdatable, s.cfg.DevMode, assetName, notes),
 		ReleaseURL:     rel.HTMLURL,
 		DownloadURL:    dlURL,
 		AssetName:      assetName,
-		Notes:          strings.TrimSpace(rel.Body),
+		Notes:          notes,
 		PublishedAt:    rel.PublishedAt,
 	}
 

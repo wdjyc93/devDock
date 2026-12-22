@@ -295,6 +295,7 @@ export interface UpdateCheckResult {
   latest_version: string;
   has_update: boolean;
   can_self_update?: boolean;
+  force_update?: boolean;
   release_url: string;
   download_url: string;
   asset_name?: string;

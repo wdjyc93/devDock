@@ -409,6 +409,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   } | null>(null);
   const [resultSubmenuOpen, setResultSubmenuOpen] = useState(false);
   const resultCtxRef = useRef<HTMLDivElement | null>(null);
+  const resultGridRef = useRef<HTMLDivElement | null>(null);
+  const lastSelectTargetRef = useRef<'cell' | 'row'>('cell');
+  const lastShortcutCopyAtRef = useRef(0);
 
   // Double-click cell detail viewer modal
   const [cellDetailModal, setCellDetailModal] = useState<{
@@ -1478,12 +1481,106 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     copyText(lines, `已复制 ${targets.length} 行 (TSV，可直接粘贴到表格)`);
   };
 
+  const copySelectionByShortcut = useCallback(
+    (clipboardData?: DataTransfer | null): boolean => {
+      if (
+        resultTab !== 'data' ||
+        !execResult?.is_query ||
+        cellDetailModal ||
+        saveModalOpen ||
+        pendingGuard
+      ) {
+        return false;
+      }
+
+      let payload = '';
+      let toastTitle = '';
+
+      if (
+        selectedRows.length > 1 ||
+        (selectedRows.length === 1 && lastSelectTargetRef.current === 'row')
+      ) {
+        const targets = getOrderedSelectedRows();
+        if (targets.length === 0) return false;
+        payload = targets
+          .map(({ row }) =>
+            execResult.columns
+              .map((c) => {
+                const v = row[c];
+                return v === null || v === undefined ? '' : String(v).replace(/\t|\r|\n/g, ' ');
+              })
+              .join('\t')
+          )
+          .join('\n');
+        toastTitle =
+          targets.length === 1
+            ? '已复制整行数据 (TSV)'
+            : `已复制 ${targets.length} 行数据 (TSV)`;
+      } else if (selectedCell) {
+        payload = selectedCell.value;
+        const preview = payload.length > 24 ? `${payload.slice(0, 24)}…` : payload;
+        toastTitle = `已复制单元格值：${preview}`;
+      } else {
+        return false;
+      }
+
+      lastShortcutCopyAtRef.current = Date.now();
+      if (clipboardData) {
+        clipboardData.setData('text/plain', payload);
+        pushToast({ kind: 'info', title: toastTitle });
+      } else {
+        copyText(payload, toastTitle);
+      }
+      return true;
+    },
+    [
+      resultTab,
+      execResult,
+      cellDetailModal,
+      saveModalOpen,
+      pendingGuard,
+      selectedRows.length,
+      selectedCell,
+      getOrderedSelectedRows,
+      pushToast,
+    ]
+  );
+
+  // Handle macOS WKWebView Edit -> Copy menu routing (fires DOM `copy` event directly)
+  useEffect(() => {
+    if (activeTabId !== `sql-${connection.id}`) return;
+    const onDocumentCopy = (e: ClipboardEvent) => {
+      if (Date.now() - lastShortcutCopyAtRef.current < 200) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.isContentEditable ||
+          Boolean(activeEl.closest('.monaco-editor')))
+      ) {
+        return;
+      }
+      const browserSel = window.getSelection()?.toString();
+      if (browserSel) return;
+      if (copySelectionByShortcut(e.clipboardData)) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener('copy', onDocumentCopy);
+    return () => document.removeEventListener('copy', onDocumentCopy);
+  }, [activeTabId, connection.id, copySelectionByShortcut]);
+
   const handleSelectResultRow = (
     originalIdx: number,
     displayIdx: number,
     e: React.MouseEvent,
     cellInfo?: { col: string; value: string }
   ) => {
+    resultGridRef.current?.focus({ preventScroll: true });
+    lastSelectTargetRef.current = cellInfo ? 'cell' : 'row';
+
     if (e.shiftKey && rowAnchorDisplayIdx !== null) {
       const start = Math.min(rowAnchorDisplayIdx, displayIdx);
       const end = Math.max(rowAnchorDisplayIdx, displayIdx);
@@ -1520,7 +1617,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   ) => {
     e.preventDefault();
     e.stopPropagation();
+    resultGridRef.current?.focus({ preventScroll: true });
     if (!selectedRowsSet.has(originalIdx)) {
+      lastSelectTargetRef.current = cellInfo ? 'cell' : 'row';
       setSelectedRows([originalIdx]);
       setRowAnchorDisplayIdx(displayIdx);
     }
@@ -2546,7 +2645,30 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
         {/* Result viewport */}
         {!resultCollapsed && (
-        <div className="flex-1 min-h-0 overflow-auto bg-[var(--bg-canvas)]">
+        <div
+          ref={resultGridRef}
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            if (resultTab !== 'data' || !execResult?.is_query) return;
+            const mod = e.metaKey || e.ctrlKey;
+            if (!mod || e.altKey || e.shiftKey) return;
+            const key = e.key.toLowerCase();
+            if (key === 'c') {
+              if (window.getSelection()?.toString()) return;
+              if (copySelectionByShortcut()) {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            } else if (key === 'a' && processedRows.length > 0) {
+              e.preventDefault();
+              e.stopPropagation();
+              lastSelectTargetRef.current = 'row';
+              setSelectedRows(processedRows.map((item) => item.originalIdx));
+              setRowAnchorDisplayIdx(0);
+            }
+          }}
+          className="flex-1 min-h-0 overflow-auto bg-[var(--bg-canvas)] outline-none"
+        >
           {resultTab === 'schema' ? (
             tableSchema ? (
               <div className="p-4 space-y-4">
@@ -2769,7 +2891,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                     ? 'bg-[var(--accent-soft)] ring-1 ring-inset ring-[var(--accent)]/60 text-[var(--text-primary)]'
                                     : 'text-[var(--text-primary)]'
                               }`}
-                              title="单击选中，双击查看完整内容，右击复制 SQL"
+                              title={`单击选中 (${formatShortcut('C')} 复制值)，双击查看完整内容，右击复制 SQL`}
                             >
                               {display}
                             </td>
@@ -2823,11 +2945,15 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               </button>
               <button
                 type="button"
+                title={`复制单元格值 (${formatShortcut('C')})`}
                 onClick={() => copyText(selectedCell.value, '已复制单元格值')}
                 className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <Copy className="h-3 w-3" />
                 复制值
+                <span className="ml-0.5 text-[11px] text-[var(--text-muted)]">
+                  {formatShortcut('C')}
+                </span>
               </button>
               <span className="mx-0.5 h-3.5 w-px bg-[var(--border-strong)]" />
               <button

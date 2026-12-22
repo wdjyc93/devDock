@@ -103,6 +103,7 @@ const ReleaseNotesView: React.FC<{ notes: string }> = ({ notes }) => {
     const rawLine = lines[i];
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
+    if (/^<!--[\s\S]*-->$/.test(trimmed)) continue;
 
     if (/^#{1,4}\s+/.test(trimmed)) {
       const heading = trimmed.replace(/^#{1,4}\s+/, '');
@@ -166,30 +167,34 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     updateStatus?.state === 'downloading' ||
     updateStatus?.state === 'installing' ||
     isRestarting;
+  const hasUpdate = Boolean(updateInfo?.has_update);
+  const isForced = Boolean(hasUpdate && updateInfo?.force_update);
+  const canDismiss = !isRestarting && !isForced;
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isRestarting) {
+      if (e.key === 'Escape' && canDismiss) {
         e.preventDefault();
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, isRestarting, onClose]);
+  }, [open, canDismiss, onClose]);
 
   if (!open || !updateInfo) return null;
 
-  const hasUpdate = updateInfo.has_update;
   const isError = updateStatus?.state === 'error';
   const publishedDate = formatPublishedDate(updateInfo.published_at);
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+      className={`fixed inset-0 flex items-center justify-center p-4 ${
+        isForced ? 'z-[90] bg-black/65 backdrop-blur-[2px]' : 'z-[60] bg-black/50'
+      }`}
       onClick={() => {
-        if (!isRestarting) onClose();
+        if (canDismiss) onClose();
       }}
     >
       <div
@@ -226,23 +231,34 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                 id="devdock-update-dialog-title"
                 className="text-sm font-semibold text-[var(--text-primary)] tracking-[-0.01em]"
               >
-                {isUpdating ? '正在更新 DevDock' : hasUpdate ? '发现新版本' : '已是最新版本'}
+                {isUpdating
+                  ? '正在更新 DevDock'
+                  : isForced
+                    ? '需要更新后继续使用'
+                    : hasUpdate
+                      ? '发现新版本'
+                      : '已是最新版本'}
               </h2>
               <p className="text-[11px] text-[var(--text-muted)] truncate">
-                {publishedDate ? `发布于 ${publishedDate}` : 'GitHub Releases 版本检查'}
+                {isForced
+                  ? `请更新至 v${updateInfo.latest_version}${publishedDate ? ` · 发布于 ${publishedDate}` : ''}`
+                  : publishedDate
+                    ? `发布于 ${publishedDate}`
+                    : 'GitHub Releases 版本检查'}
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            aria-label="关闭"
-            disabled={isRestarting}
-            onClick={onClose}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer transition-colors"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          {canDismiss && (
+            <button
+              type="button"
+              aria-label="关闭"
+              onClick={onClose}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
         {/* Body */}
@@ -368,14 +384,15 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              disabled={isRestarting}
-              onClick={onClose}
-              className="h-8 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer transition-colors"
-            >
-              {isUpdating ? '后台继续' : '关闭'}
-            </button>
+            {canDismiss && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-8 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+              >
+                {isUpdating ? '后台继续' : '关闭'}
+              </button>
+            )}
 
             {hasUpdate &&
               updateInfo.download_url &&

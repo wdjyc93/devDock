@@ -37,23 +37,35 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     updateStatus?.state === 'installing' ||
     updateStatus?.state === 'restarting';
 
-  // Silent background check once on startup (when enabled in settings)
+  // Check updates once on startup and periodically in background (forced updates cannot be bypassed)
   useEffect(() => {
-    if (!settings.autoCheckUpdate) return;
     let cancelled = false;
-    const timer = setTimeout(() => {
+
+    const runCheck = () => {
       api
         .checkUpdate()
         .then((res) => {
-          if (!cancelled) setUpdateInfo(res);
+          if (cancelled) return;
+          if (res.has_update && res.force_update) {
+            setUpdateInfo(res);
+            setModalOpen(true);
+            return;
+          }
+          if (settings.autoCheckUpdate) {
+            setUpdateInfo(res);
+          }
         })
         .catch(() => {
-          // ignore network errors during silent check
+          // ignore network errors during silent background check
         });
-    }, 1500);
+    };
+
+    const startupTimer = setTimeout(runCheck, 1500);
+    const intervalTimer = setInterval(runCheck, 30 * 60 * 1000);
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      clearTimeout(startupTimer);
+      clearInterval(intervalTimer);
     };
   }, [settings.autoCheckUpdate]);
 

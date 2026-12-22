@@ -165,3 +165,76 @@ func TestSelectReleaseAssetPrefersSetupInstaller(t *testing.T) {
 		t.Fatalf("expected mac dmg, got name=%q url=%q", macName, macDL)
 	}
 }
+
+func TestShouldForceUpdate(t *testing.T) {
+	cases := []struct {
+		name          string
+		hasUpdate     bool
+		canSelfUpdate bool
+		devMode       bool
+		assetName     string
+		notes         string
+		want          bool
+	}{
+		{
+			name:          "forces when newer version and platform asset ready",
+			hasUpdate:     true,
+			canSelfUpdate: true,
+			assetName:     "DevDock-macOS-arm64.dmg",
+			notes:         "- fix bug",
+			want:          true,
+		},
+		{
+			name:          "does not force when platform asset not uploaded yet",
+			hasUpdate:     true,
+			canSelfUpdate: true,
+			assetName:     "",
+			notes:         "- fix bug",
+			want:          false,
+		},
+		{
+			name:          "does not force in dev mode or non-self-updatable binary",
+			hasUpdate:     true,
+			canSelfUpdate: false,
+			assetName:     "DevDock-macOS-arm64.dmg",
+			want:          false,
+		},
+		{
+			name:          "does not force in dev mode even if canSelfUpdate true",
+			hasUpdate:     true,
+			canSelfUpdate: true,
+			devMode:       true,
+			assetName:     "setup-devdock-amd64.exe",
+			want:          false,
+		},
+		{
+			name:          "respects optional-update HTML comment opt-out",
+			hasUpdate:     true,
+			canSelfUpdate: true,
+			assetName:     "DevDock-macOS-arm64.dmg",
+			notes:         "<!-- optional-update -->\n- minor ui tweak",
+			want:          false,
+		},
+		{
+			name:          "respects no-force marker opt-out",
+			hasUpdate:     true,
+			canSelfUpdate: true,
+			assetName:     "setup-devdock-amd64.exe",
+			notes:         "[no-force] minor patch",
+			want:          false,
+		},
+		{
+			name:          "does not force when already on latest",
+			hasUpdate:     false,
+			canSelfUpdate: true,
+			assetName:     "DevDock-macOS-arm64.dmg",
+			want:          false,
+		},
+	}
+
+	for _, tc := range cases {
+		if got := shouldForceUpdate(tc.hasUpdate, tc.canSelfUpdate, tc.devMode, tc.assetName, tc.notes); got != tc.want {
+			t.Fatalf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
