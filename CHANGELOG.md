@@ -2,6 +2,17 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.11 (2026-12-22)
+
+- **工作台 UI 重设计与显示清晰度全面优化（Direction A 精密暗色）**：
+  - 建立五层表面色阶（`--bg-shell < --bg-sidebar < --bg-canvas < --bg-panel < --bg-elevated`），同步调校 `obsidian`（默认）、`graphite`、`aurora`、`daylight` 4 套主题，并联动 Monaco 编辑器与 SSH xterm 终端配色。
+  - 解耦数据源类型色（MySQL 蓝 / Redis 橙 / ES 青 / SSH 绿 / HTTP 紫）与系统语义色，避免与危险告警和只读锁混淆。
+  - 重构顶栏 `EnvTopBar`（定制环境切换下拉框 + 顶部 2px 环境安全边线）、`ActivityBar`、`ResourceSidebar`、多标签栏与 `StatusBar`，消除多处重复的环境标识与多余边框。
+  - 针对 Windows 清晰度优化：切换 `Segoe UI Variable` + `Microsoft YaHei UI` + `Cascadia Code` 字体栈；将全量 111 处 `8px~10.5px` 超小字号抬升至 `11px` 可读底线；移除弹窗/遮罩层的 `backdrop-blur`、`scale` 与悬停上浮阴影；恢复清晰的 `:focus-visible` 键盘焦点环并支持 `prefers-reduced-motion`。
+  - 统一连接中心（默认紧凑列表视图、保留网格切换）与全部 25 处弹窗、右键菜单和浮层的 `.devdock-glass` / `.devdock-pop` 视觉规范。
+
+---
+
 ## v0.2.10 (2026-12-22)
 
 - **Windows 标准安装包（NSIS）与快捷方式管理**：
