@@ -52,7 +52,30 @@
   --font-sans: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, monospace;
   --ui-font-size: 13px;
+  --ui-text-scale: 1;
 }
+
+/* Dynamically scale UI typography via --ui-text-scale while keeping html rem=16px rock-solid */
+:root {
+  --text-xs: calc(0.75rem * var(--ui-text-scale));
+  --text-xs--line-height: 1.4;
+  --text-sm: calc(0.875rem * var(--ui-text-scale));
+  --text-sm--line-height: 1.45;
+  --text-base: calc(1rem * var(--ui-text-scale));
+  --text-base--line-height: 1.5;
+  --text-lg: calc(1.125rem * var(--ui-text-scale));
+  --text-lg--line-height: 1.4;
+  --text-xl: calc(1.25rem * var(--ui-text-scale));
+  --text-xl--line-height: 1.35;
+}
+
+/* Keep explicit pixel font utilities scaling harmoniously with the user's UI font setting */
+.text-\[11px\] { font-size: calc(11px * var(--ui-text-scale)); }
+.text-\[11\.5px\] { font-size: calc(11.5px * var(--ui-text-scale)); }
+.text-\[12px\] { font-size: calc(12px * var(--ui-text-scale)); }
+.text-\[12\.5px\] { font-size: calc(12.5px * var(--ui-text-scale)); }
+.text-\[13px\] { font-size: calc(13px * var(--ui-text-scale)); }
+.text-\[17px\] { font-size: calc(17px * var(--ui-text-scale)); }
 
 /* Direction A (Default): Precision Dark Workbench */
 .dark,

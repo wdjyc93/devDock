@@ -157,6 +157,7 @@ export function applyVisualSettings(settings: AppSettings) {
   root.dataset.themePreset = settings.themePreset;
   root.dataset.accentPreset = settings.accentPreset;
   root.style.setProperty('--ui-font-size', `${settings.uiFontSize}px`);
+  root.style.setProperty('--ui-text-scale', String(Number((settings.uiFontSize / 13).toFixed(4))));
   root.style.setProperty('--font-mono', settings.editorFontFamily);
   syncDevDockMonacoTheme(effectiveTheme, settings.themePreset);
 
