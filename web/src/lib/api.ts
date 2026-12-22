@@ -31,6 +31,7 @@ import type {
   SSHTunnel,
   SFTPListResult,
   SavedQuery,
+  ShortcutsStatus,
   TunnelStatus,
   UpdateCheckResult,
   UpdateStatus,
@@ -345,10 +346,21 @@ export const api = {
   // Audit
   listAudit: (limit = 80) => request<AuditLog[]>(`/api/v1/audit?limit=${limit}`),
 
-  // Update
+  // Update & System Shortcuts
   checkUpdate: () => request<UpdateCheckResult>('/api/v1/update/check'),
   applyUpdate: () => request<UpdateStatus>('/api/v1/update/apply', { method: 'POST' }),
   updateStatus: () => request<UpdateStatus>('/api/v1/update/status'),
+  getShortcuts: () => request<ShortcutsStatus>('/api/v1/system/shortcuts'),
+  createShortcuts: (payload: { desktop?: boolean; start_menu?: boolean }) =>
+    request<ShortcutsStatus>('/api/v1/system/shortcuts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteShortcuts: (payload: { desktop?: boolean; start_menu?: boolean }) =>
+    request<ShortcutsStatus>('/api/v1/system/shortcuts', {
+      method: 'DELETE',
+      body: JSON.stringify(payload),
+    }),
 
   // AI CLI Assistant
   aiProviders: (customPaths?: Record<string, string>) => {

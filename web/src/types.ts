@@ -313,6 +313,20 @@ export interface UpdateStatus {
   error?: string;
 }
 
+export interface ShortcutEntry {
+  exists: boolean;
+  path?: string;
+  target_path?: string;
+  matches_current: boolean;
+}
+
+export interface ShortcutsStatus {
+  supported: boolean;
+  executable_path?: string;
+  desktop: ShortcutEntry;
+  start_menu: ShortcutEntry;
+}
+
 export interface WorkspaceTab {
   id: string;
   title: string;

@@ -11,7 +11,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { AIProviderId, AIProviderInfo } from '@/types';
+import type { AIProviderId, AIProviderInfo, ShortcutsStatus } from '@/types';
 import { api } from '@/lib/api';
 import { IS_WINDOWS } from '@/lib/platform';
 import {
@@ -124,6 +124,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
   const [aiProviders, setAiProviders] = useState<AIProviderInfo[]>([]);
   const [aiDefaultProvider, setAiDefaultProvider] = useState<AIProviderId | ''>('');
   const [loadingAI, setLoadingAI] = useState(false);
+  const [shortcuts, setShortcuts] = useState<ShortcutsStatus | null>(null);
+  const [busyShortcut, setBusyShortcut] = useState<string | null>(null);
+
+  const loadShortcuts = async () => {
+    try {
+      const st = await api.getShortcuts();
+      setShortcuts(st);
+    } catch {
+      // ignore on unsupported environments
+    }
+  };
+
+  const handleShortcutAction = async (
+    kind: 'desktop' | 'start_menu',
+    action: 'create' | 'delete'
+  ) => {
+    const key = `${kind}:${action}`;
+    setBusyShortcut(key);
+    try {
+      const payload = kind === 'desktop' ? { desktop: true } : { start_menu: true };
+      const st =
+        action === 'create'
+          ? await api.createShortcuts(payload)
+          : await api.deleteShortcuts(payload);
+      setShortcuts(st);
+      const label = kind === 'desktop' ? '桌面快捷方式' : '开始菜单快捷方式';
+      pushToast({
+        kind: 'success',
+        title: action === 'create' ? `已创建/更新${label}` : `已移除${label}`,
+      });
+    } catch (e) {
+      pushToast({ kind: 'error', title: '快捷方式操作失败', detail: (e as Error).message });
+    } finally {
+      setBusyShortcut(null);
+    }
+  };
 
   const probeAI = async () => {
     setLoadingAI(true);
@@ -141,6 +177,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
   useEffect(() => {
     if (settingsModalOpen && activeTab === 'ai') {
       void probeAI();
+    }
+    if (settingsModalOpen && activeTab === 'about' && IS_WINDOWS) {
+      void loadShortcuts();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsModalOpen, activeTab]);
@@ -750,6 +789,81 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                     className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
                   />
                 </label>
+
+                {IS_WINDOWS && shortcuts?.supported && (
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 space-y-2.5">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--text-primary)]">
+                        Windows 快捷方式
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                        便携版可直接一键生成或修复指向当前程序的桌面与开始菜单快捷方式。
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      {(
+                        [
+                          { key: 'desktop', label: '桌面快捷方式', entry: shortcuts.desktop },
+                          { key: 'start_menu', label: '开始菜单快捷方式', entry: shortcuts.start_menu },
+                        ] as const
+                      ).map((item) => {
+                        const statusText = item.entry.matches_current
+                          ? '已创建'
+                          : item.entry.exists
+                            ? '指向旧路径'
+                            : '未创建';
+                        const statusClass = item.entry.matches_current
+                          ? 'text-[var(--success)]'
+                          : item.entry.exists
+                            ? 'text-[var(--warning)]'
+                            : 'text-[var(--text-muted)]';
+                        const creating = busyShortcut === `${item.key}:create`;
+                        const deleting = busyShortcut === `${item.key}:delete`;
+                        return (
+                          <div
+                            key={item.key}
+                            className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-2"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-xs text-[var(--text-primary)]">
+                                {item.label}
+                              </span>
+                              <span className={`font-mono-code text-[10.5px] ${statusClass}`}>
+                                {statusText}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={Boolean(busyShortcut)}
+                                onClick={() => void handleShortcutAction(item.key, 'create')}
+                                className="h-6 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+                              >
+                                {creating
+                                  ? '处理中...'
+                                  : item.entry.matches_current
+                                    ? '重新生成'
+                                    : item.entry.exists
+                                      ? '修复路径'
+                                      : '一键创建'}
+                              </button>
+                              {item.entry.exists && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(busyShortcut)}
+                                  onClick={() => void handleShortcutAction(item.key, 'delete')}
+                                  className="h-6 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-[11px] text-[var(--text-muted)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)] disabled:opacity-50 cursor-pointer"
+                                >
+                                  {deleting ? '移除中...' : '移除'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {dataDir && (
                   <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">

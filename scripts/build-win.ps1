@@ -1,6 +1,7 @@
 param(
     [switch]$SkipWeb,
     [switch]$Test,
+    [switch]$Installer,
     [switch]$Run,
     [string]$OutPath = "bin\devdock-windows-amd64.exe"
 )
@@ -73,6 +74,32 @@ try {
 
     $item = Get-Item -LiteralPath $OutPath
     Write-Host ("==> Done: {0} ({1:N1} MB)" -f $item.FullName, ($item.Length / 1MB)) -ForegroundColor Green
+
+    if ($Installer) {
+        $makensis = (Get-Command makensis.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+        if (-not $makensis) {
+            foreach ($cand in @(
+                "C:\Program Files (x86)\NSIS\makensis.exe",
+                "C:\Program Files\NSIS\makensis.exe",
+                (Join-Path $env:LOCALAPPDATA "Programs\NSIS\makensis.exe")
+            )) {
+                if (Test-Path -LiteralPath $cand) {
+                    $makensis = $cand
+                    break
+                }
+            }
+        }
+        if (-not $makensis) {
+            throw "makensis.exe not found. Please install NSIS (e.g. winget install NSIS.NSIS)."
+        }
+        $verMatch = Select-String -Path (Join-Path $RepoRoot "internal\config\config.go") -Pattern 'AppVersion\s*=\s*"([^"]+)"' | Select-Object -First 1
+        $appVer = if ($verMatch) { $verMatch.Matches[0].Groups[1].Value } else { "0.2.6" }
+        Write-Host "==> Building Windows NSIS Installer (v$appVer)..." -ForegroundColor Cyan
+        & $makensis "/DAPP_VERSION=$appVer" (Join-Path $RepoRoot "scripts\windows\installer.nsi")
+        if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+        $setupItem = Get-Item -LiteralPath (Join-Path $RepoRoot "bin\DevDock-Setup-amd64.exe")
+        Write-Host ("==> Installer ready: {0} ({1:N1} MB)" -f $setupItem.FullName, ($setupItem.Length / 1MB)) -ForegroundColor Green
+    }
 
     if ($Run) {
         Start-Process -FilePath $item.FullName

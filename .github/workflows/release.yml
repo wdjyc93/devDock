@@ -56,7 +56,15 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build Windows amd64 binary
         run: make build-win
-      - name: Upload EXE to Release
+      - name: Build Windows NSIS installer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis
+          APP_VER=$(grep -E 'AppVersion\s*=' internal/config/config.go | sed -E 's/.*"([^"]+)".*/\1/')
+          makensis -DAPP_VERSION="${APP_VER}" scripts/windows/installer.nsi
+      - name: Upload Windows artifacts to Release
         uses: softprops/action-gh-release@v2
         with:
-          files: bin/devdock-windows-amd64.exe
+          files: |
+            bin/devdock-windows-amd64.exe
+            bin/DevDock-Setup-amd64.exe

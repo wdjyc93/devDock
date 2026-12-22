@@ -278,17 +278,38 @@ func fetchLatestReleaseViaAPI(ctx context.Context) (*githubRelease, int, error) 
 }
 
 func selectReleaseAsset(rel *githubRelease) (downloadURL, assetName string, size int64) {
-	for _, a := range rel.Assets {
-		lower := strings.ToLower(a.Name)
-		switch runtime.GOOS {
-		case "darwin":
-			if strings.HasSuffix(lower, ".dmg") {
+	return selectReleaseAssetForOS(rel, runtime.GOOS)
+}
+
+func selectReleaseAssetForOS(rel *githubRelease, goos string) (downloadURL, assetName string, size int64) {
+	if rel == nil {
+		return "", "", 0
+	}
+	switch goos {
+	case "darwin":
+		for _, a := range rel.Assets {
+			if strings.HasSuffix(strings.ToLower(a.Name), ".dmg") {
 				return a.BrowserDownloadURL, a.Name, a.Size
 			}
-		case "windows":
-			if strings.HasSuffix(lower, ".exe") {
+		}
+	case "windows":
+		// Prefer standalone binary over Setup installer so in-app self-update replaces DevDock.exe in place.
+		var fallback *githubReleaseAsset
+		for i := range rel.Assets {
+			a := &rel.Assets[i]
+			lower := strings.ToLower(a.Name)
+			if !strings.HasSuffix(lower, ".exe") {
+				continue
+			}
+			if !strings.Contains(lower, "setup") && !strings.Contains(lower, "installer") {
 				return a.BrowserDownloadURL, a.Name, a.Size
 			}
+			if fallback == nil {
+				fallback = a
+			}
+		}
+		if fallback != nil {
+			return fallback.BrowserDownloadURL, fallback.Name, fallback.Size
 		}
 	}
 	return "", "", 0
@@ -328,7 +349,8 @@ func canSelfUpdate(assetName string) bool {
 	case "darwin":
 		return detectAppBundlePath() != ""
 	case "windows":
-		return true
+		lower := strings.ToLower(assetName)
+		return strings.HasSuffix(lower, ".exe") && !strings.Contains(lower, "setup") && !strings.Contains(lower, "installer")
 	default:
 		return false
 	}

@@ -93,3 +93,21 @@ func TestBuildMacUpdateScript(t *testing.T) {
 		t.Fatalf("missing PIDs in mac updater script: %s", script)
 	}
 }
+
+func TestSelectReleaseAssetPrefersPortableOverSetup(t *testing.T) {
+	rel := &githubRelease{
+		Assets: []githubReleaseAsset{
+			{Name: "DevDock-macOS-arm64.dmg", BrowserDownloadURL: "https://example.com/mac.dmg"},
+			{Name: "DevDock-Setup-amd64.exe", BrowserDownloadURL: "https://example.com/setup.exe"},
+			{Name: "devdock-windows-amd64.exe", BrowserDownloadURL: "https://example.com/app.exe"},
+		},
+	}
+	dl, name, _ := selectReleaseAssetForOS(rel, "windows")
+	if name != "devdock-windows-amd64.exe" || dl != "https://example.com/app.exe" {
+		t.Fatalf("expected standalone exe over setup installer, got name=%q url=%q", name, dl)
+	}
+	macDL, macName, _ := selectReleaseAssetForOS(rel, "darwin")
+	if macName != "DevDock-macOS-arm64.dmg" || macDL != "https://example.com/mac.dmg" {
+		t.Fatalf("expected mac dmg, got name=%q url=%q", macName, macDL)
+	}
+}
