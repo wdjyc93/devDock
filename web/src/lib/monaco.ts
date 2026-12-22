@@ -21,13 +21,13 @@ monaco.editor.defineTheme('devdock-obsidian', {
   inherit: true,
   rules: [],
   colors: {
-    'editor.background': '#131317',
-    'editorGutter.background': '#131317',
-    'editor.lineHighlightBackground': '#1d1d2488',
+    'editor.background': '#191e27',
+    'editorGutter.background': '#191e27',
+    'editor.lineHighlightBackground': '#212733aa',
     'editor.lineHighlightBorder': '#00000000',
-    'scrollbarSlider.background': '#32323e99',
-    'scrollbarSlider.hoverBackground': '#71717abb',
-    'scrollbarSlider.activeBackground': '#71717a',
+    'scrollbarSlider.background': '#ffffff24',
+    'scrollbarSlider.hoverBackground': '#ffffff38',
+    'scrollbarSlider.activeBackground': '#8490a3',
   },
 });
 
@@ -38,11 +38,11 @@ monaco.editor.defineTheme('devdock-daylight', {
   colors: {
     'editor.background': '#ffffff',
     'editorGutter.background': '#ffffff',
-    'editor.lineHighlightBackground': '#eceef288',
+    'editor.lineHighlightBackground': '#eff2f7aa',
     'editor.lineHighlightBorder': '#00000000',
-    'scrollbarSlider.background': '#c9d0dc99',
-    'scrollbarSlider.hoverBackground': '#94a3b8bb',
-    'scrollbarSlider.activeBackground': '#64748b',
+    'scrollbarSlider.background': '#0f172a26',
+    'scrollbarSlider.hoverBackground': '#0f172a3d',
+    'scrollbarSlider.activeBackground': '#5c6a80',
   },
 });
 
@@ -51,13 +51,13 @@ monaco.editor.defineTheme('devdock-graphite', {
   inherit: true,
   rules: [],
   colors: {
-    'editor.background': '#23252a',
-    'editorGutter.background': '#23252a',
-    'editor.lineHighlightBackground': '#2b2e3599',
+    'editor.background': '#2f343c',
+    'editorGutter.background': '#2f343c',
+    'editor.lineHighlightBackground': '#383e48aa',
     'editor.lineHighlightBorder': '#00000000',
-    'scrollbarSlider.background': '#3f434d99',
-    'scrollbarSlider.hoverBackground': '#7b8290bb',
-    'scrollbarSlider.activeBackground': '#7b8290',
+    'scrollbarSlider.background': '#ffffff24',
+    'scrollbarSlider.hoverBackground': '#ffffff3a',
+    'scrollbarSlider.activeBackground': '#8c95a4',
   },
 });
 
@@ -66,13 +66,13 @@ monaco.editor.defineTheme('devdock-aurora', {
   inherit: true,
   rules: [],
   colors: {
-    'editor.background': '#101929',
-    'editorGutter.background': '#101929',
-    'editor.lineHighlightBackground': '#17233888',
+    'editor.background': '#142035',
+    'editorGutter.background': '#142035',
+    'editor.lineHighlightBackground': '#1b2a44aa',
     'editor.lineHighlightBorder': '#00000000',
-    'scrollbarSlider.background': '#2b3d5e99',
-    'scrollbarSlider.hoverBackground': '#647999bb',
-    'scrollbarSlider.activeBackground': '#647999',
+    'scrollbarSlider.background': '#94b8eb2b',
+    'scrollbarSlider.hoverBackground': '#94b8eb44',
+    'scrollbarSlider.activeBackground': '#768ead',
   },
 });
 

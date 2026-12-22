@@ -64,34 +64,34 @@ const THEME_PRESETS: Array<{
   {
     id: 'obsidian',
     name: '曜石暗夜',
-    desc: '纯正深炭黑 · 高对比',
-    canvas: '#09090b',
-    panel: '#131317',
-    border: '#2e2e38',
-  },
-  {
-    id: 'daylight',
-    name: '云白极简',
-    desc: '温润象牙白 · 通透清爽',
-    canvas: '#eceef2',
-    panel: '#ffffff',
-    border: '#d6dbe5',
+    desc: '精密深色工作台',
+    canvas: '#0b0d11',
+    panel: '#191e27',
+    border: '#2d3544',
   },
   {
     id: 'graphite',
     name: '石墨暖灰',
-    desc: '护眼低蓝光 · 久写不累',
-    canvas: '#18191c',
-    panel: '#23252a',
-    border: '#3a3e48',
+    desc: '低眩光护眼工程风',
+    canvas: '#1d1f24',
+    panel: '#2f343c',
+    border: '#434a57',
+  },
+  {
+    id: 'daylight',
+    name: '云白极简',
+    desc: '通透清晰日间模式',
+    canvas: '#e6eaf1',
+    panel: '#ffffff',
+    border: '#cfd6e2',
   },
   {
     id: 'aurora',
     name: '极光深海',
-    desc: '微冷深邃蓝调工作台',
+    desc: '深邃蓝调工作台',
     canvas: '#080d16',
-    panel: '#101929',
-    border: '#263754',
+    panel: '#142035',
+    border: '#263a5a',
   },
 ];
 
@@ -216,8 +216,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
-      <div className="devdock-glass devdock-pop flex h-[540px] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="devdock-glass devdock-pop flex h-[540px] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3 shrink-0">
           <h2 className="text-sm font-semibold text-[var(--text-primary)]">偏好设置</h2>
@@ -294,7 +294,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                             >
                               {tp.name}
                             </div>
-                            <div className="text-[10.5px] text-[var(--text-muted)] truncate">
+                            <div className="text-[11px] text-[var(--text-muted)] truncate">
                               {tp.desc}
                             </div>
                           </div>
@@ -631,13 +631,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                               {p.name}
                             </span>
                             {p.priority === 1 && (
-                              <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--accent)]">
+                              <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                                 首位默认
                               </span>
                             )}
                           </div>
                           <span
-                            className={`inline-flex items-center gap-1 text-[10.5px] font-mono-code ${
+                            className={`inline-flex items-center gap-1 text-[11px] font-mono-code ${
                               p.available ? 'text-[var(--success)]' : 'text-[var(--text-muted)]'
                             }`}
                           >
@@ -668,11 +668,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                                   ? '可填入自定义路径，默认 %LOCALAPPDATA%\\agy\\bin\\agy.exe'
                                   : `可填入自定义 ${p.binary} 绝对路径或所在目录`
                             }
-                            className="h-6 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 font-mono-code text-[10.5px] text-[var(--text-secondary)] outline-none focus:border-[var(--accent)]"
+                            className="h-6 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 font-mono-code text-[11px] text-[var(--text-secondary)] outline-none focus:border-[var(--accent)]"
                           />
                         </div>
                         {IS_WINDOWS && p.id === 'agy' && !p.available && (
-                          <div className="flex items-center justify-between gap-2 rounded bg-[var(--bg-panel)]/80 px-2 py-1 text-[10px] text-[var(--text-muted)]">
+                          <div className="flex items-center justify-between gap-2 rounded bg-[var(--bg-panel)]/80 px-2 py-1 text-[11px] text-[var(--text-muted)]">
                             <span className="truncate">
                               Windows 桌面端不含独立 CLI，PowerShell 安装：
                               <code className="ml-1 font-mono-code text-[var(--text-secondary)]">
@@ -687,7 +687,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                                   () => pushToast({ kind: 'error', title: '复制失败' })
                                 );
                               }}
-                              className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                             >
                               <Copy className="h-2.5 w-2.5" />
                               复制命令
@@ -828,7 +828,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                               <span className="text-xs text-[var(--text-primary)]">
                                 {item.label}
                               </span>
-                              <span className={`font-mono-code text-[10.5px] ${statusClass}`}>
+                              <span className={`font-mono-code text-[11px] ${statusClass}`}>
                                 {statusText}
                               </span>
                             </div>

@@ -245,7 +245,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
   ) => {
     if (items.length === 0) return null;
     return (
-      <div className="mb-3">
+      <div className="mb-3.5">
         <div className="mb-1 flex items-center justify-between px-2 text-[11px] font-medium text-[var(--text-muted)]">
           <span>{title}</span>
           <span className="tabular-nums">{items.length}</span>
@@ -265,7 +265,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
             return (
               <div
                 key={conn.id}
-                className={`group flex items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer ${
+                className={`group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -281,23 +281,21 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
               >
                 <div className="flex items-center gap-2 min-w-0">
                   {iconType === 'redis' ? (
-                    <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--danger)]" strokeWidth={1.9} />
+                    <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--ds-redis)]" strokeWidth={1.85} />
                   ) : iconType === 'es' ? (
-                    <SearchCode className="h-3.5 w-3.5 shrink-0 text-[var(--warning)]" strokeWidth={1.9} />
+                    <SearchCode className="h-3.5 w-3.5 shrink-0 text-[var(--ds-es)]" strokeWidth={1.85} />
                   ) : iconType === 'ssh' ? (
-                    <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" strokeWidth={1.85} />
+                    <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ds-ssh)]" strokeWidth={1.85} />
                   ) : (
-                    <Database className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.85} />
+                    <Database className="h-3.5 w-3.5 shrink-0 text-[var(--ds-mysql)]" strokeWidth={1.85} />
                   )}
                   <div className="min-w-0">
-                    <div className="truncate">{conn.name}</div>
-                    <div className="flex items-center gap-1 text-[10px] text-[var(--text-muted)] font-mono-code truncate">
-                      <span>{conn.type.toUpperCase()}</span>
-                      {conn.config.host && <span>· {conn.config.host}</span>}
+                    <div className="truncate text-[12.5px] leading-tight">{conn.name}</div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-tight text-[var(--text-muted)] font-mono-code truncate">
+                      <span>{conn.config.host || conn.type.toUpperCase()}</span>
                       {tun && (
-                        <span className="inline-flex items-center gap-0.5 text-[var(--success)]">
-                          · <Shield className="h-2.5 w-2.5" />
-                          {tun.name}
+                        <span className="inline-flex items-center gap-0.5 text-[var(--success)]" title={`经由隧道 ${tun.name}`}>
+                          <Shield className="h-3 w-3 shrink-0" />
                         </span>
                       )}
                     </div>
@@ -308,24 +306,26 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                   <button
                     type="button"
                     title="复制连接"
+                    aria-label={`复制连接 ${conn.name}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       openCloneConnectionModal(conn.id);
                     }}
-                    className="opacity-0 group-hover:opacity-100 flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] transition-opacity"
+                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] transition-opacity cursor-pointer"
                   >
                     <Copy className="h-3 w-3" strokeWidth={1.75} />
                   </button>
                   <button
                     type="button"
                     title="编辑连接"
+                    aria-label={`编辑连接 ${conn.name}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       openNewConnectionModal(conn.id);
                     }}
-                    className="opacity-0 group-hover:opacity-100 flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] transition-opacity"
+                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] transition-opacity cursor-pointer"
                   >
-                    <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <Pencil className="h-3 w-3" strokeWidth={1.75} />
                   </button>
                 </div>
               </div>
@@ -341,32 +341,33 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
       style={{ width: `${width}px` }}
       className="relative flex shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none"
     >
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
+      {/* Header (deduplicated: active env already shown in EnvTopBar) */}
+      <div className="flex h-10 shrink-0 items-center justify-between px-3">
         <div className="min-w-0">
-          <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
-            环境资源 · {activeEnvName}
+          <div className="text-xs font-semibold text-[var(--text-primary)] truncate" title={`当前环境：${activeEnvName}`}>
+            连接资源
           </div>
         </div>
         <button
           type="button"
           onClick={() => openNewConnectionModal(null)}
           title="在此环境新建连接"
-          className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          aria-label="在此环境新建连接"
+          className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
         >
           <Plus className="h-3.5 w-3.5" strokeWidth={2} />
         </button>
       </div>
 
       {/* Filter input */}
-      <div className="p-2">
-        <div className="flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 h-7 focus-within:border-[var(--accent)]">
+      <div className="px-2.5 pb-2.5">
+        <div className="flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-shell)] px-2 focus-within:border-[var(--accent)] transition-colors">
           <Search className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
           <input
             type="text"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="过滤当前环境连接..."
+            placeholder="过滤连接..."
             className="w-full bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
         </div>
@@ -375,7 +376,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
       {/* Connection tree */}
       <div className="flex-1 overflow-y-auto px-2 pb-2">
         {visibleCount === 0 ? (
-          <div className="rounded-md border border-dashed border-[var(--border-subtle)] p-3 text-center">
+          <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-3.5 text-center">
             <p className="text-xs text-[var(--text-secondary)]">
               当前环境暂无匹配的
                 {activeSection === 'sql'
@@ -392,7 +393,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
               <button
                 type="button"
                 onClick={() => openNewConnectionModal(null)}
-                className="mt-2 text-xs font-medium text-[var(--accent)] hover:underline"
+                className="mt-2 text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
               >
                 + 添加
                 {activeSection === 'sql'
@@ -403,7 +404,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                       ? ' ES / OpenSearch'
                       : activeSection === 'ssh'
                         ? ' SSH 服务器'
-                        : '数据库 / Redis / ES / SSH'}
+                        : '数据源连接'}
               </button>
             </div>
           ) : (
@@ -434,7 +435,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
           ref={ctxRef}
           onContextMenu={(e) => e.preventDefault()}
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
-          className="fixed z-[70] w-44 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl select-none"
+          className="devdock-glass devdock-pop fixed z-[70] w-44 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs select-none"
         >
           <button
             type="button"

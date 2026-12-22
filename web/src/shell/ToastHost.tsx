@@ -11,7 +11,7 @@ export const ToastHost: React.FC = () => {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className="devdock-pop pointer-events-auto flex items-start gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-3 shadow-2xl ring-1 ring-black/5"
+          className="devdock-glass devdock-pop pointer-events-auto flex items-start gap-2.5 rounded-xl border border-[var(--border-strong)] p-3"
         >
           {t.kind === 'success' && (
             <CheckCircle2 className="h-4 w-4 text-[var(--success)] shrink-0 mt-0.5" />

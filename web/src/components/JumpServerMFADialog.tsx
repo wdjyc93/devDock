@@ -69,8 +69,8 @@ export const JumpServerMFADialog: React.FC<{ onRefreshed?: () => void }> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
-      <div className="devdock-glass devdock-pop w-full max-w-sm overflow-hidden rounded-xl border border-[var(--border-strong)] shadow-2xl">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4">
+      <div className="devdock-glass devdock-pop w-full max-w-sm overflow-hidden rounded-xl border border-[var(--border-strong)]">
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-[var(--accent)]" />

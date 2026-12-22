@@ -54,7 +54,7 @@ export const RoadmapWorkspace: React.FC = () => {
                       {item.name}
                     </span>
                   </div>
-                  <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-muted)]">
+                  <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--text-muted)]">
                     {item.phase}
                   </span>
                 </div>

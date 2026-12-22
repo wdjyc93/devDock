@@ -886,7 +886,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
             </button>
           </div>
           {cluster && (
-            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
               <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono-code font-medium text-[var(--accent)]">
                 {cluster.distribution === 'opensearch' ? 'OpenSearch' : 'ES'} {cluster.version}
               </span>
@@ -911,7 +911,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
               type="button"
               onClick={() => setShowSystemIndices((v) => !v)}
               title="切换显示以 . 开头的系统索引"
-              className={`h-7 rounded border px-1.5 text-[10px] font-mono-code cursor-pointer transition-colors ${
+              className={`h-7 rounded border px-1.5 text-[11px] font-mono-code cursor-pointer transition-colors ${
                 showSystemIndices
                   ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -927,11 +927,11 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
           {clusterError ? (
             <div className="rounded border border-[var(--danger)]/30 bg-[var(--danger-soft)] p-2.5 text-[11px] text-[var(--danger)]">
               <div className="font-medium">连接集群失败</div>
-              <div className="mt-1 break-all font-mono-code text-[10px]">{clusterError}</div>
+              <div className="mt-1 break-all font-mono-code text-[11px]">{clusterError}</div>
             </div>
           ) : (
             <div className="space-y-0.5">
-              <div className="flex items-center justify-between px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)]">
+              <div className="flex items-center justify-between px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
                 <span>索引列表</span>
                 <span className="font-mono-code tabular-nums">{visibleIndices.length}</span>
               </div>
@@ -971,7 +971,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
                           />
                           <span className="truncate font-mono-code text-[11.5px]">{idx.index}</span>
                         </div>
-                        <span className="shrink-0 font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                        <span className="shrink-0 font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                           {idx.docs_count > 0 ? idx.docs_count.toLocaleString() : formatStoreBytes(idx.store_size_bytes)}
                         </span>
                       </div>
@@ -982,23 +982,23 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
                             <button
                               type="button"
                               onClick={() => handlePreviewIndex(idx.index)}
-                              className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                              className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
                             >
                               预览数据
                             </button>
                             <button
                               type="button"
                               onClick={() => void handleInspectIndexMapping(idx.index)}
-                              className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                             >
                               Mapping
                             </button>
-                            <span className="font-mono-code text-[10px] text-[var(--text-muted)]">
+                            <span className="font-mono-code text-[11px] text-[var(--text-muted)]">
                               {idx.pri}P/{idx.rep}R · {formatStoreBytes(idx.store_size_bytes)}
                             </span>
                           </div>
                           {loadingMappingIndex === idx.index && !idxMapping ? (
-                            <div className="text-[10.5px] text-[var(--text-muted)]">加载字段中...</div>
+                            <div className="text-[11px] text-[var(--text-muted)]">加载字段中...</div>
                           ) : idxMapping && idxMapping.fields.length > 0 ? (
                             <div className="max-h-56 overflow-y-auto space-y-0.5 pr-0.5">
                               {idxMapping.fields.map((f) => (
@@ -1008,17 +1008,17 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
                                   title={`点击插入 "${f.path}" (${f.type})`}
                                   className="flex items-center justify-between gap-1 rounded px-1 py-0.5 hover:bg-[var(--bg-hover)] cursor-pointer"
                                 >
-                                  <span className="truncate font-mono-code text-[10.5px] text-[var(--text-secondary)]">
+                                  <span className="truncate font-mono-code text-[11px] text-[var(--text-secondary)]">
                                     {f.path}
                                   </span>
-                                  <span className="shrink-0 font-mono-code text-[9.5px] text-[var(--text-muted)]">
+                                  <span className="shrink-0 font-mono-code text-[11px] text-[var(--text-muted)]">
                                     {f.type}
                                   </span>
                                 </div>
                               ))}
                             </div>
                           ) : (
-                            <div className="text-[10.5px] text-[var(--text-muted)]">暂无 Mapping 字段</div>
+                            <div className="text-[11px] text-[var(--text-muted)]">暂无 Mapping 字段</div>
                           )}
                         </div>
                       )}
@@ -1044,14 +1044,14 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
                 <FileText className="h-3.5 w-3.5 text-amber-400" />
                 <span className="text-[11px] font-medium">已保存 DSL</span>
               </div>
-              <span className="font-mono-code text-[10px] text-[var(--text-muted)]">
+              <span className="font-mono-code text-[11px] text-[var(--text-muted)]">
                 {savedQueries.length}
               </span>
             </div>
             {savedExpanded && (
               <div className="ml-3 mt-0.5 space-y-0.5">
                 {savedQueries.length === 0 ? (
-                  <div className="px-2 py-1 text-[10.5px] text-[var(--text-muted)]">暂无保存的 DSL</div>
+                  <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">暂无保存的 DSL</div>
                 ) : (
                   savedQueries.map((q) => (
                     <div
@@ -1211,7 +1211,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
             </button>
 
             {activeBlock && (
-              <span className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 font-mono-code text-[10.5px] text-[var(--text-secondary)] max-w-72 truncate">
+              <span className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 font-mono-code text-[11px] text-[var(--text-secondary)] max-w-72 truncate">
                 <span className="font-semibold text-[var(--accent)]">{activeBlock.method}</span>
                 <span className="truncate">{activeBlock.path}</span>
               </span>
@@ -1257,7 +1257,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
               <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span>补全</span>
               {activeFieldCount > 0 && (
-                <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                   {activeFieldCount}字段
                 </span>
               )}
@@ -1274,7 +1274,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
                 <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
               </button>
               {templateMenuOpen && (
-                <div className="absolute right-0 top-8 z-40 w-60 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl">
+                <div className="devdock-glass devdock-pop absolute right-0 top-8 z-40 w-60 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs">
                   {makeDSLTemplates(activeIndex).map((tpl) => (
                     <button
                       key={tpl.label}
@@ -1304,7 +1304,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
               <History className="h-3.5 w-3.5" />
               <span>历史</span>
               {historyList.length > 0 && (
-                <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                   {historyList.length}
                 </span>
               )}
@@ -1485,7 +1485,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
                           .then(() => pushToast({ kind: 'info', title: '已复制响应 JSON' }))
                           .catch(() => {});
                       }}
-                      className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <Copy className="h-3 w-3" />
                       复制
@@ -1680,7 +1680,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
                   }}
                   className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 hover:border-[var(--accent)] cursor-pointer space-y-1"
                 >
-                  <div className="flex items-center justify-between font-mono-code text-[10.5px]">
+                  <div className="flex items-center justify-between font-mono-code text-[11px]">
                     <span className={item.ok ? 'text-[var(--success)]' : 'text-[var(--danger)]'}>
                       {item.method} · HTTP {item.statusCode || 'ERR'}
                     </span>
@@ -1701,7 +1701,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
         <div
           ref={subTabCtxRef}
           style={{ left: subTabCtxMenu.x, top: subTabCtxMenu.y }}
-          className="fixed z-[70] w-40 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl"
+          className="devdock-glass devdock-pop fixed z-[70] w-40 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs"
         >
           <button
             type="button"
@@ -1737,7 +1737,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <form
             onSubmit={(e) => void handleCreateSavedQuery(e)}
-            className="w-full max-w-sm rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl space-y-3"
+            className="devdock-glass devdock-pop w-full max-w-sm rounded-xl border border-[var(--border-strong)] p-4 space-y-3"
           >
             <h3 className="text-sm font-semibold">保存 DSL 脚本</h3>
             <input
@@ -1771,7 +1771,7 @@ export const ESWorkspace: React.FC<ESWorkspaceProps> = ({ connection, env }) => 
       {/* Cell Detail Modal */}
       {cellDetailModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-xl rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl space-y-2.5">
+          <div className="devdock-glass devdock-pop w-full max-w-xl rounded-xl border border-[var(--border-strong)] p-4 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-mono-code text-xs font-semibold">
                 第 {cellDetailModal.rowIdx + 1} 行 · {cellDetailModal.col}

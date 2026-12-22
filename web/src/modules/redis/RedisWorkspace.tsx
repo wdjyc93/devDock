@@ -682,7 +682,7 @@ export const RedisWorkspace: React.FC<RedisWorkspaceProps> = ({ connection, env 
                 <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--warning)]" />
                 <span className="truncate font-mono-code">{node.name}</span>
               </span>
-              <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+              <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                 {node.count}
               </span>
             </button>
@@ -716,7 +716,7 @@ export const RedisWorkspace: React.FC<RedisWorkspaceProps> = ({ connection, env 
             <Key className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
             <span className="truncate font-mono-code text-[11.5px]">{node.name}</span>
           </span>
-          <span className="shrink-0 rounded bg-[var(--bg-sidebar)] px-1 font-mono-code text-[9.5px] uppercase text-[var(--accent)]">
+          <span className="shrink-0 rounded bg-[var(--ds-redis-soft)] px-1.5 py-px font-mono-code text-[11px] uppercase text-[var(--ds-redis)]">
             {REDIS_TYPE_BADGE[item.type] || item.type.toUpperCase()}
           </span>
         </button>
@@ -824,7 +824,7 @@ export const RedisWorkspace: React.FC<RedisWorkspaceProps> = ({ connection, env 
                     ? '当前为模糊包含匹配（输入 user 自动按 *user* 搜索；点击切换为精确通配）'
                     : '当前为精确 SCAN 通配（需手动写 *；点击切换为自动模糊匹配）'
                 }
-                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
                   fuzzySearch
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                     : 'bg-[var(--bg-panel)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -842,7 +842,7 @@ export const RedisWorkspace: React.FC<RedisWorkspaceProps> = ({ connection, env 
             </button>
           </form>
 
-          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-2.5 py-1 text-[10px] text-[var(--text-muted)] font-mono-code">
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-muted)] font-mono-code">
             <span className="truncate">
               已加载 {keys.length} / 总计 {dbSize}
               {appliedPattern !== '*' ? ` (${appliedPattern})` : ''}
@@ -930,7 +930,7 @@ export const RedisWorkspace: React.FC<RedisWorkspaceProps> = ({ connection, env 
                       <Copy className="h-3 w-3" />
                     </button>
                     {isValueJSON && (
-                      <span className="shrink-0 rounded bg-[var(--success-soft)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--success)]">
+                      <span className="shrink-0 rounded bg-[var(--success-soft)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--success)]">
                         JSON
                       </span>
                     )}
@@ -1092,7 +1092,7 @@ export const RedisWorkspace: React.FC<RedisWorkspaceProps> = ({ connection, env 
                         <div className="flex items-center justify-between text-[var(--accent)]">
                           <span>&gt; {l.cmd}</span>
                           {!l.err && (
-                            <span className="text-[10px] text-[var(--text-muted)]">{l.ms}ms</span>
+                            <span className="text-[11px] text-[var(--text-muted)]">{l.ms}ms</span>
                           )}
                         </div>
                         <pre
@@ -1137,7 +1137,7 @@ export const RedisWorkspace: React.FC<RedisWorkspaceProps> = ({ connection, env 
           ref={treeCtxRef}
           onContextMenu={(e) => e.preventDefault()}
           style={{ left: treeCtxMenu.x, top: treeCtxMenu.y }}
-          className="fixed z-[70] w-48 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl select-none"
+          className="devdock-glass devdock-pop fixed z-[70] w-48 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs select-none"
         >
           {treeCtxMenu.node.isFolder ? (
             <>
@@ -1230,7 +1230,7 @@ export const RedisWorkspace: React.FC<RedisWorkspaceProps> = ({ connection, env 
           <form
             onSubmit={(e) => handleCreateNewKey(e, false)}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl overflow-hidden"
+            className="devdock-glass devdock-pop w-full max-w-md rounded-xl border border-[var(--border-strong)] overflow-hidden"
           >
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
               <span className="text-sm font-semibold">新建 Redis Key (db{db})</span>

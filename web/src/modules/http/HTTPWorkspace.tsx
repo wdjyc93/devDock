@@ -327,13 +327,13 @@ const KeyValueTable: React.FC<{
     <div className="space-y-2">
       {presets && presets.length > 0 && !bulkMode && (
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10.5px] text-[var(--text-muted)]">快捷预设：</span>
+          <span className="text-[11px] text-[var(--text-muted)]">快捷预设：</span>
           {presets.map((p) => (
             <button
               key={p.label}
               type="button"
               onClick={() => addRow(p.key, p.value)}
-              className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               + {p.label}
             </button>
@@ -377,7 +377,7 @@ const KeyValueTable: React.FC<{
               <button
                 type="button"
                 onClick={enterBulkMode}
-                className="text-[10.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer whitespace-nowrap"
+                className="text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer whitespace-nowrap"
               >
                 Bulk Edit
               </button>
@@ -965,7 +965,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span
-                              className={`w-9 shrink-0 font-mono-code text-[10px] font-semibold ${methodColorClass(
+                              className={`w-9 shrink-0 font-mono-code text-[11px] font-semibold ${methodColorClass(
                                 item.method
                               )}`}
                             >
@@ -975,7 +975,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                               {item.name}
                             </span>
                           </div>
-                          <div className="truncate pl-10.5 font-mono-code text-[10px] text-[var(--text-muted)]">
+                          <div className="truncate pl-10.5 font-mono-code text-[11px] text-[var(--text-muted)]">
                             {item.url}
                           </div>
                         </div>
@@ -1030,7 +1030,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                                 <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                                 <span className="truncate">{folder}</span>
                               </span>
-                              <span className="shrink-0 rounded bg-[var(--bg-panel)] px-1.5 py-px font-mono-code text-[10px] text-[var(--text-muted)]">
+                              <span className="shrink-0 rounded bg-[var(--bg-panel)] px-1.5 py-px font-mono-code text-[11px] text-[var(--text-muted)]">
                                 {items.length}
                               </span>
                             </button>
@@ -1046,7 +1046,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                       {groupedSaved.ungrouped.length > 0 && (
                         <div className="space-y-0.5">
                           {hasFolders && (
-                            <div className="px-2 pt-1 text-[10px] font-medium text-[var(--text-muted)]">
+                            <div className="px-2 pt-1 text-[11px] font-medium text-[var(--text-muted)]">
                               未分组 ({groupedSaved.ungrouped.length})
                             </div>
                           )}
@@ -1067,7 +1067,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                         await api.clearHTTPHistory();
                         setHistoryList([]);
                       }}
-                      className="text-[10.5px] text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                      className="text-[11px] text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
                     >
                       清空历史
                     </button>
@@ -1088,7 +1088,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                       <div className="flex items-center justify-between gap-1.5">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span
-                            className={`shrink-0 font-mono-code text-[10px] font-semibold ${methodColorClass(
+                            className={`shrink-0 font-mono-code text-[11px] font-semibold ${methodColorClass(
                               h.method
                             )}`}
                           >
@@ -1100,19 +1100,19 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                         </div>
                         {h.status_code > 0 ? (
                           <span
-                            className={`shrink-0 rounded px-1 py-px font-mono-code text-[10px] ${statusBadgeClass(
+                            className={`shrink-0 rounded px-1 py-px font-mono-code text-[11px] ${statusBadgeClass(
                               h.status_code
                             )}`}
                           >
                             {h.status_code}
                           </span>
                         ) : (
-                          <span className="shrink-0 rounded bg-[var(--danger-soft)] px-1 py-px font-mono-code text-[10px] text-[var(--danger)]">
+                          <span className="shrink-0 rounded bg-[var(--danger-soft)] px-1 py-px font-mono-code text-[11px] text-[var(--danger)]">
                             ERR
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 flex items-center justify-between font-mono-code text-[10px] text-[var(--text-muted)]">
+                      <div className="mt-0.5 flex items-center justify-between font-mono-code text-[11px] text-[var(--text-muted)]">
                         <span>{h.duration_ms}ms</span>
                         <span>{new Date(h.created_at).toLocaleTimeString('zh-CN', { hour12: false })}</span>
                       </div>
@@ -1166,7 +1166,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                   )}
                 </span>
               )}
-              <span className="hidden sm:inline-flex items-center gap-1 text-[10.5px] text-[var(--success)] shrink-0">
+              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-[var(--success)] shrink-0">
                 <Globe className="h-3 w-3" />
                 免 CORS
               </span>
@@ -1271,7 +1271,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
           </div>
 
           {liveURLPreview && (
-            <div className="flex items-center gap-2 truncate font-mono-code text-[10.5px] text-[var(--text-muted)] px-0.5">
+            <div className="flex items-center gap-2 truncate font-mono-code text-[11px] text-[var(--text-muted)] px-0.5">
               <span>解析预览：</span>
               <span className="text-[var(--text-secondary)] truncate">{liveURLPreview.resolved}</span>
               {liveURLPreview.missing.length > 0 && (
@@ -1301,7 +1301,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                       onClick={() =>
                         setEnvVarRows((prev) => [...prev, { key: 'base_url', value: 'http://127.0.0.1:8080' }])
                       }
-                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       + base_url
                     </button>
@@ -1310,7 +1310,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                     <button
                       type="button"
                       onClick={() => setEnvVarRows((prev) => [...prev, { key: 'token', value: '' }])}
-                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       + token
                     </button>
@@ -1318,7 +1318,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                   <button
                     type="button"
                     onClick={() => setEnvVarRows((prev) => [...prev, { key: '', value: '' }])}
-                    className="inline-flex items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[10.5px] text-[var(--accent)] cursor-pointer"
+                    className="inline-flex items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[11px] text-[var(--accent)] cursor-pointer"
                   >
                     <Plus className="h-3 w-3" />
                     添加
@@ -1439,7 +1439,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                   >
                     <span>{item.label}</span>
                     {item.count > 0 && (
-                      <span className="font-mono-code text-[10.5px] text-[var(--text-muted)] tabular-nums">
+                      <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                         {item.count}
                       </span>
                     )}
@@ -1848,12 +1848,12 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                     {formatBytes(result.size_bytes)}
                   </span>
                   {result.missing_vars && result.missing_vars.length > 0 && (
-                    <span className="rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10.5px] text-[var(--danger)]">
+                    <span className="rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[11px] text-[var(--danger)]">
                       未定义变量：{result.missing_vars.join(', ')}
                     </span>
                   )}
                   {respTab === 'body' && !result.is_binary && (
-                    <div className="flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[10.5px]">
+                    <div className="flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
                       <button
                         type="button"
                         onClick={() => setRespViewMode('pretty')}
@@ -2028,7 +2028,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
           <form
             onSubmit={submitSaveModal}
-            className="w-full max-w-md space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl"
+            className="devdock-glass devdock-pop w-full max-w-md space-y-3 rounded-xl border border-[var(--border-strong)] p-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[var(--text-primary)]">
@@ -2066,13 +2066,13 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
               />
               {existingFolders.length > 0 && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                  <span className="text-[10.5px] text-[var(--text-muted)]">已有分组：</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">已有分组：</span>
                   {existingFolders.map((f) => (
                     <button
                       key={f}
                       type="button"
                       onClick={() => setSaveFolder(f)}
-                      className={`rounded border px-1.5 py-0.5 text-[10.5px] cursor-pointer transition-colors ${
+                      className={`rounded border px-1.5 py-0.5 text-[11px] cursor-pointer transition-colors ${
                         saveFolder.trim() === f
                           ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                           : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -2110,7 +2110,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
       {/* Import cURL Modal */}
       {curlImportOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
-          <div className="w-full max-w-xl space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl">
+          <div className="devdock-glass devdock-pop w-full max-w-xl space-y-3 rounded-xl border border-[var(--border-strong)] p-4">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">导入 cURL 命令</h3>
@@ -2157,7 +2157,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
       {/* Export cURL Modal */}
       {curlExportOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
-          <div className="w-full max-w-xl space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl">
+          <div className="devdock-glass devdock-pop w-full max-w-xl space-y-3 rounded-xl border border-[var(--border-strong)] p-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[var(--text-primary)]">导出 cURL 命令</h3>
               <div className="flex items-center gap-3">

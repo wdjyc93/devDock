@@ -1540,7 +1540,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 ? '当前已隐藏系统库（点击显示 information_schema / mysql / __internal_schema 等）'
                 : '当前正在显示系统库（点击隐藏）'
             }
-            className={`flex h-6 shrink-0 items-center rounded border px-1.5 font-mono-code text-[10px] cursor-pointer transition-colors ${
+            className={`flex h-6 shrink-0 items-center rounded border px-1.5 font-mono-code text-[11px] cursor-pointer transition-colors ${
               !settings.sqlHideSystemDatabases
                 ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -1610,7 +1610,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                       <span className="truncate font-mono-code text-[12px]">{db}</span>
                     </div>
                     {isSysDB && (
-                      <span className="shrink-0 rounded bg-[var(--bg-canvas)] px-1 py-0.5 font-mono-code text-[9px] text-[var(--text-muted)]">
+                      <span className="shrink-0 rounded bg-[var(--bg-canvas)] px-1 py-0.5 font-mono-code text-[11px] text-[var(--text-muted)]">
                         sys
                       </span>
                     )}
@@ -1633,7 +1633,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                             <Table2 className="h-3.5 w-3.5 text-[var(--accent)]" />
                             <span>表</span>
                           </div>
-                          <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                          <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                             {tableItems.length}
                           </span>
                         </div>
@@ -1668,7 +1668,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                   </div>
                                   <div className="flex items-center gap-1 shrink-0">
                                     {typeof t.rows === 'number' && t.rows > 0 && (
-                                      <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums group-hover:hidden">
+                                      <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums group-hover:hidden">
                                         {t.rows}
                                       </span>
                                     )}
@@ -1706,7 +1706,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                             <Eye className="h-3.5 w-3.5 text-sky-400" />
                             <span>视图</span>
                           </div>
-                          <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                          <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                             {viewItems.length}
                           </span>
                         </div>
@@ -1772,7 +1772,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                             <FunctionSquare className="h-3.5 w-3.5 text-emerald-400" />
                             <span>函数</span>
                           </div>
-                          <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                          <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                             {routineItems.length}
                           </span>
                         </div>
@@ -1794,7 +1794,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                     <FunctionSquare className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                                     <span className="truncate font-mono-code text-[11px]">{r.name}</span>
                                   </div>
-                                  <span className="text-[9px] text-[var(--text-muted)] shrink-0">
+                                  <span className="text-[11px] text-[var(--text-muted)] shrink-0">
                                     {r.type === 'PROCEDURE' ? 'PROC' : 'FN'}
                                   </span>
                                 </div>
@@ -1820,7 +1820,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                             <span>查询</span>
                           </div>
                           <div className="flex items-center gap-1">
-                            <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                            <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                               {queryItems.length}
                             </span>
                             <button
@@ -2092,7 +2092,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               <History className="h-3.5 w-3.5" />
               <span>历史</span>
               {historyList.length > 0 && (
-                <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                   {historyList.length}
                 </span>
               )}
@@ -2218,7 +2218,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             >
               查询结果
               {execResult?.is_query && (
-                <span className="ml-1.5 font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                <span className="ml-1.5 font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                   (
                   {resultFilter.trim()
                     ? `${processedRows.length}/${execResult.rows.length}行`
@@ -2354,7 +2354,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                       <button
                         type="button"
                         onClick={() => copyText(tableSchema.ddl || '', '已复制建表 DDL')}
-                        className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       >
                         <Copy className="h-2.5 w-2.5" />
                         复制 DDL
@@ -2375,19 +2375,19 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             <div className="flex h-full flex-col items-center justify-center p-6 text-center text-xs text-[var(--text-muted)]">
               <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
                 <span className="inline-flex items-center gap-1.5">
-                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)]">
+                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--text-secondary)]">
                     {formatShortcut('Enter')}
                   </kbd>
                   <span>执行 SQL（框选仅运行选中）</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)]">
+                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--text-secondary)]">
                     {IS_MAC ? '⌥/' : 'Alt+/'}
                   </kbd>
                   <span>字段与表名补全</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)]">
+                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--text-secondary)]">
                     {formatShortcut('S')}
                   </kbd>
                   <span>保存脚本 · 点击左侧表打开独立预览</span>
@@ -2436,7 +2436,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                         <span className="inline-flex items-center gap-1">
                           <span>{col}</span>
                           {execResult.column_types[idx] && (
-                            <span className="text-[10px] font-normal text-[var(--text-muted)]">
+                            <span className="text-[11px] font-normal text-[var(--text-muted)]">
                               {execResult.column_types[idx]}
                             </span>
                           )}
@@ -2553,7 +2553,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 type="button"
                 title="点击复制字段名"
                 onClick={() => copyText(selectedCell.col, `已复制字段名：${selectedCell.col}`)}
-                className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--accent)] hover:bg-[var(--accent-soft)] shrink-0 cursor-pointer"
+                className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--accent)] hover:bg-[var(--accent-soft)] shrink-0 cursor-pointer"
               >
                 {selectedCell.col}
               </button>
@@ -2635,7 +2635,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
       {/* SQL Execution History Slide-Over Drawer */}
       {historyOpen && (
-        <div className="absolute top-8 right-0 bottom-0 z-30 flex w-96 max-w-full flex-col border-l border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl">
+        <div className="devdock-glass absolute top-8 right-0 bottom-0 z-30 flex w-96 max-w-full flex-col border-l border-[var(--border-strong)]">
           <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
               <History className="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -2682,7 +2682,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             ) : (
               filteredHistory.map((item) => (
                 <div key={item.id} className="p-3 hover:bg-[var(--bg-hover)]/50 space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono-code">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] font-mono-code">
                     <div className="flex items-center gap-1.5">
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
@@ -2748,7 +2748,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           ref={tableCtxRef}
           onContextMenu={(e) => e.preventDefault()}
           style={{ left: tableCtxMenu.x, top: tableCtxMenu.y }}
-          className="fixed z-[70] w-48 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl select-none"
+          className="devdock-glass devdock-pop fixed z-[70] w-48 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs select-none"
         >
           <button
             type="button"
@@ -2834,7 +2834,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           ref={subTabCtxRef}
           onContextMenu={(e) => e.preventDefault()}
           style={{ left: subTabCtxMenu.x, top: subTabCtxMenu.y }}
-          className="fixed z-[70] w-36 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl select-none"
+          className="devdock-glass devdock-pop fixed z-[70] w-36 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs select-none"
         >
           <button
             type="button"
@@ -2880,7 +2880,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           const shownText = isJSON && cellViewMode === 'pretty' ? formatted : cellDetailModal.value;
           return (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-              <div className="flex max-h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl">
+              <div className="devdock-glass devdock-pop flex max-h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)]">
                 <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono-code text-xs font-medium text-[var(--accent)]">
@@ -2890,7 +2890,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                       第 {cellDetailModal.rowIdx + 1} 行 · {cellDetailModal.value.length} 字符
                     </span>
                     {isJSON && (
-                      <span className="rounded bg-[var(--success-soft)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--success)]">
+                      <span className="rounded bg-[var(--success-soft)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--success)]">
                         JSON
                       </span>
                     )}
@@ -2979,7 +2979,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           <form
             onSubmit={handleCreateSavedQuery}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl space-y-3"
+            className="devdock-glass devdock-pop w-full max-w-sm rounded-xl border border-[var(--border-strong)] p-4 space-y-3"
           >
             <h3 className="text-sm font-semibold text-[var(--text-primary)]">保存查询</h3>
             <div>

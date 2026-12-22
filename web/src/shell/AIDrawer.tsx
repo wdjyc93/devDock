@@ -978,11 +978,11 @@ export const AIDrawer: React.FC = () => {
               <div className="flex shrink-0 items-center gap-1.5">
                 <span
                   title="已开启只读直查：AI 可通过后端安全代理执行 SELECT/SHOW/ES 查询（写操作全部拦截，单条 SQL 超过 60 秒自动断开连接）"
-                  className="inline-flex items-center gap-1 rounded border border-[var(--success)]/30 bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--success)]"
+                  className="inline-flex items-center gap-1 rounded border border-[var(--success)]/30 bg-[var(--success-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--success)]"
                 >
                   只读直查
                 </span>
-                <div className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-0.5 text-[10px]">
+                <div className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-0.5 text-[11px]">
                   <button
                     type="button"
                     onClick={() => {
@@ -1025,7 +1025,7 @@ export const AIDrawer: React.FC = () => {
           </div>
 
           {hasConnMemoryCap && includeContext && (
-            <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
               <button
                 type="button"
                 onClick={() => setMemoryPanelOpen((v) => !v)}
@@ -1049,7 +1049,7 @@ export const AIDrawer: React.FC = () => {
                 disabled={syncingMemory}
                 onClick={() => void handleSyncMemory()}
                 title="重新扫描整条连接所有库表结构"
-                className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] disabled:opacity-50 cursor-pointer transition-colors"
+                className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] disabled:opacity-50 cursor-pointer transition-colors"
               >
                 <RefreshCw className={`h-2.5 w-2.5 ${syncingMemory ? 'animate-spin' : ''}`} />
                 <span>{syncingMemory ? '扫描中' : memory?.exists ? '同步' : '扫描'}</span>
@@ -1080,7 +1080,7 @@ export const AIDrawer: React.FC = () => {
               {memory.items.map((item) => (
                 <span
                   key={item}
-                  className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)]"
+                  className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--text-secondary)]"
                 >
                   {item}
                 </span>
@@ -1177,7 +1177,7 @@ export const AIDrawer: React.FC = () => {
                       ) : (
                         <span
                           key={idx}
-                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[10.5px] text-[var(--text-muted)]"
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] text-[var(--text-muted)]"
                         >
                           [图片 {im.name || idx + 1}]
                         </span>
@@ -1206,7 +1206,7 @@ export const AIDrawer: React.FC = () => {
                       {turn.meta?.name || activeProviderLabel}
                     </span>
                     {turn.thinkingMs !== undefined && (
-                      <span className="shrink-0 font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                      <span className="shrink-0 font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                         · 已思考 {(turn.thinkingMs / 1000).toFixed(1)}s
                       </span>
                     )}
@@ -1222,7 +1222,7 @@ export const AIDrawer: React.FC = () => {
                             .catch(() => {});
                         }}
                         title="复制整条回答"
-                        className="opacity-0 group-hover:opacity-100 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-opacity"
+                        className="opacity-0 group-hover:opacity-100 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-opacity"
                       >
                         <Copy className="h-2.5 w-2.5" />
                       </button>
@@ -1232,7 +1232,7 @@ export const AIDrawer: React.FC = () => {
                         type="button"
                         onClick={() => void handleRememberTurn(turn)}
                         title="把这条定位结论存入本连接的持久记忆笔记"
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] cursor-pointer transition-all ${
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] cursor-pointer transition-all ${
                           savedTurnIds[turn.id]
                             ? 'bg-[var(--success-soft)] text-[var(--success)] opacity-100'
                             : 'opacity-0 group-hover:opacity-100 border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:border-[var(--accent)]/40 hover:text-[var(--accent)]'
@@ -1314,7 +1314,7 @@ export const AIDrawer: React.FC = () => {
                               </span>
                             )}
                           </div>
-                          <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-[var(--text-muted)]">
+                          <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-[var(--text-muted)]">
                             <span>{isExpanded ? '收起' : `明细 (${displayEvents.length})`}</span>
                             {isExpanded ? (
                               <ChevronDown className="h-3 w-3" />
@@ -1339,7 +1339,7 @@ export const AIDrawer: React.FC = () => {
                                     }`}
                                   />
                                   <span
-                                    className="truncate font-mono-code text-[10.5px] text-[var(--text-primary)]"
+                                    className="truncate font-mono-code text-[11px] text-[var(--text-primary)]"
                                     title={ev.label}
                                   >
                                     {ev.label}
@@ -1347,7 +1347,7 @@ export const AIDrawer: React.FC = () => {
                                 </div>
                                 {ev.summary && (
                                   <div
-                                    className={`pl-3 text-[10px] truncate ${
+                                    className={`pl-3 text-[11px] truncate ${
                                       ev.phase === 'error' ? 'text-[var(--danger)]' : 'text-[var(--text-muted)]'
                                     }`}
                                     title={ev.summary}
@@ -1372,7 +1372,7 @@ export const AIDrawer: React.FC = () => {
                           key={i}
                           className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
                         >
-                          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/80 px-2.5 py-1 text-[10px]">
+                          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/80 px-2.5 py-1 text-[11px]">
                             <span className="font-mono-code uppercase text-[var(--text-muted)]">
                               {seg.lang || 'code'}
                             </span>
@@ -1432,7 +1432,7 @@ export const AIDrawer: React.FC = () => {
                   ) : null}
 
                   {turn.interrupted && turn.content && (
-                    <div className="text-[10.5px] text-[var(--text-muted)]">· 已按新指示中断继续</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">· 已按新指示中断继续</div>
                   )}
 
                   {turn.error && (
@@ -1457,7 +1457,7 @@ export const AIDrawer: React.FC = () => {
                 className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px]"
               >
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono-code text-[10px] font-medium text-[var(--accent)]">
+                  <span className="shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono-code text-[11px] font-medium text-[var(--accent)]">
                     待发送 {idx + 1}
                   </span>
                   <span className="truncate text-[var(--text-secondary)]" title={q.prompt || '[图片]'}>
@@ -1473,7 +1473,7 @@ export const AIDrawer: React.FC = () => {
                       void runPrompt(q.prompt, q.task, q.contextText, q.images ?? []);
                     }}
                     title="立刻打断当前回答并发送这条指令"
-                    className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 cursor-pointer"
+                    className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 cursor-pointer"
                   >
                     插队发送
                   </button>
@@ -1595,7 +1595,7 @@ export const AIDrawer: React.FC = () => {
                 value={settings.aiProvider}
                 onChange={(e) => updateSettings({ aiProvider: e.target.value as AIProviderId })}
                 title={`当前引擎：${activeProviderLabel}`}
-                className="h-6 max-w-44 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 font-mono-code text-[10.5px] text-[var(--text-secondary)] outline-none hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                className="h-6 max-w-44 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 font-mono-code text-[11px] text-[var(--text-secondary)] outline-none hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
               >
                 <option value="auto">
                   {lastMeta ? `自动 · ${lastMeta.provider}` : '自动 (agy 优先)'}
@@ -1607,7 +1607,7 @@ export const AIDrawer: React.FC = () => {
                 <option value="ollama">ollama</option>
               </select>
               {lastMeta?.version && (
-                <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums truncate">
+                <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums truncate">
                   {lastMeta.version}
                 </span>
               )}
@@ -1656,14 +1656,14 @@ export const AIDrawer: React.FC = () => {
       {previewImage &&
         createPortal(
           <div
-            className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/75 p-6 backdrop-blur-xs"
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/75 p-6"
             onClick={() => setPreviewImage(null)}
           >
             <div className="relative flex max-h-[90vh] max-w-[90vw] items-center justify-center" onClick={(e) => e.stopPropagation()}>
               <img
                 src={previewImage}
                 alt="图片预览"
-                className="max-h-[88vh] max-w-[88vw] w-auto h-auto rounded-xl border border-white/15 object-contain shadow-2xl"
+                className="max-h-[88vh] max-w-[88vw] w-auto h-auto rounded-xl border border-white/15 object-contain"
               />
               <button
                 type="button"

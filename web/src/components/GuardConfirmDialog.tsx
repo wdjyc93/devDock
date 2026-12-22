@@ -24,7 +24,7 @@ export const GuardConfirmDialog: React.FC<GuardConfirmDialogProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-lg rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl overflow-hidden">
+      <div className="devdock-glass devdock-pop w-full max-w-lg rounded-xl border border-[var(--border-strong)] overflow-hidden">
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
           <div className="flex items-center gap-2">
             {isDanger ? (

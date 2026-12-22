@@ -76,9 +76,11 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
   const [scopeAllEnvs, setScopeAllEnvs] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
     try {
-      return localStorage.getItem('devdock.hub.viewMode') === 'list' ? 'list' : 'grid';
+      const saved = localStorage.getItem('devdock.hub.viewMode');
+      if (saved === 'grid' || saved === 'list') return saved;
+      return 'list';
     } catch {
-      return 'grid';
+      return 'list';
     }
   });
   const [query, setQuery] = useState('');
@@ -250,28 +252,14 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
   return (
     <div className="flex h-full flex-col overflow-auto bg-[var(--bg-canvas)] p-6">
       <div className="mx-auto w-full max-w-5xl space-y-5">
-        {/* Header bar */}
+        {/* Header bar (deduplicated: active environment is shown in top bar) */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-base font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                统一连接中心
-              </h1>
-              {activeEnv && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: activeEnv.color }}
-                  />
-                  <span>{activeEnv.name}</span>
-                  {activeEnv.read_only_default && (
-                    <span className="text-[var(--danger)]">· 只读</span>
-                  )}
-                </span>
-              )}
-            </div>
+            <h1 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              连接中心
+            </h1>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-              按环境集中管理 MySQL、Redis、Elasticsearch/OpenSearch 与 SSH/SFTP 连接，点击卡片即可打开工作区。
+              按环境管理 MySQL、Redis、Elasticsearch/OpenSearch 与 SSH/SFTP 连接，点击即可进入工作区。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -282,15 +270,15 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                 setJmsPasteTargetId(null);
                 setJmsModalOpen(true);
               }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs font-medium text-[var(--accent)] hover:border-[var(--accent)]/50 hover:bg-[var(--accent-soft)] cursor-pointer transition-colors"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
             >
-              <KeyRound className="h-3.5 w-3.5" />
+              <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" />
               JumpServer 接入
             </button>
             <button
               type="button"
               onClick={() => openNewConnectionModal(null)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer transition-colors shadow-xs"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer transition-colors"
             >
               <Plus className="h-3.5 w-3.5" />
               新建连接
@@ -442,30 +430,30 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                     const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 210));
                     setCtxMenu({ conn: c, x, y });
                   }}
-                  className="group relative flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 hover:border-[var(--border-strong)] hover:-translate-y-0.5 hover:shadow-lg transition-all duration-150 cursor-pointer"
+                  className="group relative flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/45 transition-colors cursor-pointer"
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-3 min-w-0">
                         <div
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
                             isRedis
-                              ? 'border-[var(--danger)]/25 bg-[var(--danger-soft)] text-[var(--danger)]'
+                              ? 'bg-[var(--ds-redis-soft)] text-[var(--ds-redis)]'
                               : isES
-                                ? 'border-[var(--warning)]/25 bg-[var(--warning-soft)] text-[var(--warning)]'
+                                ? 'bg-[var(--ds-es-soft)] text-[var(--ds-es)]'
                                 : isSSH
-                                  ? 'border-[var(--success)]/25 bg-[var(--success-soft)] text-[var(--success)]'
-                                  : 'border-[var(--accent)]/25 bg-[var(--accent-soft)] text-[var(--accent)]'
+                                  ? 'bg-[var(--ds-ssh-soft)] text-[var(--ds-ssh)]'
+                                  : 'bg-[var(--ds-mysql-soft)] text-[var(--ds-mysql)]'
                           }`}
                         >
                           {isRedis ? (
-                            <Zap className="h-4 w-4" />
+                            <Zap className="h-4 w-4" strokeWidth={1.85} />
                           ) : isES ? (
-                            <SearchCode className="h-4 w-4" />
+                            <SearchCode className="h-4 w-4" strokeWidth={1.85} />
                           ) : isSSH ? (
-                            <Terminal className="h-4 w-4" />
+                            <Terminal className="h-4 w-4" strokeWidth={1.85} />
                           ) : (
-                            <Database className="h-4 w-4" />
+                            <Database className="h-4 w-4" strokeWidth={1.85} />
                           )}
                         </div>
                         <div className="min-w-0">
@@ -475,11 +463,11 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                             </span>
                           </div>
                           <div className="mt-0.5 flex items-center gap-1.5">
-                            <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-mono-code text-[9.5px] uppercase text-[var(--text-muted)]">
+                            <span className="rounded bg-[var(--bg-shell)] px-1.5 py-px font-mono-code text-[11px] uppercase text-[var(--text-muted)]">
                               {c.type}
                             </span>
-                            {env && (
-                              <span className="inline-flex items-center gap-1 text-[10.5px] text-[var(--text-muted)]">
+                            {env && scopeAllEnvs && (
+                              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
                                 <span
                                   className="h-1.5 w-1.5 rounded-full"
                                   style={{ backgroundColor: env.color }}
@@ -492,7 +480,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                       </div>
 
                       <div
-                        className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                        className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button
@@ -522,18 +510,18 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                       </div>
                     </div>
 
-                    <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
-                      <span className="rounded-md bg-[var(--bg-canvas)] px-2 py-1 font-mono-code text-[11px] truncate max-w-full">
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                      <span className="rounded-md bg-[var(--bg-shell)] px-2 py-1 font-mono-code text-[11px] truncate max-w-full">
                         {endpoint}
                       </span>
                       {tun && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--success-soft)] px-2 py-1 text-[10.5px] text-[var(--success)]">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--success-soft)] px-2 py-1 text-[11px] text-[var(--success)]">
                           <Shield className="h-3 w-3" />
                           {tun.name}
                         </span>
                       )}
                       {c.config.jumpserver_asset_id && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-soft)] px-2 py-1 text-[10.5px] font-medium text-[var(--accent)]">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--accent)]">
                           <KeyRound className="h-3 w-3" />
                           JumpServer
                         </span>
@@ -553,7 +541,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                                   ? `过期时间：${new Date(c.config.jumpserver_token_expires_at).toLocaleString()}`
                                   : undefined
                               }
-                              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono-code text-[10.5px] tabular-nums ${
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono-code text-[11px] tabular-nums ${
                                 ttl.tone === 'expired'
                                   ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
                                   : ttl.tone === 'warn'
@@ -568,7 +556,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                         })()}
                       {badge && (
                         <span
-                          className={`max-w-36 truncate rounded-md px-2 py-1 font-mono-code text-[10.5px] tabular-nums ${
+                          className={`max-w-36 truncate rounded-md px-2 py-1 font-mono-code text-[11px] tabular-nums ${
                             badge.ok
                               ? 'bg-[var(--success-soft)] text-[var(--success)]'
                               : 'bg-[var(--danger-soft)] text-[var(--danger)]'
@@ -665,36 +653,36 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                         isRedis
-                          ? 'border-[var(--danger)]/25 bg-[var(--danger-soft)] text-[var(--danger)]'
+                          ? 'bg-[var(--ds-redis-soft)] text-[var(--ds-redis)]'
                           : isES
-                            ? 'border-[var(--warning)]/25 bg-[var(--warning-soft)] text-[var(--warning)]'
+                            ? 'bg-[var(--ds-es-soft)] text-[var(--ds-es)]'
                             : isSSH
-                              ? 'border-[var(--success)]/25 bg-[var(--success-soft)] text-[var(--success)]'
-                              : 'border-[var(--accent)]/25 bg-[var(--accent-soft)] text-[var(--accent)]'
+                              ? 'bg-[var(--ds-ssh-soft)] text-[var(--ds-ssh)]'
+                              : 'bg-[var(--ds-mysql-soft)] text-[var(--ds-mysql)]'
                       }`}
                     >
                       {isRedis ? (
-                        <Zap className="h-4 w-4" />
+                        <Zap className="h-4 w-4" strokeWidth={1.85} />
                       ) : isES ? (
-                        <SearchCode className="h-4 w-4" />
+                        <SearchCode className="h-4 w-4" strokeWidth={1.85} />
                       ) : isSSH ? (
-                        <Terminal className="h-4 w-4" />
+                        <Terminal className="h-4 w-4" strokeWidth={1.85} />
                       ) : (
-                        <Database className="h-4 w-4" />
+                        <Database className="h-4 w-4" strokeWidth={1.85} />
                       )}
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                        <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
                           {c.name}
                         </span>
-                        <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-mono-code text-[10px] uppercase text-[var(--text-muted)]">
+                        <span className="rounded bg-[var(--bg-shell)] px-1.5 py-px font-mono-code text-[11px] uppercase text-[var(--text-muted)]">
                           {c.type}
                         </span>
-                        {env && (
-                          <span className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
+                        {env && scopeAllEnvs && (
+                          <span className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-1.5 py-px text-[11px] text-[var(--text-secondary)]">
                             <span
                               className="h-1.5 w-1.5 rounded-full"
                               style={{ backgroundColor: env.color }}
@@ -703,16 +691,16 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                           </span>
                         )}
                         {tun && (
-                          <span className="inline-flex items-center gap-1 rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] text-[var(--success)]">
-                            <Shield className="h-2.5 w-2.5" />
-                            隧道: {tun.name}
+                          <span className="inline-flex items-center gap-1 rounded bg-[var(--success-soft)] px-1.5 py-px text-[11px] text-[var(--success)]">
+                            <Shield className="h-3 w-3" />
+                            {tun.name}
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                      <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-muted)]">
                         <span className="font-mono-code truncate max-w-md">{endpoint}</span>
                         {c.config.notes && (
-                          <span className="hidden md:inline truncate max-w-xs">· {c.config.notes}</span>
+                          <span className="hidden md:inline truncate max-w-xs">{c.config.notes}</span>
                         )}
                       </div>
                     </div>
@@ -724,7 +712,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                   >
                     {badge && (
                       <span
-                        className={`max-w-44 truncate rounded px-2 py-0.5 font-mono-code text-[10px] ${
+                        className={`max-w-44 truncate rounded-md px-2 py-0.5 font-mono-code text-[11px] ${
                           badge.ok
                             ? 'bg-[var(--success-soft)] text-[var(--success)]'
                             : 'bg-[var(--danger-soft)] text-[var(--danger)]'
@@ -788,7 +776,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
           ref={ctxRef}
           onContextMenu={(e) => e.preventDefault()}
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
-          className="devdock-glass devdock-pop fixed z-[70] w-44 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs shadow-2xl select-none"
+          className="devdock-glass devdock-pop fixed z-[70] w-44 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs select-none"
         >
           <button
             type="button"

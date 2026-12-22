@@ -235,7 +235,7 @@ const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ content, scrollRef, o
             className="my-2 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)]"
           >
             {lang && (
-              <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-1 font-mono-code text-[10px] text-[var(--text-muted)]">
+              <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-1 font-mono-code text-[11px] text-[var(--text-muted)]">
                 {lang}
               </div>
             )}
@@ -1479,7 +1479,7 @@ export const TextEditorWorkspace: React.FC = () => {
       </div>
 
       {/* Editor Status Footer */}
-      <div className="flex h-6 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 font-mono-code text-[10.5px] text-[var(--text-muted)] select-none">
+      <div className="flex h-6 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 font-mono-code text-[11px] text-[var(--text-muted)] select-none">
         <div className="flex items-center gap-3">
           <span>
             行 {cursorPos.line}, 列 {cursorPos.col}
@@ -1510,7 +1510,7 @@ export const TextEditorWorkspace: React.FC = () => {
               ref={tabCtxRef}
               onContextMenu={(e) => e.preventDefault()}
               style={{ left: tabCtxMenu.x, top: tabCtxMenu.y }}
-              className="fixed z-[70] w-40 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl select-none"
+              className="devdock-glass devdock-pop fixed z-[70] w-40 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs select-none"
             >
               <button
                 type="button"

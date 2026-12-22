@@ -79,6 +79,39 @@ function readSavedSftpOpen(): boolean {
   return true;
 }
 
+function getDevDockXTermTheme(theme: 'dark' | 'light', preset?: string) {
+  if (preset === 'daylight' || theme === 'light') {
+    return {
+      background: '#ffffff',
+      foreground: '#111827',
+      cursor: '#2563eb',
+      selectionBackground: 'rgba(37, 99, 235, 0.22)',
+    };
+  }
+  if (preset === 'graphite') {
+    return {
+      background: '#2f343c',
+      foreground: '#eceff4',
+      cursor: '#5e97f6',
+      selectionBackground: 'rgba(94, 151, 246, 0.34)',
+    };
+  }
+  if (preset === 'aurora') {
+    return {
+      background: '#142035',
+      foreground: '#eaf1fb',
+      cursor: '#38bdf8',
+      selectionBackground: 'rgba(56, 189, 248, 0.3)',
+    };
+  }
+  return {
+    background: '#191e27',
+    foreground: '#eef2f7',
+    cursor: '#4c8dff',
+    selectionBackground: 'rgba(76, 141, 255, 0.34)',
+  };
+}
+
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -269,20 +302,7 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
       scrollback: 5000,
       fontSize: settings.editorFontSize,
       fontFamily: settings.editorFontFamily,
-      theme:
-        theme === 'dark'
-          ? {
-              background: '#0c0f14',
-              foreground: '#e6edf3',
-              cursor: '#3b82f6',
-              selectionBackground: 'rgba(59, 130, 246, 0.35)',
-            }
-          : {
-              background: '#ffffff',
-              foreground: '#111827',
-              cursor: '#2563eb',
-              selectionBackground: 'rgba(37, 99, 235, 0.22)',
-            },
+      theme: getDevDockXTermTheme(theme, settings.themePreset),
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
@@ -393,26 +413,13 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
     if (!term) return;
     term.options.fontSize = settings.editorFontSize;
     term.options.fontFamily = settings.editorFontFamily;
-    term.options.theme =
-      theme === 'dark'
-        ? {
-            background: '#0c0f14',
-            foreground: '#e6edf3',
-            cursor: '#3b82f6',
-            selectionBackground: 'rgba(59, 130, 246, 0.35)',
-          }
-        : {
-            background: '#ffffff',
-            foreground: '#111827',
-            cursor: '#2563eb',
-            selectionBackground: 'rgba(37, 99, 235, 0.22)',
-          };
+    term.options.theme = getDevDockXTermTheme(theme, settings.themePreset);
     try {
       fitAddonRef.current?.fit();
     } catch {
       // ignore
     }
-  }, [theme, settings.editorFontSize, settings.editorFontFamily]);
+  }, [theme, settings.themePreset, settings.editorFontSize, settings.editorFontFamily]);
 
   // Refit xterm when switching back from a file editor tab or toggling SFTP panel
   useEffect(() => {
@@ -723,21 +730,21 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
           </span>
 
           {connection?.tunnel_id && (
-            <span className="inline-flex items-center gap-1 rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] text-[var(--success)]">
+            <span className="inline-flex items-center gap-1 rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[11px] text-[var(--success)]">
               <Shield className="h-2.5 w-2.5" />
               走跳板机
             </span>
           )}
 
           {isReadOnly && (
-            <span className="inline-flex items-center gap-1 rounded bg-[var(--danger-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--danger)]">
+            <span className="inline-flex items-center gap-1 rounded bg-[var(--danger-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--danger)]">
               <ShieldAlert className="h-3 w-3" />
               SFTP 写入已拦截
             </span>
           )}
 
           <span
-            className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[10px] font-medium ${
+            className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-medium ${
               termStatus === 'connected'
                 ? 'bg-[var(--success-soft)] text-[var(--success)]'
                 : termStatus === 'connecting'
@@ -940,13 +947,13 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
                         )}
                         <span className="truncate font-mono-code">{entry.name}</span>
                         {entry.is_symlink && (
-                          <span className="shrink-0 text-[9px] text-[var(--accent)]">→</span>
+                          <span className="shrink-0 text-[11px] text-[var(--accent)]">→</span>
                         )}
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
                         {!entry.is_dir && (
-                          <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums group-hover:hidden">
+                          <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums group-hover:hidden">
                             {formatSize(entry.size)}
                           </span>
                         )}
@@ -1075,7 +1082,7 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
                     {activeRemoteFile.path}
                   </span>
                   {activeRemoteFile.content !== activeRemoteFile.originalContent && (
-                    <span className="rounded bg-[var(--warning-soft)] px-1.5 py-0.5 text-[10px] text-[var(--warning)]">
+                    <span className="rounded bg-[var(--warning-soft)] px-1.5 py-0.5 text-[11px] text-[var(--warning)]">
                       未保存
                     </span>
                   )}
@@ -1138,7 +1145,7 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
           ref={sftpCtxRef}
           onContextMenu={(e) => e.preventDefault()}
           style={{ left: sftpCtxMenu.x, top: sftpCtxMenu.y }}
-          className="fixed z-[70] w-44 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-2xl select-none"
+          className="devdock-glass devdock-pop fixed z-[70] w-44 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs select-none"
         >
           {sftpCtxMenu.entry.is_dir ? (
             <button
@@ -1227,7 +1234,7 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
           <form
             onSubmit={handleCreateMkdir}
-            className="w-full max-w-sm rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl space-y-3"
+            className="devdock-glass devdock-pop w-full max-w-sm rounded-xl border border-[var(--border-strong)] p-4 space-y-3"
           >
             <h3 className="text-sm font-semibold text-[var(--text-primary)]">新建远程目录</h3>
             <div className="font-mono-code text-[11px] text-[var(--text-muted)] truncate">
@@ -1265,7 +1272,7 @@ export const SSHWorkspace: React.FC<SSHWorkspaceProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
           <form
             onSubmit={handleRenameSubmit}
-            className="w-full max-w-sm rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl space-y-3"
+            className="devdock-glass devdock-pop w-full max-w-sm rounded-xl border border-[var(--border-strong)] p-4 space-y-3"
           >
             <h3 className="text-sm font-semibold text-[var(--text-primary)]">
               重命名{renameTarget.is_dir ? '目录' : '文件'}

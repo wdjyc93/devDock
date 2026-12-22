@@ -85,7 +85,7 @@ export const DevToolsWorkspace: React.FC<DevToolsWorkspaceProps> = ({
                 }`}
               >
                 <span className="text-xs font-medium leading-snug">{tool.name}</span>
-                <span className="mt-0.5 text-[10px] text-[var(--text-muted)]">{tool.category}</span>
+                <span className="mt-0.5 text-[11px] text-[var(--text-muted)]">{tool.category}</span>
               </button>
             );
           })}
@@ -111,7 +111,7 @@ export const DevToolsWorkspace: React.FC<DevToolsWorkspaceProps> = ({
                 <h2 className="text-xs font-semibold text-[var(--text-primary)] truncate">
                   {activeMeta.name}
                 </h2>
-                <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] shrink-0">
+                <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] shrink-0">
                   离线
                 </span>
               </div>
@@ -947,7 +947,7 @@ const UrlParseTool: React.FC<{ onCopy: (t: string, k?: string) => void; copiedKe
               ['Hash', parsed.hash || '(无)'],
             ].map(([k, v]) => (
               <div key={k} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2.5">
-                <div className="text-[10px] text-[var(--text-muted)]">{k}</div>
+                <div className="text-[11px] text-[var(--text-muted)]">{k}</div>
                 <div className="mt-0.5 truncate font-mono-code text-xs">{v}</div>
               </div>
             ))}

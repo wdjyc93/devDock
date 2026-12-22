@@ -120,32 +120,30 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
         type="button"
         title={item.label}
         aria-label={item.label}
+        aria-current={active ? 'page' : undefined}
         onClick={() => handleSelect(item)}
-        className={`relative flex h-9 w-9 items-center justify-center rounded-md transition-colors cursor-pointer ${
+        className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
           active
             ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
             : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
         }`}
       >
-        {active && (
-          <span className="absolute -left-1.5 top-2 bottom-2 w-0.5 rounded-r bg-[var(--accent)]" />
-        )}
         <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2 : 1.75} />
       </button>
     );
   };
 
   return (
-    <aside className="flex w-12 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] py-2 select-none">
-      <div className="flex flex-col items-center gap-1.5">{TOP_ITEMS.map(renderBtn)}</div>
-      <div className="flex flex-col items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2">
+    <aside className="flex w-12 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--bg-shell)] py-2.5 select-none">
+      <div className="flex flex-col items-center gap-1">{TOP_ITEMS.map(renderBtn)}</div>
+      <div className="flex flex-col items-center gap-1 border-t border-[var(--border-subtle)] pt-2">
         {BOTTOM_ITEMS.map(renderBtn)}
         <button
           type="button"
           title="偏好设置"
           aria-label="偏好设置"
           onClick={openSettingsModal}
-          className="relative flex h-9 w-9 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           <Settings className="h-[18px] w-[18px]" strokeWidth={1.75} />
         </button>

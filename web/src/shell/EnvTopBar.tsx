@@ -1,12 +1,14 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Check,
+  ChevronDown,
+  Layers,
   Lock,
   LockOpen,
   PanelLeft,
   Search,
   Settings2,
   Sparkles,
-  Layers,
 } from 'lucide-react';
 import type { Environment, Project } from '@/types';
 import { formatShortcut } from '@/lib/platform';
@@ -39,7 +41,11 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
     toggleAIDrawer,
   } = useWorkspaceStore();
 
+  const [envMenuOpen, setEnvMenuOpen] = useState(false);
+  const envMenuRef = useRef<HTMLDivElement | null>(null);
+
   const isProd = activeEnv?.level === 'prod';
+  const isStaging = activeEnv?.level === 'staging' || activeEnv?.level === 'test';
   const isMacNative =
     typeof document !== 'undefined' &&
     (document.documentElement.dataset.devdockNative === 'macos' ||
@@ -51,6 +57,23 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
     projects.length > 1
       ? environments.filter((e) => e.project_id === activeProjectId)
       : environments;
+
+  useEffect(() => {
+    if (!envMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (envMenuRef.current && envMenuRef.current.contains(e.target as Node)) return;
+      setEnvMenuOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEnvMenuOpen(false);
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [envMenuOpen]);
 
   const postWindowAction = (action: 'drag' | 'toggleMaximize') => {
     const win = window as unknown as {
@@ -80,67 +103,143 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
     postWindowAction('toggleMaximize');
   };
 
+  const horizonColor = isProd
+    ? 'var(--danger)'
+    : isStaging
+      ? 'var(--warning)'
+      : activeEnv?.color || 'var(--success)';
+
   return (
-    <header
-      onMouseDown={handleHeaderMouseDown}
-      onDoubleClick={handleHeaderDoubleClick}
-      className={`relative flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none ${
-        isMacNative ? 'macos-titlebar-inset pr-2.5' : 'px-2.5'
-      }`}
-      style={
-        isProd
-          ? { boxShadow: 'inset 0 -1.5px 0 0 var(--danger)' }
-          : undefined
-      }
-    >
-      {/* Left: Sidebar toggle, Brand, Project & Environment Context */}
-      <div className="flex items-center gap-2 min-w-0">
-        <button
-          type="button"
-          onClick={toggleSidebar}
-          title="折叠/展开资源侧边栏"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
-        >
-          <PanelLeft className="h-4 w-4" strokeWidth={1.75} />
-        </button>
+    <div className="shrink-0 select-none">
+      {/* Signature Move: crisp 2px environment safety horizon line */}
+      <div
+        className="h-[2px] w-full transition-colors duration-200"
+        style={{
+          backgroundColor: horizonColor,
+          opacity: isProd ? 1 : isStaging ? 0.85 : 0.55,
+        }}
+      />
 
-        <div className="flex items-center gap-1.5 pr-0.5">
-          <div className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--accent)] text-white shadow-xs">
-            <Layers className="h-3.5 w-3.5" strokeWidth={2.2} />
+      <header
+        onMouseDown={handleHeaderMouseDown}
+        onDoubleClick={handleHeaderDoubleClick}
+        className={`relative flex h-11 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-shell)] ${
+          isMacNative ? 'macos-titlebar-inset pr-3' : 'px-3'
+        }`}
+      >
+        {/* Left: Sidebar toggle, Brand, Custom Environment Switcher & Read-Only Guard */}
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            title="折叠/展开资源侧边栏"
+            aria-label="折叠或展开资源侧边栏"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          >
+            <PanelLeft className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+
+          <div className="flex items-center gap-2 pr-0.5 shrink-0">
+            <div className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--accent)] text-white">
+              <Layers className="h-3.5 w-3.5" strokeWidth={2.1} />
+            </div>
+            <span className="text-[13px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              DevDock
+            </span>
           </div>
-          <span className="font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            DevDock
-          </span>
-        </div>
 
-        {/* Unified Environment + Read-only context pill */}
-        <div className="flex h-7 items-center overflow-hidden rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] divide-x divide-[var(--border-subtle)]">
-          <div className="flex items-center gap-1 px-2 h-full">
-            <span
-              className="h-2 w-2 rounded-full shrink-0"
-              style={{ backgroundColor: activeEnv?.color || '#64748b' }}
-            />
-            <select
-              aria-label="选择环境"
-              value={activeEnvId}
-              onChange={(e) => setActiveEnv(e.target.value)}
-              className="bg-transparent text-xs font-medium text-[var(--text-primary)] outline-none cursor-pointer pr-0.5"
-            >
-              {projectEnvs.map((env) => (
-                <option key={env.id} value={env.id} className="bg-[var(--bg-panel)] text-[var(--text-primary)]">
-                  {env.name}
-                </option>
-              ))}
-            </select>
+          <div className="hidden sm:block h-4 w-px bg-[var(--border-strong)] mx-0.5 shrink-0" />
+
+          {/* Custom Environment Dropdown (replaces native OS <select>) */}
+          <div className="relative" ref={envMenuRef} data-no-drag>
             <button
               type="button"
-              onClick={onOpenEnvManager}
-              title="自定义管理分组"
-              aria-label="管理分组"
-              className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              aria-haspopup="listbox"
+              aria-expanded={envMenuOpen}
+              aria-label="切换工作环境"
+              onClick={() => setEnvMenuOpen((v) => !v)}
+              className="flex h-7 items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
             >
-              <Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span
+                className="h-2 w-2 rounded-full shrink-0"
+                style={{ backgroundColor: activeEnv?.color || 'var(--text-muted)' }}
+              />
+              <span className="max-w-[140px] truncate">{activeEnv?.name || '选择环境'}</span>
+              <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
             </button>
+
+            {envMenuOpen && (
+              <div
+                role="listbox"
+                aria-label="环境列表"
+                className="devdock-glass devdock-pop fixed sm:absolute left-3 sm:left-0 top-12 sm:top-9 z-[70] w-60 rounded-xl border border-[var(--border-strong)] p-1.5 text-xs"
+              >
+                <div className="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
+                  切换工作环境
+                </div>
+                <div className="max-h-64 overflow-y-auto space-y-0.5">
+                  {projectEnvs.map((env) => {
+                    const selected = env.id === activeEnvId;
+                    const envIsProd = env.level === 'prod';
+                    return (
+                      <button
+                        key={env.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => {
+                          setActiveEnv(env.id);
+                          setEnvMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="h-2 w-2 rounded-full shrink-0"
+                            style={{ backgroundColor: env.color }}
+                          />
+                          <span className="truncate">{env.name}</span>
+                        </span>
+                        <span className="flex items-center gap-1.5 shrink-0">
+                          {env.read_only_default ? (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                                envIsProd
+                                  ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                                  : 'bg-[var(--bg-shell)] text-[var(--text-muted)]'
+                              }`}
+                            >
+                              只读
+                            </span>
+                          ) : envIsProd ? (
+                            <span className="rounded bg-[var(--warning-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--warning)]">
+                              可写
+                            </span>
+                          ) : null}
+                          {selected && <Check className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={2} />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="my-1.5 border-t border-[var(--border-subtle)]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEnvMenuOpen(false);
+                    onOpenEnvManager();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                >
+                  <Settings2 className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.75} />
+                  <span>管理环境与分组</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {activeEnv && (
@@ -153,12 +252,12 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
                   ? '只读保护已开启：拦截写操作与高危命令（点击可解除）'
                   : '当前允许写入（点击可开启只读保护锁）'
               }
-              className={`flex h-full items-center gap-1.5 px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+              className={`flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 ${
                 activeEnv.read_only_default
-                  ? 'bg-[var(--danger-soft)] text-[var(--danger)] hover:bg-[var(--danger)]/20'
+                  ? 'border-[var(--danger)]/30 bg-[var(--danger-soft)] text-[var(--danger)] hover:bg-[var(--danger)]/20'
                   : isProd
-                    ? 'bg-[var(--warning-soft)] text-[var(--warning)] hover:bg-[var(--warning)]/20'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                    ? 'border-[var(--warning)]/35 bg-[var(--warning-soft)] text-[var(--warning)] hover:bg-[var(--warning)]/20'
+                    : 'border-[var(--border-subtle)] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
               }`}
             >
               {activeEnv.read_only_default ? (
@@ -175,39 +274,39 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
             </button>
           )}
         </div>
-      </div>
 
-      {/* Center: Command Palette trigger */}
-      <button
-        type="button"
-        onClick={() => setCommandPaletteOpen(true)}
-        className="hidden md:flex h-7 w-72 lg:w-96 items-center justify-between rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)]/90 px-2.5 text-xs text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
-      >
-        <span className="flex items-center gap-2 truncate">
-          <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-          <span className="truncate">搜索连接、小工具、切换环境...</span>
-        </span>
-        <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-muted)]">
-          {formatShortcut('K')}
-        </kbd>
-      </button>
-
-      {/* Right: AI Assistant drawer toggle */}
-      <div className="flex items-center justify-end shrink-0">
+        {/* Center: Command Palette trigger */}
         <button
           type="button"
-          onClick={toggleAIDrawer}
-          title={`打开/收起本机 CLI AI 助手 (${formatShortcut('J')})`}
-          className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
-            aiDrawerOpen
-              ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-          }`}
+          onClick={() => setCommandPaletteOpen(true)}
+          className="hidden md:flex h-7 w-72 lg:w-96 items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 text-xs text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
         >
-          <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.8} />
-          <span>AI 助手</span>
+          <span className="flex items-center gap-2 truncate">
+            <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">搜索连接、工具或切换环境</span>
+          </span>
+          <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-shell)] px-1.5 py-px font-mono-code text-[11px] text-[var(--text-muted)]">
+            {formatShortcut('K')}
+          </kbd>
         </button>
-      </div>
-    </header>
+
+        {/* Right: AI Assistant drawer toggle */}
+        <div className="flex items-center justify-end shrink-0">
+          <button
+            type="button"
+            onClick={toggleAIDrawer}
+            title={`打开/收起本机 CLI AI 助手 (${formatShortcut('J')})`}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+              aiDrawerOpen
+                ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.8} />
+            <span>AI 助手</span>
+          </button>
+        </div>
+      </header>
+    </div>
   );
 };

@@ -292,8 +292,8 @@ export const JumpServerModal: React.FC<JumpServerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
-      <div className="devdock-glass devdock-pop flex max-h-[84vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] shadow-2xl">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
+      <div className="devdock-glass devdock-pop flex max-h-[84vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3 shrink-0">
           <div className="flex items-center gap-2">
@@ -553,11 +553,11 @@ export const JumpServerModal: React.FC<JumpServerModalProps> = ({
                                   <span className="font-medium text-[var(--text-primary)] truncate">
                                     {asset.name}
                                   </span>
-                                  <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-mono-code text-[10px] uppercase text-[var(--text-muted)]">
+                                  <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-mono-code text-[11px] uppercase text-[var(--text-muted)]">
                                     {asset.devdock_type}
                                   </span>
                                 </div>
-                                <div className="font-mono-code text-[10.5px] text-[var(--text-muted)] truncate">
+                                <div className="font-mono-code text-[11px] text-[var(--text-muted)] truncate">
                                   {asset.address}
                                   {asset.port ? `:${asset.port}` : ''}
                                   {asset.db_name ? ` · ${asset.db_name}` : ''}

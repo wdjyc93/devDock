@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Download,
   Loader2,
-  Lock,
   RefreshCw,
   Shield,
   Terminal,
@@ -135,46 +134,38 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
   return (
     <>
-      <footer className="flex h-6 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 text-[11px] text-[var(--text-muted)] select-none">
-        <div className="flex items-center gap-3 min-w-0">
-          {activeEnv && (
-            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: activeEnv.color }}
-              />
-              <span>{activeEnv.name}</span>
-            </span>
-          )}
-          {activeEnv?.read_only_default && (
-            <span className="inline-flex items-center gap-1 text-[var(--danger)]">
-              <Lock className="h-3 w-3" strokeWidth={2} />
-              只读护栏生效中
-            </span>
-          )}
-          <span className="inline-flex items-center gap-1">
-            <Shield className="h-3 w-3" strokeWidth={1.75} />
-            活跃 SSH 隧道：
-            <span className="tabular-nums text-[var(--text-secondary)]">
+      <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-shell)] px-3 text-[11px] text-[var(--text-muted)] select-none">
+        <div className="flex items-center gap-4 min-w-0">
+          <span className="inline-flex items-center gap-1.5">
+            <Shield className="h-3 w-3 text-[var(--text-muted)]" strokeWidth={1.75} />
+            <span>活跃 SSH 隧道</span>
+            <span className="tabular-nums font-medium text-[var(--text-secondary)]">
               {activeTunnels.length}
             </span>
           </span>
+          {activeEnv?.level === 'prod' && !activeEnv.read_only_default && (
+            <span className="inline-flex items-center gap-1 text-[var(--warning)] font-medium">
+              生产环境当前可写
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-3.5 shrink-0">
           <span
             title={dataDir ? `Vault 数据目录：${dataDir}` : undefined}
-            className="hidden sm:inline-flex items-center gap-1 text-[var(--text-muted)]"
+            className="hidden sm:inline-flex items-center gap-1.5 text-[var(--text-muted)]"
           >
             <Terminal className="h-3 w-3" strokeWidth={1.75} />
-            {formatShortcut('K')} 命令面板 · {formatShortcut('Enter')} 执行 · {formatShortcut('J')} AI 助手
+            <span>{formatShortcut('K')} 命令面板</span>
+            <span className="opacity-40">|</span>
+            <span>{formatShortcut('J')} AI 助手</span>
           </span>
 
           {updateInfo?.has_update ? (
             <button
               type="button"
               onClick={() => setModalOpen(true)}
-              className="inline-flex items-center gap-1 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono-code text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/25 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-soft)] px-2 py-0.5 font-mono-code text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/25 transition-colors cursor-pointer"
               title="点击查看更新详情并自动更新"
             >
               {isUpdating ? (
@@ -186,21 +177,21 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                 ? `正在更新 ${updateStatus.percent}%`
                 : isUpdating
                   ? '正在重启...'
-                  : `发现新版本 v${updateInfo.latest_version}`}
+                  : `新版本 v${updateInfo.latest_version}`}
             </button>
           ) : (
             <button
               type="button"
               disabled={checking}
               onClick={handleManualCheck}
-              className="inline-flex items-center gap-1 font-mono-code text-[10px] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center gap-1 font-mono-code text-[11px] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-60"
               title={
                 dataDir
                   ? `点击检查 GitHub Releases 更新\n数据目录：${dataDir}`
                   : '点击检查 GitHub Releases 更新'
               }
             >
-              {checking && <RefreshCw className="h-2.5 w-2.5 animate-spin" />}
+              {checking && <RefreshCw className="h-3 w-3 animate-spin" />}
               <span>{displayVersion}</span>
             </button>
           )}
@@ -209,8 +200,8 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
       {/* Update Dialog */}
       {modalOpen && updateInfo && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
-          <div className="devdock-glass devdock-pop w-full max-w-md overflow-hidden rounded-xl border border-[var(--border-strong)] shadow-2xl">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
+          <div className="devdock-glass devdock-pop w-full max-w-md overflow-hidden rounded-xl border border-[var(--border-strong)]">
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
               <div className="flex items-center gap-2">
                 {updateInfo.has_update ? (

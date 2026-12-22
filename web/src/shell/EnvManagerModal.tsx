@@ -160,7 +160,7 @@ export const EnvManagerModal: React.FC<EnvManagerModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div
-        className="w-full max-w-lg overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl"
+        className="devdock-glass devdock-pop w-full max-w-lg overflow-hidden rounded-xl border border-[var(--border-strong)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
@@ -200,11 +200,11 @@ export const EnvManagerModal: React.FC<EnvManagerModalProps> = ({
                     <span className="font-medium text-[var(--text-primary)] truncate">
                       {env.name}
                     </span>
-                    <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-mono-code text-[10px] uppercase text-[var(--text-muted)]">
+                    <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-mono-code text-[11px] uppercase text-[var(--text-muted)]">
                       {env.level}
                     </span>
                     {env.read_only_default && (
-                      <span className="inline-flex items-center gap-0.5 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10px] text-[var(--danger)]">
+                      <span className="inline-flex items-center gap-0.5 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[11px] text-[var(--danger)]">
                         <Lock className="h-2.5 w-2.5" />
                         只读
                       </span>
@@ -323,7 +323,7 @@ export const EnvManagerModal: React.FC<EnvManagerModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setVarRows((prev) => [...prev, { key: 'base_url', value: 'http://127.0.0.1:8080' }])}
-                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       + base_url
                     </button>
@@ -332,7 +332,7 @@ export const EnvManagerModal: React.FC<EnvManagerModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setVarRows((prev) => [...prev, { key: 'token', value: '' }])}
-                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       + token
                     </button>
@@ -340,7 +340,7 @@ export const EnvManagerModal: React.FC<EnvManagerModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setVarRows((prev) => [...prev, { key: '', value: '' }])}
-                    className="inline-flex items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[10px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                    className="inline-flex items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
                   >
                     <Plus className="h-2.5 w-2.5" />
                     添加变量

@@ -231,7 +231,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
         autoComplete="off"
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl"
+        className="devdock-glass devdock-pop w-full max-w-lg overflow-hidden rounded-xl border border-[var(--border-strong)]"
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
           <h2 className="text-sm font-semibold">
@@ -293,12 +293,12 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
           <div className="grid grid-cols-4 gap-1.5">
             {(
               [
-                ['mysql', 'MySQL'],
-                ['redis', 'Redis'],
-                ['es', 'ES / OpenSearch'],
-                ['ssh', 'SSH 服务器'],
+                ['mysql', 'MySQL', 'border-[var(--ds-mysql)]/50 bg-[var(--ds-mysql-soft)] text-[var(--ds-mysql)]'],
+                ['redis', 'Redis', 'border-[var(--ds-redis)]/50 bg-[var(--ds-redis-soft)] text-[var(--ds-redis)]'],
+                ['es', 'ES / OpenSearch', 'border-[var(--ds-es)]/50 bg-[var(--ds-es-soft)] text-[var(--ds-es)]'],
+                ['ssh', 'SSH 服务器', 'border-[var(--ds-ssh)]/50 bg-[var(--ds-ssh-soft)] text-[var(--ds-ssh)]'],
               ] as const
-            ).map(([k, label]) => (
+            ).map(([k, label, activeStyle]) => (
               <button
                 key={k}
                 type="button"
@@ -308,9 +308,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   if ((k === 'mysql' || k === 'ssh') && username === '') setUsername('root');
                   if ((k === 'redis' || k === 'es') && username === 'root') setUsername('');
                 }}
-                className={`h-8 rounded-md border text-xs font-medium transition-colors ${
+                className={`h-8 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
                   type === k
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    ? activeStyle
                     : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
@@ -338,7 +338,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-xs outline-none focus:border-[var(--accent)]"
               >
                 {environments.map((env) => (
-                  <option key={env.id} value={env.id}>
+                  <option
+                    key={env.id}
+                    value={env.id}
+                    className="bg-[var(--bg-panel)] text-[var(--text-primary)]"
+                  >
                     {env.name} ({env.level.toUpperCase()})
                   </option>
                 ))}

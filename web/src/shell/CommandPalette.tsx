@@ -256,35 +256,35 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const renderIcon = (kind: CommandItem['icon']) => {
     switch (kind) {
       case 'sql':
-        return <Database className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />;
+        return <Database className="h-4 w-4 text-[var(--ds-mysql)]" strokeWidth={1.8} />;
       case 'redis':
-        return <Zap className="h-4 w-4 text-[var(--danger)]" strokeWidth={1.75} />;
+        return <Zap className="h-4 w-4 text-[var(--ds-redis)]" strokeWidth={1.8} />;
       case 'es':
-        return <SearchCode className="h-4 w-4 text-[var(--warning)]" strokeWidth={1.75} />;
+        return <SearchCode className="h-4 w-4 text-[var(--ds-es)]" strokeWidth={1.8} />;
       case 'ssh':
-        return <Terminal className="h-4 w-4 text-[var(--success)]" strokeWidth={1.75} />;
+        return <Terminal className="h-4 w-4 text-[var(--ds-ssh)]" strokeWidth={1.8} />;
       case 'http':
-        return <Globe className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />;
+        return <Globe className="h-4 w-4 text-[var(--ds-http)]" strokeWidth={1.8} />;
       case 'editor':
-        return <FileEdit className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />;
+        return <FileEdit className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.8} />;
       case 'tool':
-        return <Wrench className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.75} />;
+        return <Wrench className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.8} />;
       case 'env':
-        return <Lock className="h-4 w-4 text-[var(--warning)]" strokeWidth={1.75} />;
+        return <Lock className="h-4 w-4 text-[var(--warning)]" strokeWidth={1.8} />;
       case 'ai':
-        return <Sparkles className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />;
+        return <Sparkles className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.8} />;
       default:
-        return <Plus className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.75} />;
+        return <Plus className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.8} />;
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 backdrop-blur-[2px] pt-[12vh] px-4"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[12vh] px-4"
       onClick={() => setCommandPaletteOpen(false)}
     >
       <div
-        className="devdock-glass devdock-pop w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--border-strong)] shadow-2xl"
+        className="devdock-glass devdock-pop w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--border-strong)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
@@ -350,11 +350,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0 pl-2">
                   {item.badge && (
-                    <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                    <span className="rounded bg-[var(--bg-shell)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
                       {item.badge}
                     </span>
                   )}
-                  <span className="text-[10px] text-[var(--text-muted)]">{item.group}</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">{item.group}</span>
                 </div>
               </button>
             ))

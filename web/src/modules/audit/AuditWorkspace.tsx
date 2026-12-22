@@ -71,7 +71,7 @@ export const AuditWorkspace: React.FC = () => {
                     <td className="px-3 py-2 uppercase text-[var(--text-secondary)]">{l.module}</td>
                     <td className="px-3 py-2">
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase ${
                           l.status === 'ok'
                             ? 'bg-[var(--success-soft)] text-[var(--success)]'
                             : l.status === 'blocked'

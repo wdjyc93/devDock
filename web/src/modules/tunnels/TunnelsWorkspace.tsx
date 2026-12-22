@@ -127,11 +127,11 @@ export const TunnelsWorkspace: React.FC<TunnelsWorkspaceProps> = ({
                           <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
                             {t.name}
                           </span>
-                          <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-muted)]">
+                          <span className="rounded bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--text-muted)]">
                             {t.auth_type === 'key' ? 'SSH Key' : '密码'}
                           </span>
                           {active && (
-                            <span className="rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] text-[var(--success)]">
+                            <span className="rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[11px] text-[var(--success)]">
                               活跃 · 复用 {active.ref_count} 次
                             </span>
                           )}

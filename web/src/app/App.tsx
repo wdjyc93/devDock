@@ -234,27 +234,27 @@ export const App: React.FC = () => {
   const renderTabIcon = (kind: WorkspaceTab['kind']) => {
     switch (kind) {
       case 'sql':
-        return <Database className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />;
+        return <Database className="h-3.5 w-3.5 text-[var(--ds-mysql)] shrink-0" strokeWidth={1.85} />;
       case 'redis':
-        return <Zap className="h-3.5 w-3.5 text-[var(--danger)] shrink-0" />;
+        return <Zap className="h-3.5 w-3.5 text-[var(--ds-redis)] shrink-0" strokeWidth={1.85} />;
       case 'es':
-        return <SearchCode className="h-3.5 w-3.5 text-[var(--warning)] shrink-0" />;
+        return <SearchCode className="h-3.5 w-3.5 text-[var(--ds-es)] shrink-0" strokeWidth={1.85} />;
       case 'ssh':
-        return <Terminal className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />;
+        return <Terminal className="h-3.5 w-3.5 text-[var(--ds-ssh)] shrink-0" strokeWidth={1.85} />;
       case 'http':
-        return <Globe className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />;
+        return <Globe className="h-3.5 w-3.5 text-[var(--ds-http)] shrink-0" strokeWidth={1.85} />;
       case 'editor':
-        return <FileEdit className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />;
+        return <FileEdit className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" strokeWidth={1.85} />;
       case 'devtools':
-        return <Wrench className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />;
+        return <Wrench className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.85} />;
       case 'tunnels':
-        return <Shield className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />;
+        return <Shield className="h-3.5 w-3.5 text-[var(--success)] shrink-0" strokeWidth={1.85} />;
       case 'audit':
-        return <History className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />;
+        return <History className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.85} />;
       case 'roadmap':
-        return <Compass className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />;
+        return <Compass className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.85} />;
       default:
-        return <LayoutGrid className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />;
+        return <LayoutGrid className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.85} />;
     }
   };
 
@@ -412,12 +412,12 @@ export const App: React.FC = () => {
 
         {/* Main multi-tab + split-pane workspace */}
         <main className="flex flex-1 min-w-0 flex-col overflow-hidden">
-          {/* Integrated IDE Tab strip */}
+          {/* Integrated clean Tab strip */}
           <div
             onContextMenu={(e) => e.preventDefault()}
-            className="flex h-9 shrink-0 items-end justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2 pt-1 select-none"
+            className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2 select-none"
           >
-            <div className="flex flex-1 items-end gap-0.5 overflow-x-auto no-scrollbar">
+            <div className="flex flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
               {tabs.map((tab) => {
                 const isMain = tab.id === activeTab.id;
                 const canCloseThisTab = tabs.length > 1 || tab.id !== 'tab-hub';
@@ -432,7 +432,7 @@ export const App: React.FC = () => {
                 return (
                   <div
                     key={tab.id}
-                    title={tabEnv ? `${tab.title} · 所属环境：${tabEnv.name}` : tab.title}
+                    title={tabEnv ? `${tab.title} (${tabEnv.name})` : tab.title}
                     onClick={() => setActiveTab(tab.id)}
                     onAuxClick={(e) => {
                       if (e.button === 1 && canCloseThisTab) {
@@ -449,53 +449,40 @@ export const App: React.FC = () => {
                       const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuHeight - 8));
                       setTabContextMenu({ tabId: tab.id, x, y });
                     }}
-                    style={
+                    className={`group relative flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs cursor-pointer transition-colors ${
                       isMain
-                        ? {
-                            boxShadow: isProdTab
-                              ? 'inset 0 2px 0 0 var(--danger)'
-                              : 'inset 0 2px 0 0 var(--accent)',
-                          }
-                        : undefined
-                    }
-                    className={`group relative flex max-w-56 shrink-0 items-center gap-1.5 px-2.5 text-xs cursor-pointer transition-colors ${
-                      isMain
-                        ? 'h-8 rounded-t-md border-t border-x border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium -mb-px pb-px z-10'
-                        : 'h-7 mb-0.5 rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)]/80 hover:text-[var(--text-primary)]'
+                        ? isProdTab
+                          ? 'border-[var(--danger)]/35 bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium'
+                          : 'border-[var(--border-strong)] bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium'
+                        : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {renderTabIcon(tab.kind)}
-                    {tabEnv && (
+                    {isCrossEnvTab && tabEnv && (
                       <span
-                        className="h-2 w-2 shrink-0 rounded-full"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
                         style={{ backgroundColor: tabEnv.color }}
-                        title={`环境：${tabEnv.name}`}
+                        title={`跨环境连接：${tabEnv.name}`}
                       />
                     )}
                     <span className="truncate">{tab.title}</span>
-                    {isProdTab ? (
-                      <span className="shrink-0 rounded bg-[var(--danger-soft)] px-1 py-0.5 text-[9px] font-medium text-[var(--danger)]">
+                    {isProdTab && (
+                      <span className="shrink-0 rounded bg-[var(--danger-soft)] px-1.5 py-px text-[11px] font-medium text-[var(--danger)] leading-tight">
                         生产
                       </span>
-                    ) : (
-                      isCrossEnvTab &&
-                      tabEnv && (
-                        <span className="shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-1 py-0.5 text-[9px] text-[var(--text-muted)] max-w-14 truncate">
-                          {tabEnv.name.split(/\s+/)[0]}
-                        </span>
-                      )
                     )}
                     {canCloseThisTab && (
                       <button
                         type="button"
+                        aria-label={`关闭标签页 ${tab.title}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           closeTab(tab.id);
                         }}
-                        className={`ml-0.5 rounded p-0.5 hover:bg-[var(--bg-hover)] transition-opacity ${
+                        className={`ml-0.5 rounded p-0.5 hover:bg-[var(--bg-hover)] transition-opacity cursor-pointer ${
                           isMain
                             ? 'opacity-65 hover:opacity-100'
-                            : 'opacity-0 group-hover:opacity-70 hover:!opacity-100'
+                            : 'opacity-0 group-hover:opacity-75 group-focus-within:opacity-75 hover:!opacity-100'
                         }`}
                       >
                         <X className="h-3 w-3" />
@@ -588,7 +575,7 @@ export const App: React.FC = () => {
               ref={tabMenuRef}
               onContextMenu={(e) => e.preventDefault()}
               style={{ left: tabContextMenu.x, top: tabContextMenu.y }}
-              className="devdock-glass devdock-pop fixed z-[70] w-40 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs shadow-2xl select-none"
+              className="devdock-glass devdock-pop fixed z-[70] w-40 overflow-hidden rounded-xl border border-[var(--border-strong)] p-1 text-xs select-none"
             >
               <button
                 type="button"
