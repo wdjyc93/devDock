@@ -71,6 +71,7 @@ type StreamRequest struct {
 	ConnectionID      string            `json:"connection_id,omitempty"`
 	Scope             string            `json:"scope,omitempty"`         // current | connection
 	ActiveTarget      string            `json:"active_target,omitempty"` // activeDB or activeIndex
+	CanEditDoc        bool              `json:"can_edit_doc,omitempty"`
 	History           []ChatMessage     `json:"history,omitempty"`
 	CanQueryReadOnly  bool              `json:"-"` // Server-populated only; never trust client input
 	FinalSummaryOnly  bool              `json:"-"` // Server-populated on final synthesis round after max query rounds
@@ -455,10 +456,26 @@ func (s *Service) DetectProviders(ctx context.Context, customPaths map[string]st
 func BuildPrompt(req StreamRequest) string {
 	var b strings.Builder
 
-	b.WriteString("你是 DevDock（本地多数据源开发工作台）内置只读技术助手。请严格遵循：\n")
-	b.WriteString("1. 仅根据下面给出的数据库 Schema / ES Mapping / 日志报错等上下文作答，不要编造不存在的字段或索引。\n")
+	if req.CanEditDoc {
+		b.WriteString("你是 DevDock（本地多数据源开发工作台）内置技术助手。请严格遵循：\n")
+		b.WriteString("1. 结合下面给出的当前编辑器文档标题、格式与内容上下文作答，不要编造不存在的业务数据或接口。\n")
+	} else {
+		b.WriteString("你是 DevDock（本地多数据源开发工作台）内置只读技术助手。请严格遵循：\n")
+		b.WriteString("1. 仅根据下面给出的数据库 Schema / ES Mapping / 日志报错等上下文作答，不要编造不存在的字段或索引。\n")
+	}
 	if req.FinalSummaryOnly {
 		b.WriteString("2. 不要调用本地文件编辑、终端命令执行或浏览工具；本轮已关闭自动查询，严禁再输出任何 ```devdock_query 代码块。请立刻基于下面已查到的 `DevDock 只读查询实查结果`，直接输出最终结论与完整可执行的 SQL / ES DSL（如有个别未确认细节请顺带标注说明，但必须给出完整可用的最终答复）。\n")
+	} else if req.CanEditDoc {
+		b.WriteString("2. 不要调用本地文件系统编辑、终端命令执行或浏览工具；但当用户要求你在当前工作区文档中写入、追加、改写、补充、整理或修改内容时（例如“放在文档里”“写入文档”“帮我改一下”），请直接在回复中输出如下专用代码块，DevDock 会自动把内容写入工作区文档（禁止声称自己处于只读模式或无法修改工作区文档）：\n")
+		b.WriteString("   ````devdock_doc_edit\n")
+		b.WriteString("   {\"mode\":\"replace\",\"content\":\"写入文档后的完整内容（换行使用 \\n 转义）\"}\n")
+		b.WriteString("   ````\n")
+		b.WriteString("   - `mode` 取值：`\"replace\"` 表示替换当前文档内容（适合改写/整理/空文档直接写入），`\"append\"` 表示追加到当前文档末尾。\n")
+		b.WriteString("   - 若 `content` 中需要包含 Markdown 代码块，请确保外层使用四个反引号 ````devdock_doc_edit 并将内容以合法 JSON 字符串写入 `content`。\n")
+		b.WriteString("   - 输出该代码块后，再用 1~2 句话简要说明已修改或写入的内容。\n")
+		if len(req.ImagePaths) > 0 && req.Provider != ProviderCodex && req.Provider != ProviderOllama {
+			b.WriteString("   - 若需要查看下方用户附加的图片文件，允许使用只读文件查看工具读取图片。\n")
+		}
 	} else if req.CanQueryReadOnly {
 		b.WriteString("2. 不要调用本地文件编辑、终端命令执行或浏览工具；但你可以且应当在需要核实真实表名/字段/关联关系/样例数据时，通过 DevDock 后端代理执行【严格只读】数据库/ES查询（写入/DDL 会被平台强制拦截，且不会暴露任何连接凭据）。\n")
 		switch req.QueryEngine {

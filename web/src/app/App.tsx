@@ -522,7 +522,6 @@ export const App: React.FC = () => {
 
       <StatusBar
         activeEnv={activeEnv}
-        activeTunnels={data.active_tunnels}
         dataDir={data.data_dir}
         version={data.version}
       />

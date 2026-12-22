@@ -16,6 +16,13 @@ type DevDockQuerySpec struct {
 	Raw      string `json:"-"`
 }
 
+// DevDockDocEditSpec represents one workspace document edit requested by the AI via a devdock_doc_edit block.
+type DevDockDocEditSpec struct {
+	Mode    string `json:"mode"` // replace | append
+	Content string `json:"content"`
+	Raw     string `json:"-"`
+}
+
 var devdockFenceRe = regexp.MustCompile("(?is)```\\s*devdock_query\\s*\\r?\\n([\\s\\S]*?)```")
 
 // ExtractDevDockQueries parses all completed ```devdock_query ... ``` blocks from model output.
@@ -39,6 +46,55 @@ func ExtractDevDockQueries(markdown string) []DevDockQuerySpec {
 		}
 	}
 	return out
+}
+
+var docEditModeRe = regexp.MustCompile(`(?i)"mode"\s*:\s*"(append|replace)"`)
+var docEditContentRe = regexp.MustCompile(`(?s)"content"\s*:\s*"([\s\S]*)"\s*,?\s*\}?\s*$`)
+
+// ParseDevDockDocEditBody parses the inner body of a devdock_doc_edit block.
+func ParseDevDockDocEditBody(raw string) (DevDockDocEditSpec, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return DevDockDocEditSpec{}, false
+	}
+	spec := DevDockDocEditSpec{Mode: "replace", Raw: raw}
+	if strings.HasPrefix(trimmed, "{") {
+		var payload struct {
+			Mode    string `json:"mode"`
+			Content string `json:"content"`
+			Text    string `json:"text"`
+		}
+		if json.Unmarshal([]byte(trimmed), &payload) == nil {
+			mode := strings.ToLower(strings.TrimSpace(payload.Mode))
+			if mode == "append" || mode == "replace" {
+				spec.Mode = mode
+			}
+			content := payload.Content
+			if content == "" {
+				content = payload.Text
+			}
+			if strings.TrimSpace(content) != "" {
+				spec.Content = content
+				return spec, true
+			}
+			return DevDockDocEditSpec{}, false
+		}
+		// Fallback when model wrote raw unescaped newlines inside JSON "content"
+		if m := docEditModeRe.FindStringSubmatch(trimmed); len(m) >= 2 {
+			spec.Mode = strings.ToLower(m[1])
+		}
+		if cm := docEditContentRe.FindStringSubmatch(trimmed); len(cm) >= 2 {
+			extracted := strings.ReplaceAll(cm[1], `\"`, `"`)
+			extracted = strings.ReplaceAll(extracted, `\n`, "\n")
+			if strings.TrimSpace(extracted) != "" {
+				spec.Content = extracted
+				return spec, true
+			}
+		}
+	}
+	// Fallback: treat raw body as content when model emitted plain markdown/text.
+	spec.Content = raw
+	return spec, strings.TrimSpace(spec.Content) != ""
 }
 
 func parseDevDockQueryBody(raw string) DevDockQuerySpec {
@@ -113,30 +169,58 @@ func parseDevDockQueryBody(raw string) DevDockQuerySpec {
 	return spec
 }
 
-// DevDockQueryStreamFilter incrementally filters ```devdock_query ... ``` blocks out of streamed prose.
-type DevDockQueryStreamFilter struct {
+// DevDockToolStreamFilter incrementally filters ```devdock_query / ```devdock_doc_edit blocks out of streamed prose.
+type DevDockToolStreamFilter struct {
 	lineBuf      string
-	inQueryFence bool
+	activeFence  string
+	fenceLen     int
 	pendingBlock strings.Builder
-	onStartBlock func()
+	targets      map[string]bool
+	onStartBlock func(kind string)
+	onEndBlock   func(kind, body string)
 }
+
+// DevDockQueryStreamFilter aliases DevDockToolStreamFilter for backwards compatibility.
+type DevDockQueryStreamFilter = DevDockToolStreamFilter
 
 // NewDevDockQueryStreamFilter builds a stream filter that swallows devdock_query fences.
 func NewDevDockQueryStreamFilter(onStartBlock func()) *DevDockQueryStreamFilter {
-	return &DevDockQueryStreamFilter{onStartBlock: onStartBlock}
+	return NewDevDockToolStreamFilter([]string{"devdock_query"}, func(string) {
+		if onStartBlock != nil {
+			onStartBlock()
+		}
+	}, nil)
+}
+
+// NewDevDockToolStreamFilter builds a stream filter that swallows specified devdock tool fences.
+func NewDevDockToolStreamFilter(
+	fences []string,
+	onStartBlock func(kind string),
+	onEndBlock func(kind, body string),
+) *DevDockToolStreamFilter {
+	targets := make(map[string]bool, len(fences))
+	for _, f := range fences {
+		name := strings.ToLower(strings.TrimSpace(f))
+		if name != "" {
+			targets[name] = true
+		}
+	}
+	return &DevDockToolStreamFilter{
+		targets:      targets,
+		onStartBlock: onStartBlock,
+		onEndBlock:   onEndBlock,
+	}
 }
 
 // Write consumes a delta chunk and returns text safe to emit immediately to the UI.
-func (f *DevDockQueryStreamFilter) Write(chunk string) string {
+func (f *DevDockToolStreamFilter) Write(chunk string) string {
 	var out strings.Builder
 	f.lineBuf += chunk
 
 	for {
 		idx := strings.IndexByte(f.lineBuf, '\n')
 		if idx == -1 {
-			// Still accumulating partial line: flush immediately only if outside query fence
-			// and it clearly cannot turn into a opening ```devdock_query fence.
-			if !f.inQueryFence && !couldBecomeQueryFenceStart(f.lineBuf) {
+			if f.activeFence == "" && !couldBecomeToolFenceStart(f.lineBuf, f.targets) {
 				out.WriteString(f.lineBuf)
 				f.lineBuf = ""
 			}
@@ -147,21 +231,29 @@ func (f *DevDockQueryStreamFilter) Write(chunk string) string {
 		f.lineBuf = f.lineBuf[idx+1:]
 		trimmed := strings.TrimSpace(lineWithNL)
 
-		if f.inQueryFence {
-			if strings.HasPrefix(trimmed, "```") && strings.Trim(trimmed, "`") == "" {
-				f.inQueryFence = false
+		if f.activeFence != "" {
+			tickCount := countLeadingBackticks(trimmed)
+			if tickCount >= f.fenceLen && strings.Trim(trimmed, "`") == "" {
+				kind := f.activeFence
+				body := f.pendingBlock.String()
+				f.activeFence = ""
+				f.fenceLen = 0
 				f.pendingBlock.Reset()
+				if f.onEndBlock != nil {
+					f.onEndBlock(kind, body)
+				}
 			} else {
 				f.pendingBlock.WriteString(lineWithNL)
 			}
 			continue
 		}
 
-		if isQueryFenceStartLine(trimmed) {
-			f.inQueryFence = true
+		if kind, tickCount, ok := matchToolFenceStart(trimmed, f.targets); ok {
+			f.activeFence = kind
+			f.fenceLen = tickCount
 			f.pendingBlock.Reset()
 			if f.onStartBlock != nil {
-				f.onStartBlock()
+				f.onStartBlock(kind)
 			}
 			continue
 		}
@@ -173,10 +265,10 @@ func (f *DevDockQueryStreamFilter) Write(chunk string) string {
 }
 
 // Flush drains any remaining buffered text when a stream finishes.
-func (f *DevDockQueryStreamFilter) Flush() string {
-	if f.inQueryFence {
-		// Unclosed devdock_query fence at EOF: hide incomplete tool fence cleanly.
-		f.inQueryFence = false
+func (f *DevDockToolStreamFilter) Flush() string {
+	if f.activeFence != "" {
+		f.activeFence = ""
+		f.fenceLen = 0
 		f.pendingBlock.Reset()
 		f.lineBuf = ""
 		return ""
@@ -186,30 +278,57 @@ func (f *DevDockQueryStreamFilter) Flush() string {
 	return rem
 }
 
-func isQueryFenceStartLine(trimmed string) bool {
-	if !strings.HasPrefix(trimmed, "```") {
-		return false
+func countLeadingBackticks(s string) int {
+	n := 0
+	for n < len(s) && s[n] == '`' {
+		n++
 	}
-	lang := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(trimmed, "```")))
-	return lang == "devdock_query" || strings.HasPrefix(lang, "devdock_query ")
+	return n
 }
 
-func couldBecomeQueryFenceStart(partial string) bool {
+func matchToolFenceStart(trimmed string, targets map[string]bool) (string, int, bool) {
+	tickCount := countLeadingBackticks(trimmed)
+	if tickCount < 3 {
+		return "", 0, false
+	}
+	rest := strings.ToLower(strings.TrimSpace(trimmed[tickCount:]))
+	if rest == "" {
+		return "", 0, false
+	}
+	lang := rest
+	if sp := strings.IndexAny(rest, " \t"); sp >= 0 {
+		lang = rest[:sp]
+	}
+	if targets[lang] {
+		return lang, tickCount, true
+	}
+	return "", 0, false
+}
+
+func couldBecomeToolFenceStart(partial string, targets map[string]bool) bool {
 	if partial == "" {
 		return false
 	}
 	trimmed := strings.TrimLeft(partial, " \t\r")
 	if trimmed == "" {
-		// Wait briefly on leading spaces at start of line
 		return len(partial) <= 4
 	}
 	if !strings.HasPrefix(trimmed, "`") {
 		return false
 	}
-	const target = "```devdock_query"
-	lower := strings.ToLower(trimmed)
-	if len(lower) <= len(target) {
-		return strings.HasPrefix(target, lower)
+	tickCount := countLeadingBackticks(trimmed)
+	rest := strings.ToLower(strings.TrimLeft(trimmed[tickCount:], " \t"))
+	if rest == "" {
+		// Wait until backtick run + language name begins
+		return tickCount <= 6
 	}
-	return isQueryFenceStartLine(lower)
+	for name := range targets {
+		if len(rest) <= len(name) && strings.HasPrefix(name, rest) {
+			return true
+		}
+		if strings.HasPrefix(rest, name+" ") || strings.HasPrefix(rest, name+"\t") || rest == name {
+			return tickCount >= 3
+		}
+	}
+	return false
 }

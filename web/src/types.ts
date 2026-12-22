@@ -470,6 +470,7 @@ export interface AIContextPayload {
   applyLabel?: string;
   connectionId?: string;
   activeTarget?: string;
+  bucketKey?: string;
 }
 
 export interface AISchemaMemorySummary {

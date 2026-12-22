@@ -89,3 +89,55 @@ func TestBuildPromptReadOnlyQueryInstructions(t *testing.T) {
 		t.Fatalf("expected final synthesis instruction in FinalSummaryOnly prompt, got:\n%s", finalPrompt)
 	}
 }
+
+func TestDevDockDocEditStreamFilterAndParser(t *testing.T) {
+	var edits []DevDockDocEditSpec
+	filter := NewDevDockToolStreamFilter(
+		[]string{"devdock_query", "devdock_doc_edit"},
+		nil,
+		func(kind, body string) {
+			if kind == "devdock_doc_edit" {
+				if spec, ok := ParseDevDockDocEditBody(body); ok {
+					edits = append(edits, spec)
+				}
+			}
+		},
+	)
+
+	chunks := []string{
+		"已经帮你整理好并写入文档：\n",
+		"````devdock_doc_edit\n",
+		"{\"mode\":\"replace\",\"content\":\"# 标题\\n```mermaid\\nflowchart LR\\nA-->B\\n```\"}\n",
+		"````\n",
+		"如需调整告诉我。",
+	}
+
+	var visible strings.Builder
+	for _, c := range chunks {
+		visible.WriteString(filter.Write(c))
+	}
+	visible.WriteString(filter.Flush())
+
+	if len(edits) != 1 {
+		t.Fatalf("expected 1 doc edit, got %d", len(edits))
+	}
+	if edits[0].Mode != "replace" || !strings.Contains(edits[0].Content, "```mermaid") {
+		t.Fatalf("unexpected doc edit parsed: %+v", edits[0])
+	}
+	out := visible.String()
+	if strings.Contains(out, "devdock_doc_edit") || strings.Contains(out, "flowchart") {
+		t.Fatalf("expected doc edit block stripped from visible prose, got:\n%s", out)
+	}
+	if !strings.Contains(out, "已经帮你整理好并写入文档：") || !strings.Contains(out, "如需调整告诉我。") {
+		t.Fatalf("expected prose intact, got:\n%s", out)
+	}
+
+	p := BuildPrompt(StreamRequest{
+		CanEditDoc: true,
+		Prompt:     "把这段写进文档",
+		Context:    "文档标题: 草稿.md",
+	})
+	if !strings.Contains(p, "devdock_doc_edit") || strings.Contains(p, "内置只读技术助手") {
+		t.Fatalf("expected doc edit instructions in BuildPrompt when CanEditDoc=true, got:\n%s", p)
+	}
+}

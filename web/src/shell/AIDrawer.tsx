@@ -10,14 +10,18 @@ import {
   ChevronRight,
   Copy,
   CornerDownLeft,
+  FilePenLine,
   ImagePlus,
+  Pin,
+  PinOff,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
-import type { AIChatMessage, AIImageAttachment, AIProviderId, AISchemaMemorySummary } from '@/types';
+import type { AIChatMessage, AIContextPayload, AIImageAttachment, AIProviderId, AISchemaMemorySummary } from '@/types';
 import { api } from '@/lib/api';
 import { formatShortcut } from '@/lib/platform';
 import {
@@ -26,13 +30,21 @@ import {
   type AIStreamMeta,
   type AIToolEvent,
 } from '@/lib/aiStream';
-import { useWorkspaceStore } from '@/stores/workspace';
+import { useWorkspaceStore, type AIApplyHandler } from '@/stores/workspace';
 
 interface ChatTurnImage {
   name?: string;
   mime_type: string;
   previewUrl: string;
   thumbUrl?: string;
+}
+
+interface ChatTurnDocEdit {
+  id: string;
+  mode: 'replace' | 'append';
+  docTitle: string;
+  charCount: number;
+  undone?: boolean;
 }
 
 interface ChatTurn {
@@ -43,6 +55,7 @@ interface ChatTurn {
   contextLabel?: string;
   meta?: AIStreamMeta;
   toolEvents?: AIToolEvent[];
+  docEdits?: ChatTurnDocEdit[];
   startedAt?: number;
   thinkingMs?: number;
   interrupted?: boolean;
@@ -328,8 +341,33 @@ export const AIDrawer: React.FC = () => {
 
   const [includeContext, setIncludeContext] = useState(true);
   const [scope, setScope] = useState<'connection' | 'current'>(readSavedScope);
+  const [pinnedSnapshot, setPinnedSnapshot] = useState<{
+    context: AIContextPayload;
+    applyHandler: AIApplyHandler | null;
+  } | null>(null);
 
-  const historyBucketKey = aiContext?.connectionId || aiContext?.source || 'global';
+  const getContextBucketKey = (ctx?: AIContextPayload | null) =>
+    ctx?.bucketKey || ctx?.connectionId || ctx?.source || 'global';
+
+  const isContextLocked = Boolean(pinnedSnapshot);
+  const sameLockedTarget =
+    Boolean(pinnedSnapshot && aiContext) &&
+    getContextBucketKey(aiContext) === getContextBucketKey(pinnedSnapshot?.context);
+
+  // Keep fresh content/handler if the user is actively viewing the locked target,
+  // otherwise stay frozen on the locked snapshot across tab/doc switches.
+  const activeContext = pinnedSnapshot
+    ? sameLockedTarget
+      ? (aiContext ?? pinnedSnapshot.context)
+      : pinnedSnapshot.context
+    : aiContext;
+  const activeApplyHandler = pinnedSnapshot
+    ? sameLockedTarget
+      ? (aiApplyHandler ?? pinnedSnapshot.applyHandler)
+      : pinnedSnapshot.applyHandler
+    : aiApplyHandler;
+
+  const historyBucketKey = getContextBucketKey(activeContext);
   const [turnsByBucket, setTurnsByBucket] = useState<Record<string, ChatTurn[]>>(() => ({
     [historyBucketKey]: loadSavedTurns(historyBucketKey),
   }));
@@ -371,6 +409,7 @@ export const AIDrawer: React.FC = () => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const docEditUndoRef = useRef<Map<string, () => void>>(new Map());
 
   const scrollToBottom = () => {
     requestAnimationFrame(() => {
@@ -397,7 +436,7 @@ export const AIDrawer: React.FC = () => {
   }, [historyBucketKey]);
 
   useEffect(() => {
-    const connId = aiContext?.connectionId;
+    const connId = activeContext?.connectionId;
     if (!aiDrawerOpen || !connId) {
       setMemory(null);
       return;
@@ -417,10 +456,10 @@ export const AIDrawer: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [aiDrawerOpen, aiContext?.connectionId]);
+  }, [aiDrawerOpen, activeContext?.connectionId]);
 
   const handleSyncMemory = async () => {
-    const connId = aiContext?.connectionId;
+    const connId = activeContext?.connectionId;
     if (!connId || syncingMemory) return;
     setSyncingMemory(true);
     try {
@@ -440,7 +479,7 @@ export const AIDrawer: React.FC = () => {
   };
 
   const handleSaveNotes = async () => {
-    const connId = aiContext?.connectionId;
+    const connId = activeContext?.connectionId;
     if (!connId || savingNotes) return;
     setSavingNotes(true);
     try {
@@ -455,7 +494,7 @@ export const AIDrawer: React.FC = () => {
   };
 
   const handleRememberTurn = async (turn: ChatTurn) => {
-    const connId = aiContext?.connectionId;
+    const connId = activeContext?.connectionId;
     if (!connId) {
       pushToast({ kind: 'info', title: '请先在 MySQL 或 ES 连接工作区中使用「记住」' });
       return;
@@ -565,7 +604,8 @@ export const AIDrawer: React.FC = () => {
     promptText: string,
     task = 'chat',
     overrideContextText?: string,
-    attachments: AIImageAttachment[] = []
+    attachments: AIImageAttachment[] = [],
+    overrideContext?: AIContextPayload
   ) => {
     const trimmed = promptText.trim();
     if (!trimmed && attachments.length === 0) return;
@@ -578,7 +618,9 @@ export const AIDrawer: React.FC = () => {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    const targetBucket = historyBucketKey;
+    const requestContext = overrideContext ?? activeContext;
+    const requestApplyHandler = overrideContext ? aiApplyHandler : activeApplyHandler;
+    const targetBucket = getContextBucketKey(requestContext);
     const currentTurns = turnsByBucket[targetBucket] ?? loadSavedTurns(targetBucket);
 
     const userTurnId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
@@ -618,8 +660,8 @@ export const AIDrawer: React.FC = () => {
     const ctxText =
       overrideContextText !== undefined
         ? overrideContextText
-        : includeContext && aiContext
-          ? aiContext.text
+        : includeContext && requestContext
+          ? requestContext.text
           : '';
 
     const activeScope: 'current' | 'connection' | 'none' = !includeContext
@@ -627,8 +669,8 @@ export const AIDrawer: React.FC = () => {
       : scope;
 
     const scopeTag =
-      includeContext && aiContext
-        ? `${aiContext.label}${aiContext.connectionId ? (scope === 'connection' ? ' · 全连接' : ' · 当前库') : ''}`
+      includeContext && requestContext
+        ? `${requestContext.label}${requestContext.connectionId ? (scope === 'connection' ? ' · 全连接' : ' · 当前库') : ''}`
         : undefined;
 
     const turnImages: ChatTurnImage[] | undefined =
@@ -677,9 +719,10 @@ export const AIDrawer: React.FC = () => {
                 }))
               : undefined,
           context: ctxText,
-          connection_id: includeContext ? aiContext?.connectionId : undefined,
+          connection_id: includeContext ? requestContext?.connectionId : undefined,
           scope: activeScope,
-          active_target: aiContext?.activeTarget,
+          active_target: requestContext?.activeTarget,
+          can_edit_doc: requestContext?.source === 'editor' && Boolean(requestApplyHandler),
           history,
         },
         {
@@ -692,6 +735,37 @@ export const AIDrawer: React.FC = () => {
             updateBucketTurns(targetBucket, (prev) =>
               prev.map((t) => (t.id === assistantTurnId ? { ...t, meta } : t))
             );
+          },
+          onDocEdit: (edit) => {
+            if (!requestApplyHandler) return;
+            const res = requestApplyHandler(edit.content, edit.mode);
+            const editId = `${assistantTurnId}-doc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+            if (res && typeof res === 'object' && typeof res.undo === 'function') {
+              docEditUndoRef.current.set(editId, res.undo);
+            }
+            const docTitle =
+              (res && typeof res === 'object' && res.docTitle) ||
+              requestContext?.label.replace(/^编辑器\s*·\s*/, '') ||
+              '当前文档';
+            updateBucketTurns(targetBucket, (prev) =>
+              prev.map((t) =>
+                t.id === assistantTurnId
+                  ? {
+                      ...t,
+                      docEdits: [
+                        ...(t.docEdits ?? []),
+                        {
+                          id: editId,
+                          mode: edit.mode,
+                          docTitle,
+                          charCount: edit.content.length,
+                        },
+                      ],
+                    }
+                  : t
+              )
+            );
+            scrollToBottom();
           },
           onTool: (tool) => {
             updateBucketTurns(targetBucket, (prev) =>
@@ -782,7 +856,7 @@ export const AIDrawer: React.FC = () => {
       void runPrompt(trimmed, 'chat', undefined, imagesToSend);
       return;
     }
-    const ctxText = includeContext && aiContext ? aiContext.text : undefined;
+    const ctxText = includeContext && activeContext ? activeContext.text : undefined;
     setQueuedPrompts((prev) => [
       ...prev,
       {
@@ -802,8 +876,15 @@ export const AIDrawer: React.FC = () => {
     if (!aiDrawerOpen || !aiPendingRequest) return;
     const req = aiPendingRequest;
     clearAIPendingRequest();
+    if (
+      req.context &&
+      pinnedSnapshot &&
+      getContextBucketKey(req.context) !== getContextBucketKey(pinnedSnapshot.context)
+    ) {
+      setPinnedSnapshot(null);
+    }
     if (req.autoSend) {
-      void runPrompt(req.prompt, req.task, req.context?.text);
+      void runPrompt(req.prompt, req.task, req.context?.text, [], req.context);
     } else {
       setInput(req.prompt);
       setTimeout(() => inputRef.current?.focus(), 30);
@@ -833,21 +914,21 @@ export const AIDrawer: React.FC = () => {
   }, [settings.aiProvider, lastMeta]);
 
   const starterPrompts = useMemo(() => {
-    if (aiContext?.source === 'es') {
+    if (activeContext?.source === 'es') {
       return [
         '列出当前索引有哪些关键字段及类型',
         '帮我写一个近 24 小时按小时统计的聚合 DSL',
         '排查为什么查询没有命中数据',
       ];
     }
-    if (aiContext?.source === 'ssh') {
+    if (activeContext?.source === 'ssh') {
       return [
         '查看占用 8080 端口的进程和启动路径',
         '按占用空间从大到小排查当前目录',
         '查看最近 100 行系统错误日志',
       ];
     }
-    if (aiContext?.source === 'editor') {
+    if (activeContext?.source === 'editor') {
       return [
         '提炼当前文本/报错日志的核心问题',
         '检查这份配置有没有明显遗漏或风险',
@@ -858,7 +939,7 @@ export const AIDrawer: React.FC = () => {
       '帮我梳理当前库各核心表的用途与关联关系',
       '根据当前表结构写一条分页条件查询 SQL',
     ];
-  }, [aiContext?.source]);
+  }, [activeContext?.source]);
 
   if (!aiDrawerOpen) return null;
 
@@ -886,7 +967,8 @@ export const AIDrawer: React.FC = () => {
   };
 
   const hasConnMemoryCap = Boolean(
-    aiContext?.connectionId && (aiContext.source === 'sql' || aiContext.source === 'es')
+    activeContext?.connectionId &&
+      (activeContext.source === 'sql' || activeContext.source === 'es')
   );
 
   return (
@@ -960,7 +1042,7 @@ export const AIDrawer: React.FC = () => {
       </div>
 
       {/* Compact Context + Scope + Memory Strip */}
-      {aiContext && (
+      {activeContext && (
         <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/55 px-3 py-1.5 space-y-1 text-[11px]">
           <div className="flex items-center justify-between gap-2">
             <label className="flex items-center gap-1.5 min-w-0 cursor-pointer select-none">
@@ -971,57 +1053,90 @@ export const AIDrawer: React.FC = () => {
                 className="rounded accent-[var(--accent)]"
               />
               <span className="truncate font-mono-code text-[11px] text-[var(--text-secondary)]">
-                {aiContext.label}
+                {activeContext.label}
               </span>
             </label>
-            {hasConnMemoryCap && includeContext && (
-              <div className="flex shrink-0 items-center gap-1.5">
-                <span
-                  title="已开启只读直查：AI 可通过后端安全代理执行 SELECT/SHOW/ES 查询（写操作全部拦截，单条 SQL 超过 60 秒自动断开连接）"
-                  className="inline-flex items-center gap-1 rounded border border-[var(--success)]/30 bg-[var(--success-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--success)]"
-                >
-                  只读直查
-                </span>
-                <div className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setScope('connection');
-                      try {
-                        localStorage.setItem(AI_SCOPE_KEY, 'connection');
-                      } catch {
-                        // ignore
-                      }
-                    }}
-                    className={`rounded px-1.5 py-0.5 cursor-pointer transition-colors ${
-                      scope === 'connection'
-                        ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isContextLocked) {
+                    setPinnedSnapshot(null);
+                  } else if (activeContext) {
+                    setPinnedSnapshot({
+                      context: activeContext,
+                      applyHandler: activeApplyHandler,
+                    });
+                  }
+                }}
+                title={
+                  isContextLocked
+                    ? '已锁定当前上下文与对话，切换文档或标签页不跟随变化；点击解锁'
+                    : '锁定当前上下文与对话，切换其他文档/标签页时不跟随变化'
+                }
+                aria-pressed={isContextLocked}
+                className={`inline-flex h-5 items-center gap-1 rounded border px-1.5 text-[11px] cursor-pointer transition-colors ${
+                  isContextLocked
+                    ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                    : 'border-transparent text-[var(--text-muted)] hover:border-[var(--border-subtle)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {isContextLocked ? (
+                  <PinOff className="h-3 w-3" />
+                ) : (
+                  <Pin className="h-3 w-3" />
+                )}
+                <span>{isContextLocked ? '已锁定' : '锁定'}</span>
+              </button>
+              {hasConnMemoryCap && includeContext && (
+                <>
+                  <span
+                    title="已开启只读直查：AI 可通过后端安全代理执行 SELECT/SHOW/ES 查询（写操作全部拦截，单条 SQL 超过 60 秒自动断开连接）"
+                    className="inline-flex items-center gap-1 rounded border border-[var(--success)]/30 bg-[var(--success-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--success)]"
                   >
-                    全连接
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setScope('current');
-                      try {
-                        localStorage.setItem(AI_SCOPE_KEY, 'current');
-                      } catch {
-                        // ignore
-                      }
-                    }}
-                    className={`rounded px-1.5 py-0.5 cursor-pointer transition-colors ${
-                      scope === 'current'
-                        ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    仅当前
-                  </button>
-                </div>
-              </div>
-            )}
+                    只读直查
+                  </span>
+                  <div className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScope('connection');
+                        try {
+                          localStorage.setItem(AI_SCOPE_KEY, 'connection');
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className={`rounded px-1.5 py-0.5 cursor-pointer transition-colors ${
+                        scope === 'connection'
+                          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      全连接
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScope('current');
+                        try {
+                          localStorage.setItem(AI_SCOPE_KEY, 'current');
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className={`rounded px-1.5 py-0.5 cursor-pointer transition-colors ${
+                        scope === 'current'
+                          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      仅当前
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
 
           {hasConnMemoryCap && includeContext && (
@@ -1103,8 +1218,8 @@ export const AIDrawer: React.FC = () => {
             <button
               type="button"
               onClick={async () => {
-                if (!aiContext?.connectionId) return;
-                await api.aiMemoryDelete(aiContext.connectionId);
+                if (!activeContext?.connectionId) return;
+                await api.aiMemoryDelete(activeContext.connectionId);
                 setMemory({ exists: false });
                 setNotesDraft('');
                 pushToast({ kind: 'info', title: '已清空该连接记忆' });
@@ -1290,11 +1405,17 @@ export const AIDrawer: React.FC = () => {
                             />
                             {runningEv ? (
                               <span className="truncate text-[var(--text-secondary)]">
-                                正在执行只读查询
-                                {doneCount > 0 ? `（已完成 ${doneCount} 条）` : ''}：
-                                <span className="font-mono-code text-[var(--text-primary)]">
-                                  {runningEv.label}
-                                </span>
+                                {runningEv.engine === 'editor' ? (
+                                  <span className="text-[var(--text-primary)]">{runningEv.label}</span>
+                                ) : (
+                                  <>
+                                    正在执行只读查询
+                                    {doneCount > 0 ? `（已完成 ${doneCount} 条）` : ''}：
+                                    <span className="font-mono-code text-[var(--text-primary)]">
+                                      {runningEv.label}
+                                    </span>
+                                  </>
+                                )}
                               </span>
                             ) : (
                               <span className="truncate text-[var(--text-secondary)]">
@@ -1363,6 +1484,64 @@ export const AIDrawer: React.FC = () => {
                     );
                   })()}
 
+                  {turn.docEdits && turn.docEdits.length > 0 && (
+                    <div className="space-y-1">
+                      {turn.docEdits.map((ed) => {
+                        const undoFn = docEditUndoRef.current.get(ed.id);
+                        return (
+                          <div
+                            key={ed.id}
+                            className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                              ed.undone
+                                ? 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)]'
+                                : 'border-[var(--success)]/30 bg-[var(--success-soft)] text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <FilePenLine
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  ed.undone ? 'text-[var(--text-muted)]' : 'text-[var(--success)]'
+                                }`}
+                              />
+                              <span className="truncate">
+                                {ed.undone ? '已撤销写入' : ed.mode === 'replace' ? '已更新文档' : '已追加到文档'}{' '}
+                                <span className="font-medium">{ed.docTitle}</span>
+                                <span className="ml-1 text-[var(--text-muted)] tabular-nums">
+                                  ({ed.charCount} 字)
+                                </span>
+                              </span>
+                            </div>
+                            {!ed.undone && undoFn && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  undoFn();
+                                  docEditUndoRef.current.delete(ed.id);
+                                  updateBucketTurns(historyBucketKey, (prev) =>
+                                    prev.map((t) =>
+                                      t.id === turn.id
+                                        ? {
+                                            ...t,
+                                            docEdits: t.docEdits?.map((item) =>
+                                              item.id === ed.id ? { ...item, undone: true } : item
+                                            ),
+                                          }
+                                        : t
+                                    )
+                                  );
+                                }}
+                                className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                              >
+                                <RotateCcw className="h-2.5 w-2.5" />
+                                <span>撤销</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {turn.content ? (
                     splitMarkdownSegments(turn.content).map((seg, i) =>
                       seg.kind === 'text' ? (
@@ -1377,14 +1556,14 @@ export const AIDrawer: React.FC = () => {
                               {seg.lang || 'code'}
                             </span>
                             <div className="flex items-center gap-1.5">
-                              {aiApplyHandler && (
+                              {activeApplyHandler && (
                                 <button
                                   type="button"
-                                  onClick={() => aiApplyHandler(seg.content)}
+                                  onClick={() => activeApplyHandler(seg.content)}
                                   className="inline-flex items-center gap-1 rounded bg-[var(--accent-soft)] px-2 py-0.5 font-medium text-[var(--accent)] hover:bg-[var(--accent)]/25 cursor-pointer"
                                 >
                                   <CornerDownLeft className="h-2.5 w-2.5" />
-                                  {aiContext?.applyLabel || '填入编辑器'}
+                                  {activeContext?.applyLabel || '填入编辑器'}
                                 </button>
                               )}
                               <button

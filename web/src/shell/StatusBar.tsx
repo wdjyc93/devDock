@@ -3,25 +3,20 @@ import {
   ArrowUpCircle,
   Loader2,
   RefreshCw,
-  Shield,
-  Terminal,
 } from 'lucide-react';
-import type { Environment, TunnelStatus, UpdateCheckResult, UpdateStatus } from '@/types';
+import type { Environment, UpdateCheckResult, UpdateStatus } from '@/types';
 import { api } from '@/lib/api';
-import { formatShortcut } from '@/lib/platform';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { UpdateModal } from '@/components/UpdateModal';
 
 interface StatusBarProps {
   activeEnv?: Environment;
-  activeTunnels: TunnelStatus[];
   dataDir?: string;
   version?: string;
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
   activeEnv,
-  activeTunnels,
   dataDir,
   version,
 }) => {
@@ -138,13 +133,6 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     <>
       <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-shell)] px-3 text-[11px] text-[var(--text-muted)] select-none">
         <div className="flex items-center gap-4 min-w-0">
-          <span className="inline-flex items-center gap-1.5">
-            <Shield className="h-3 w-3 text-[var(--text-muted)]" strokeWidth={1.75} />
-            <span>活跃 SSH 隧道</span>
-            <span className="tabular-nums font-medium text-[var(--text-secondary)]">
-              {activeTunnels.length}
-            </span>
-          </span>
           {activeEnv?.level === 'prod' && !activeEnv.read_only_default && (
             <span className="inline-flex items-center gap-1 text-[var(--warning)] font-medium">
               生产环境当前可写
@@ -153,16 +141,6 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         </div>
 
         <div className="flex items-center gap-3.5 shrink-0">
-          <span
-            title={dataDir ? `Vault 数据目录：${dataDir}` : undefined}
-            className="hidden sm:inline-flex items-center gap-1.5 text-[var(--text-muted)]"
-          >
-            <Terminal className="h-3 w-3" strokeWidth={1.75} />
-            <span>{formatShortcut('K')} 命令面板</span>
-            <span className="opacity-40">|</span>
-            <span>{formatShortcut('J')} AI 助手</span>
-          </span>
-
           {updateInfo?.has_update ? (
             <button
               type="button"

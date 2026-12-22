@@ -13,7 +13,13 @@ export interface AIStreamParams {
   connection_id?: string;
   scope?: 'current' | 'connection' | 'none';
   active_target?: string;
+  can_edit_doc?: boolean;
   history?: AIChatMessage[];
+}
+
+export interface AIDocEditEvent {
+  mode: 'replace' | 'append';
+  content: string;
 }
 
 export interface AIStreamMeta {
@@ -39,6 +45,7 @@ export async function streamAIChat(
   callbacks: {
     onMeta?: (meta: AIStreamMeta) => void;
     onTool?: (tool: AIToolEvent) => void;
+    onDocEdit?: (edit: AIDocEditEvent) => void;
     onDelta: (text: string) => void;
     onDone?: (durationMs: number) => void;
   },
@@ -88,6 +95,10 @@ export async function streamAIChat(
       callbacks.onMeta(parsed as unknown as AIStreamMeta);
     } else if (eventName === 'tool' && callbacks.onTool) {
       callbacks.onTool(parsed as unknown as AIToolEvent);
+    } else if (eventName === 'doc_edit' && callbacks.onDocEdit) {
+      const mode = parsed.mode === 'append' ? 'append' : 'replace';
+      const content = typeof parsed.content === 'string' ? parsed.content : '';
+      if (content) callbacks.onDocEdit({ mode, content });
     } else if (eventName === 'delta') {
       const text = typeof parsed.text === 'string' ? parsed.text : '';
       if (text) callbacks.onDelta(text);

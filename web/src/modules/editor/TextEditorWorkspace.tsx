@@ -644,6 +644,8 @@ export const TextEditorWorkspace: React.FC = () => {
 
   const initial = useMemo(() => loadSavedDocs(), []);
   const [docs, setDocs] = useState<EditorDocument[]>(initial.docs);
+  const docsRef = useRef<EditorDocument[]>(docs);
+  docsRef.current = docs;
   const [activeDocId, setActiveDocId] = useState<string>(initial.activeId);
   const [wordWrap, setWordWrap] = useState<boolean>(settings.sqlWordWrap);
   const [mdMode, setMdMode] = useState<'edit' | 'split' | 'preview'>('edit');
@@ -795,25 +797,56 @@ export const TextEditorWorkspace: React.FC = () => {
   const editorAIContext = useMemo(
     () => ({
       source: 'editor' as const,
+      bucketKey: `editor:${activeDoc.id}`,
       label: `编辑器 · ${activeDoc.title} (${activeDoc.language})`,
       text: `文档标题: ${activeDoc.title}\n语言格式: ${activeDoc.language}\n内容:\n${activeDoc.content.slice(0, 12000)}`,
       applyLabel: '插入文档',
     }),
-    [activeDoc.title, activeDoc.language, activeDoc.content]
+    [activeDoc.id, activeDoc.title, activeDoc.language, activeDoc.content]
   );
 
   const applyTextFromAI = useCallback(
-    (code: string) => {
-      const cleaned = code.trim();
+    (code: string, mode: 'append' | 'replace' = 'append') => {
+      const cleaned = mode === 'replace' ? code.replace(/\s+$/, '') : code.trim();
       if (!cleaned) return;
-      updateActiveDoc({
-        content: activeDoc.content.trim()
-          ? `${activeDoc.content.replace(/\s+$/, '')}\n\n${cleaned}`
-          : cleaned,
+      const targetId = activeDoc.id;
+      const existing = docsRef.current.find((d) => d.id === targetId);
+      const targetTitle = existing?.title || activeDoc.title;
+      const prevContent = existing?.content ?? '';
+      const nextContent =
+        mode === 'replace'
+          ? cleaned
+          : prevContent.trim()
+            ? `${prevContent.replace(/\s+$/, '')}\n\n${cleaned}`
+            : cleaned;
+      setDocs((prev) =>
+        prev.map((d) =>
+          d.id === targetId
+            ? {
+                ...d,
+                content: nextContent,
+                updatedAt: Date.now(),
+              }
+            : d
+        )
+      );
+      pushToast({
+        kind: 'success',
+        title: `${mode === 'replace' ? '已更新文档' : '已写入文档'}：${targetTitle}`,
       });
-      pushToast({ kind: 'success', title: '已插入当前文档' });
+      return {
+        docTitle: targetTitle,
+        undo: () => {
+          setDocs((prev) =>
+            prev.map((d) =>
+              d.id === targetId ? { ...d, content: prevContent, updatedAt: Date.now() } : d
+            )
+          );
+          pushToast({ kind: 'info', title: `已撤销修改：${targetTitle}` });
+        },
+      };
     },
-    [activeDoc.content, updateActiveDoc, pushToast]
+    [activeDoc.id, activeDoc.title, pushToast]
   );
 
   useEffect(() => {
@@ -837,6 +870,7 @@ export const TextEditorWorkspace: React.FC = () => {
       task: 'editor_analyze',
       context: {
         source: 'editor',
+        bucketKey: `editor:${activeDoc.id}`,
         label: `编辑器 · ${activeDoc.title}${selectedText ? ' (选中片段)' : ''}`,
         text: `文档标题: ${activeDoc.title}\n语言: ${activeDoc.language}\n待分析文本:\n${targetText.slice(0, 12000)}`,
         applyLabel: '插入文档',

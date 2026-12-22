@@ -197,6 +197,9 @@ export interface PendingEditorFile {
   path?: string;
 }
 
+export type AIApplyResult = { docTitle?: string; undo?: () => void } | void;
+export type AIApplyHandler = (code: string, mode?: 'append' | 'replace') => AIApplyResult;
+
 interface WorkspaceState {
   theme: 'dark' | 'light';
   settings: AppSettings;
@@ -214,7 +217,7 @@ interface WorkspaceState {
 
   aiDrawerOpen: boolean;
   aiContext: AIContextPayload | null;
-  aiApplyHandler: ((code: string) => void) | null;
+  aiApplyHandler: AIApplyHandler | null;
   aiPendingRequest: AIPendingRequest | null;
 
   tabs: WorkspaceTab[];
@@ -237,7 +240,7 @@ interface WorkspaceState {
   openAIDrawer: (req?: AIPendingRequest) => void;
   closeAIDrawer: () => void;
   toggleAIDrawer: () => void;
-  setAIContext: (ctx: AIContextPayload | null, applyHandler?: ((code: string) => void) | null) => void;
+  setAIContext: (ctx: AIContextPayload | null, applyHandler?: AIApplyHandler | null) => void;
   clearAIPendingRequest: () => void;
 
   setActiveProject: (projectId: string) => void;

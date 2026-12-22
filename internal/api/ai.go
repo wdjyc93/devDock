@@ -378,18 +378,59 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 
 		var roundRaw strings.Builder
 		var prepSent bool
-		filter := ai.NewDevDockQueryStreamFilter(func() {
-			if !prepSent {
-				prepSent = true
-				sendEvent("tool", map[string]any{
-					"id":      fmt.Sprintf("r%d-prep", round),
-					"phase":   "running",
-					"engine":  req.QueryEngine,
-					"label":   "AI 正在组织只读查询...",
-					"summary": "",
-				})
-			}
-		})
+		var docEditPrepSent bool
+		toolFences := []string{"devdock_query"}
+		if req.CanEditDoc {
+			toolFences = append(toolFences, "devdock_doc_edit")
+		}
+		filter := ai.NewDevDockToolStreamFilter(
+			toolFences,
+			func(kind string) {
+				if kind == "devdock_doc_edit" {
+					if !docEditPrepSent {
+						docEditPrepSent = true
+						sendEvent("tool", map[string]any{
+							"id":      fmt.Sprintf("r%d-docedit-prep", round),
+							"phase":   "running",
+							"engine":  "editor",
+							"label":   "AI 正在写入工作区文档...",
+							"summary": "",
+						})
+					}
+					return
+				}
+				if !prepSent {
+					prepSent = true
+					sendEvent("tool", map[string]any{
+						"id":      fmt.Sprintf("r%d-prep", round),
+						"phase":   "running",
+						"engine":  req.QueryEngine,
+						"label":   "AI 正在组织只读查询...",
+						"summary": "",
+					})
+				}
+			},
+			func(kind, body string) {
+				if kind != "devdock_doc_edit" {
+					return
+				}
+				if spec, ok := ai.ParseDevDockDocEditBody(body); ok {
+					sendEvent("doc_edit", map[string]any{
+						"mode":    spec.Mode,
+						"content": spec.Content,
+					})
+					sendEvent("tool", map[string]any{
+						"id":      fmt.Sprintf("r%d-docedit-prep", round),
+						"phase":   "done",
+						"engine":  "editor",
+						"label":   "已写入工作区文档",
+						"summary": "",
+					})
+					docEditPrepSent = false
+					needSepBeforeNextText = true
+				}
+			},
+		)
 
 		err = s.aiSvc.Stream(
 			ctx,
@@ -419,6 +460,15 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 		)
 		if rem := filter.Flush(); rem != "" {
 			emitVisibleDelta(rem)
+		}
+		if docEditPrepSent {
+			sendEvent("tool", map[string]any{
+				"id":      fmt.Sprintf("r%d-docedit-prep", round),
+				"phase":   "error",
+				"engine":  "editor",
+				"label":   "文档写入指令未闭合",
+				"summary": "请重试或手动插入",
+			})
 		}
 		if prepSent {
 			sendEvent("tool", map[string]any{

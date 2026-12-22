@@ -14,13 +14,9 @@ import {
   ChevronUp,
   Clock,
   Copy,
-  Database,
   Download,
-  Eye,
   FileCode2,
   FilePlus2,
-  FileText,
-  FunctionSquare,
   History,
   Maximize2,
   Play,
@@ -55,6 +51,13 @@ import {
   ensureSQLCompletionProvider,
   setSQLCompletionSchema,
 } from './sqlCompletion';
+import {
+  SqlDatabaseIcon,
+  SqlFunctionIcon,
+  SqlQueryIcon,
+  SqlTableIcon,
+  SqlViewIcon,
+} from './SQLTreeIcons';
 import {
   buildInsertSQL,
   buildUpdateSQL,
@@ -135,17 +138,22 @@ function activeDBStorageKey(connId: string): string {
   return `devdock.sql.activeDB.${connId}`;
 }
 
+const PREVIEW_VIEW_ID = '__table_preview__';
+
 function loadInitialSubTabs(connId: string): { tabs: SQLSubTab[]; activeId: string } {
   try {
     const raw = localStorage.getItem(subTabsStorageKey(connId));
     if (raw) {
       const parsed = JSON.parse(raw) as { tabs?: SQLSubTab[]; activeId?: string };
-      if (Array.isArray(parsed.tabs) && parsed.tabs.length > 0) {
-        const active =
-          parsed.activeId && parsed.tabs.some((t) => t.id === parsed.activeId)
-            ? parsed.activeId
-            : parsed.tabs[0].id;
-        return { tabs: parsed.tabs, activeId: active };
+      if (Array.isArray(parsed.tabs)) {
+        const queryTabs = parsed.tabs.filter((t) => t.kind === 'query');
+        if (queryTabs.length > 0) {
+          const active =
+            parsed.activeId && queryTabs.some((t) => t.id === parsed.activeId)
+              ? parsed.activeId
+              : queryTabs[0].id;
+          return { tabs: queryTabs, activeId: active };
+        }
       }
     }
   } catch {
@@ -331,10 +339,15 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   } | null>(null);
   const tableCtxRef = useRef<HTMLDivElement | null>(null);
 
-  // Multi-query sub-tabs inside this connection
+  // Multi-query sub-tabs inside this connection + separate pure table preview mode
   const initialSubState = useMemo(() => loadInitialSubTabs(connection.id), [connection.id]);
   const [subTabs, setSubTabs] = useState<SQLSubTab[]>(initialSubState.tabs);
   const [activeSubTabId, setActiveSubTabId] = useState<string>(initialSubState.activeId);
+  const [activeViewMode, setActiveViewMode] = useState<'query' | 'table'>('query');
+  const [previewTarget, setPreviewTarget] = useState<{
+    tableName: string;
+    sql: string;
+  } | null>(null);
   const [subTabExecMap, setSubTabExecMap] = useState<Record<string, SubTabExecState>>({});
   const [subTabCtxMenu, setSubTabCtxMenu] = useState<{
     tabId: string;
@@ -344,42 +357,42 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const subTabCtxRef = useRef<HTMLDivElement | null>(null);
 
   const activeSubTab = useMemo(
-    () => subTabs.find((t) => t.id === activeSubTabId) || subTabs[0],
+    () => subTabs.find((t) => t.id === activeSubTabId) || subTabs[0] || null,
     [subTabs, activeSubTabId]
   );
-  const [editorCollapsedByTab, setEditorCollapsedByTab] = useState<Record<string, boolean>>({});
-  const editorCollapsed =
-    editorCollapsedByTab[activeSubTab.id] ?? activeSubTab.kind === 'preview';
-  const setEditorCollapsed = useCallback(
-    (next: boolean | ((prev: boolean) => boolean)) => {
-      setEditorCollapsedByTab((prev) => {
-        const cur = prev[activeSubTab.id] ?? activeSubTab.kind === 'preview';
-        const val = typeof next === 'function' ? next(cur) : next;
-        return { ...prev, [activeSubTab.id]: val };
-      });
-    },
-    [activeSubTab.id, activeSubTab.kind]
-  );
-  const sqlText = activeSubTab?.sql ?? '';
-  const activeQueryId = activeSubTab?.savedQueryId ?? null;
-  const activeQueryTitle = activeSubTab?.savedQueryTitle ?? '';
+  const isTableMode = activeViewMode === 'table' && Boolean(previewTarget);
+  const activeViewId = isTableMode ? PREVIEW_VIEW_ID : activeSubTab?.id || PREVIEW_VIEW_ID;
+  const editorCollapsed = isTableMode;
+  const sqlText = isTableMode ? previewTarget?.sql ?? '' : activeSubTab?.sql ?? '';
+  const activeQueryId = isTableMode ? null : activeSubTab?.savedQueryId ?? null;
+  const activeQueryTitle = isTableMode ? '' : activeSubTab?.savedQueryTitle ?? '';
 
-  const currentExec = subTabExecMap[activeSubTab.id];
+  const currentExec = subTabExecMap[activeViewId];
   const execResult = currentExec?.result ?? null;
   const execError = currentExec?.error ?? '';
   const lastLimit = currentExec?.lastLimit ?? settings.sqlDefaultLimit;
 
   const updateActiveSubTab = useCallback(
     (patch: Partial<SQLSubTab>) => {
+      if (!activeSubTab) return;
       setSubTabs((prev) =>
         prev.map((t) => (t.id === activeSubTab.id ? { ...t, ...patch } : t))
       );
     },
-    [activeSubTab.id]
+    [activeSubTab]
   );
 
   const setSqlText = useCallback(
     (next: string | ((prev: string) => string)) => {
+      if (isTableMode) {
+        setPreviewTarget((prev) => {
+          if (!prev) return prev;
+          const val = typeof next === 'function' ? next(prev.sql) : next;
+          return { ...prev, sql: val };
+        });
+        return;
+      }
+      if (!activeSubTab) return;
       setSubTabs((prev) =>
         prev.map((t) => {
           if (t.id !== activeSubTab.id) return t;
@@ -388,7 +401,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         })
       );
     },
-    [activeSubTab.id]
+    [isTableMode, activeSubTab]
   );
 
   // Save query modal
@@ -516,30 +529,27 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     setSelectedCell(null);
     setResultCtxMenu(null);
     setResultSubmenuOpen(false);
-  }, [activeSubTabId]);
+  }, [activeViewId]);
 
   const activeTableTarget = useMemo(() => {
+    if (!isTableMode) return null;
     const executedTarget = extractSingleTableTargetFromSQL(currentExec?.executedSQL);
     if (executedTarget) return executedTarget;
-    if (activeSubTab.kind === 'preview' && activeSubTab.tableName) {
-      return { table: activeSubTab.tableName };
-    }
-    if (activeSubTab.kind === 'query') {
-      const editorTarget = extractSingleTableTargetFromSQL(sqlText);
-      if (editorTarget) return editorTarget;
+    if (previewTarget?.tableName) {
+      return { table: previewTarget.tableName };
     }
     return null;
-  }, [currentExec?.executedSQL, activeSubTab.kind, activeSubTab.tableName, sqlText]);
+  }, [isTableMode, currentExec?.executedSQL, previewTarget?.tableName]);
 
   const activeTableName = activeTableTarget?.table || '';
   const activeTableDB = activeTableTarget?.db || activeDB;
 
   const ensureActiveTableSchema = useCallback(
-    async (targetTable?: string, targetDB?: string) => {
+    async (targetTable?: string, targetDB?: string, force = false) => {
       const tbl = targetTable || activeTableName;
       const db = targetDB || activeTableDB;
       if (!tbl || !db) return;
-      if (tableSchema && tableSchema.table === tbl) return;
+      if (!force && tableSchema && tableSchema.table === tbl) return;
       setLoadingSchema(true);
       try {
         const schema = await api.sqlSchema(connection.id, db, tbl);
@@ -743,8 +753,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     } catch (e) {
       setSubTabExecMap((prev) => ({
         ...prev,
-        [activeSubTab.id]: {
-          result: prev[activeSubTab.id]?.result ?? null,
+        [activeViewId]: {
+          result: prev[activeViewId]?.result ?? null,
           error: (e as Error).message,
           lastLimit: maxRows,
         },
@@ -752,7 +762,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     } finally {
       setLoadingMeta(false);
     }
-  }, [connection.id, connection.config.database, loadDBSchema, loadSavedQueries, activeSubTab.id, maxRows]);
+  }, [connection.id, connection.config.database, loadDBSchema, loadSavedQueries, activeViewId, maxRows]);
 
   useEffect(() => {
     loadMetadata();
@@ -788,12 +798,12 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     try {
       localStorage.setItem(
         subTabsStorageKey(connection.id),
-        JSON.stringify({ tabs: subTabs, activeId: activeSubTab.id })
+        JSON.stringify({ tabs: subTabs, activeId: activeSubTab?.id || '' })
       );
     } catch {
       // ignore
     }
-  }, [connection.id, subTabs, activeSubTab.id]);
+  }, [connection.id, subTabs, activeSubTab?.id]);
 
   useEffect(() => {
     if (!activeDB) return;
@@ -804,13 +814,13 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     }
   }, [connection.id, activeDB]);
 
-  // Reset result filter/sort & selected cell when switching sub-tabs
+  // Reset result filter/sort & selected cell when switching views/sub-tabs
   useEffect(() => {
     setSelectedCell(null);
     setResultFilter('');
     setResultSort(null);
     setHasSelection(false);
-  }, [activeSubTab.id]);
+  }, [activeViewId]);
 
   // Keep Monaco autocomplete provider synchronized with latest DB / table / column metadata
   useEffect(() => {
@@ -1005,20 +1015,23 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     };
     setSubTabs((prev) => [...prev, newTab]);
     setActiveSubTabId(id);
+    setActiveViewMode('query');
     setTimeout(() => editorRef.current?.focus(), 20);
     return id;
   };
 
   const closeSubTab = (id: string) => {
-    if (subTabs.length <= 1) return;
-    setSubTabs((prev) => {
-      const remaining = prev.filter((t) => t.id !== id);
-      if (remaining.length === 0) return prev;
-      if (activeSubTab.id === id) {
+    const remaining = subTabs.filter((t) => t.id !== id);
+    if (remaining.length === 0) {
+      if (!previewTarget) return;
+      setSubTabs([]);
+      setActiveViewMode('table');
+    } else {
+      setSubTabs(remaining);
+      if (activeSubTab?.id === id) {
         setActiveSubTabId(remaining[remaining.length - 1].id);
       }
-      return remaining;
-    });
+    }
     setSubTabExecMap((prev) => {
       const copy = { ...prev };
       delete copy[id];
@@ -1032,13 +1045,14 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       return target ? [target] : prev;
     });
     setActiveSubTabId(keepId);
+    setActiveViewMode('query');
   };
 
   const runSQL = useCallback(
     async (sqlToRun: string, confirmed = false, targetTabId?: string) => {
       const trimmed = sqlToRun.trim();
       if (!trimmed) return;
-      const tabId = targetTabId || activeSubTab.id;
+      const tabId = targetTabId || activeViewId;
       setRunning(true);
       setSubTabExecMap((prev) => ({
         ...prev,
@@ -1075,7 +1089,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         setPendingGuard(null);
         if (res.is_query) {
           const inferred = extractTableTargetFromSQL(trimmed);
-          const tblName = inferred?.table || activeSubTab.tableName;
+          const tblName = inferred?.table || (isTableMode ? previewTarget?.tableName : undefined);
           if (tblName && (!inferred?.db || inferred.db === activeDB) && !columnsByTable[tblName]) {
             fetchTableColumns(tblName).catch(() => {});
           }
@@ -1146,60 +1160,45 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         setRunning(false);
       }
     },
-    [connection.id, activeDB, maxRows, activeSubTab.id, loadDBSchema, pushToast, appendHistory]
+    [connection.id, activeDB, maxRows, activeViewId, isTableMode, previewTarget?.tableName, columnsByTable, fetchTableColumns, loadDBSchema, pushToast, appendHistory]
   );
 
-  // Clicking a table opens/updates the dedicated preview sub-tab so handwritten SQL drafts are NEVER overwritten!
+  // Clicking a table switches to pure Table View mode (never creates a "预览:" tab or overwrites query drafts)
   const handleTableClick = async (
     tableName: string,
     viewSchema = false,
     openInNewQueryTab = false
   ) => {
     setSelectedTable(tableName);
+    const q = `SELECT * FROM \`${tableName}\` LIMIT 100;`;
+
+    if (openInNewQueryTab) {
+      const targetId = createNewQuerySubTab(q, `查询 ${tableName}`);
+      runSQL(q, false, targetId);
+      api
+        .sqlSchema(connection.id, activeDB, tableName)
+        .then((schema) => {
+          setTableSchema(schema);
+          setColumnsByTable((prev) => ({ ...prev, [tableName]: schema.columns }));
+        })
+        .catch(() => {});
+      return;
+    }
+
+    if (previewTarget?.tableName !== tableName) {
+      setSubTabExecMap((prev) => {
+        const copy = { ...prev };
+        delete copy[PREVIEW_VIEW_ID];
+        return copy;
+      });
+    }
+    setPreviewTarget({
+      tableName,
+      sql: previewTarget?.tableName === tableName ? previewTarget.sql : q,
+    });
+    setActiveViewMode('table');
+
     if (viewSchema) {
-      const q = `SELECT * FROM \`${tableName}\` LIMIT 100;`;
-      const existingPreview = subTabs.find((t) => t.kind === 'preview');
-      if (existingPreview) {
-        if (existingPreview.tableName !== tableName) {
-          setSubTabExecMap((prev) => {
-            const copy = { ...prev };
-            delete copy[existingPreview.id];
-            return copy;
-          });
-        }
-        setSubTabs((prev) =>
-          prev.map((t) =>
-            t.id === existingPreview.id
-              ? {
-                  ...t,
-                  title: `预览: ${tableName}`,
-                  sql: t.tableName === tableName ? t.sql : q,
-                  tableName,
-                  savedQueryId: null,
-                  savedQueryTitle: '',
-                }
-              : t
-          )
-        );
-        setEditorCollapsedByTab((prev) => {
-          const copy = { ...prev };
-          delete copy[existingPreview.id];
-          return copy;
-        });
-        setActiveSubTabId(existingPreview.id);
-      } else {
-        setSubTabs((prev) => [
-          ...prev,
-          {
-            id: 'preview-table',
-            title: `预览: ${tableName}`,
-            kind: 'preview',
-            sql: q,
-            tableName,
-          },
-        ]);
-        setActiveSubTabId('preview-table');
-      }
       setResultTab('schema');
       setResultCollapsed(false);
       setLoadingSchema(true);
@@ -1215,50 +1214,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       return;
     }
 
-    const q = `SELECT * FROM \`${tableName}\` LIMIT 100;`;
-    let targetId = '';
-
-    if (openInNewQueryTab) {
-      targetId = createNewQuerySubTab(q, `查询 ${tableName}`);
-    } else {
-      const existingPreview = subTabs.find((t) => t.kind === 'preview');
-      if (existingPreview) {
-        targetId = existingPreview.id;
-        setSubTabs((prev) =>
-          prev.map((t) =>
-            t.id === existingPreview.id
-              ? {
-                  ...t,
-                  title: `预览: ${tableName}`,
-                  sql: q,
-                  tableName,
-                  savedQueryId: null,
-                  savedQueryTitle: '',
-                }
-              : t
-          )
-        );
-        setEditorCollapsedByTab((prev) => {
-          const copy = { ...prev };
-          delete copy[existingPreview.id];
-          return copy;
-        });
-        setActiveSubTabId(existingPreview.id);
-      } else {
-        targetId = 'preview-table';
-        const previewTab: SQLSubTab = {
-          id: targetId,
-          title: `预览: ${tableName}`,
-          kind: 'preview',
-          sql: q,
-          tableName,
-        };
-        setSubTabs((prev) => [...prev, previewTab]);
-        setActiveSubTabId(targetId);
-      }
-    }
-
-    runSQL(q, false, targetId);
+    runSQL(q, false, PREVIEW_VIEW_ID);
     api
       .sqlSchema(connection.id, activeDB, tableName)
       .then((schema) => {
@@ -1290,25 +1246,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
   const handleRoutineClick = (r: SQLRoutineInfo) => {
     const stmt = `SHOW CREATE ${r.type} \`${r.name}\`;`;
-    const existingPreview = subTabs.find((t) => t.kind === 'preview');
-    let targetId = 'preview-table';
-    if (existingPreview) {
-      targetId = existingPreview.id;
-      setSubTabs((prev) =>
-        prev.map((t) =>
-          t.id === existingPreview.id
-            ? { ...t, title: `函数: ${r.name}`, sql: stmt, savedQueryId: null, savedQueryTitle: '' }
-            : t
-        )
-      );
-      setActiveSubTabId(targetId);
-    } else {
-      setSubTabs((prev) => [
-        ...prev,
-        { id: targetId, title: `函数: ${r.name}`, kind: 'preview', sql: stmt },
-      ]);
-      setActiveSubTabId(targetId);
-    }
+    const targetId = createNewQuerySubTab(stmt, `函数: ${r.name}`);
     runSQL(stmt, false, targetId);
   };
 
@@ -1316,13 +1254,14 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     const alreadyOpen = subTabs.find((t) => t.savedQueryId === q.id);
     if (alreadyOpen) {
       setActiveSubTabId(alreadyOpen.id);
+      setActiveViewMode('query');
       setTimeout(() => editorRef.current?.focus(), 20);
       return;
     }
     // Reuse current query tab only if it's untouched default draft
-    const trimmed = activeSubTab.sql.trim();
+    const trimmed = activeSubTab?.sql.trim() ?? '';
     if (
-      activeSubTab.kind === 'query' &&
+      activeSubTab &&
       !activeSubTab.savedQueryId &&
       (!trimmed || trimmed === 'SELECT 1 AS ok;')
     ) {
@@ -1332,6 +1271,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         savedQueryId: q.id,
         savedQueryTitle: q.title,
       });
+      setActiveViewMode('query');
     } else {
       const id = `query-saved-${q.id}-${Date.now().toString(36)}`;
       setSubTabs((prev) => [
@@ -1346,6 +1286,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         },
       ]);
       setActiveSubTabId(id);
+      setActiveViewMode('query');
     }
     setTimeout(() => editorRef.current?.focus(), 20);
   };
@@ -1368,8 +1309,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       return;
     }
     setSaveTitleInput(
-      activeSubTab.tableName
-        ? `查询 ${activeSubTab.tableName}`
+      activeTableName
+        ? `查询 ${activeTableName}`
         : selectedTable
           ? `查询 ${selectedTable}`
           : ''
@@ -1390,12 +1331,29 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         content: sqlText,
       });
       setSavedQueries((prev) => [created, ...prev]);
-      updateActiveSubTab({
-        kind: 'query',
-        title: created.title,
-        savedQueryId: created.id,
-        savedQueryTitle: created.title,
-      });
+      if (isTableMode || !activeSubTab) {
+        const id = `query-saved-${created.id}-${Date.now().toString(36)}`;
+        setSubTabs((prev) => [
+          ...prev,
+          {
+            id,
+            title: created.title,
+            kind: 'query',
+            sql: sqlText,
+            savedQueryId: created.id,
+            savedQueryTitle: created.title,
+          },
+        ]);
+        setActiveSubTabId(id);
+        setActiveViewMode('query');
+      } else {
+        updateActiveSubTab({
+          kind: 'query',
+          title: created.title,
+          savedQueryId: created.id,
+          savedQueryTitle: created.title,
+        });
+      }
       setExpandedSections((prev) => ({ ...prev, queries: true }));
       setSaveModalOpen(false);
       pushToast({ kind: 'success', title: `已保存查询：${created.title}` });
@@ -1431,7 +1389,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
   const getActiveQuery = useCallback(() => {
     const ed = editorRef.current;
-    if (ed) {
+    if (!editorCollapsed && ed) {
       const sel = ed.getSelection();
       const model = ed.getModel();
       if (sel && model && !sel.isEmpty()) {
@@ -1443,7 +1401,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       }
     }
     return sqlText;
-  }, [sqlText]);
+  }, [editorCollapsed, sqlText]);
 
   const runActiveQueryRef = useRef<() => void>(() => {});
   runActiveQueryRef.current = () => {
@@ -1459,6 +1417,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     (code: string) => {
       const cleaned = code.trim();
       if (!cleaned) return;
+      if (isTableMode) {
+        createNewQuerySubTab(cleaned);
+        pushToast({ kind: 'success', title: '已填入新查询页签' });
+        return;
+      }
       const cur = sqlText.trim();
       if (!cur || cur === 'SELECT 1 AS ok;') {
         setSqlText(cleaned);
@@ -1468,7 +1431,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       setTimeout(() => editorRef.current?.focus(), 20);
       pushToast({ kind: 'success', title: '已填入 SQL 编辑器' });
     },
-    [sqlText, setSqlText, pushToast]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isTableMode, sqlText, setSqlText, pushToast]
   );
 
   const sqlAIContext = useMemo(() => {
@@ -1542,7 +1506,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
     const sqlTarget =
       extractTableTargetFromSQL(currentExec?.executedSQL) ||
-      (activeSubTab.tableName ? { table: activeSubTab.tableName } : null) ||
+      (isTableMode && previewTarget?.tableName ? { table: previewTarget.tableName } : null) ||
       (selectedTable ? { table: selectedTable } : null);
     const tableRef = formatTableRef(sqlTarget);
     const tableName = sqlTarget?.table || '';
@@ -1796,7 +1760,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     const now = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    const baseName = activeSubTab.tableName || selectedTable || 'query_result';
+    const baseName =
+      (isTableMode ? previewTarget?.tableName : undefined) || selectedTable || 'query_result';
     const filename = `${baseName}_${stamp}.csv`;
 
     try {
@@ -2017,9 +1982,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                       ) : (
                         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                       )}
-                      <Database
-                        className={`h-3.5 w-3.5 shrink-0 ${
-                          isActiveDB ? 'text-[var(--success)]' : 'text-[var(--text-muted)]'
+                      <SqlDatabaseIcon
+                        active={isActiveDB}
+                        className={`h-3.5 w-3.5 ${
+                          isActiveDB ? 'text-[var(--ds-ssh)]' : 'text-[var(--text-muted)]'
                         }`}
                       />
                       <span className="truncate font-mono-code text-[12px]">{db}</span>
@@ -2045,7 +2011,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                             ) : (
                               <ChevronRight className="h-3 w-3 text-[var(--text-muted)]" />
                             )}
-                            <Table2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+                            <SqlTableIcon
+                              kind="folder"
+                              className="h-3.5 w-3.5 text-[var(--accent)]"
+                            />
                             <span>表</span>
                           </div>
                           <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
@@ -2078,7 +2047,14 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                   }`}
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0">
-                                    <Table2 className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                                    <SqlTableIcon
+                                      active={selectedTable === t.name}
+                                      className={`h-3.5 w-3.5 transition-opacity ${
+                                        selectedTable === t.name
+                                          ? 'text-[var(--accent)] opacity-100'
+                                          : 'text-[var(--ds-mysql)] opacity-75 group-hover:opacity-100'
+                                      }`}
+                                    />
                                     <span className="truncate font-mono-code text-[11px]">{t.name}</span>
                                   </div>
                                   <div className="relative flex h-5 shrink-0 items-center justify-end min-w-[20px]">
@@ -2119,7 +2095,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                             ) : (
                               <ChevronRight className="h-3 w-3 text-[var(--text-muted)]" />
                             )}
-                            <Eye className="h-3.5 w-3.5 text-sky-400" />
+                            <SqlViewIcon
+                              kind="folder"
+                              className="h-3.5 w-3.5 text-[var(--ds-es)]"
+                            />
                             <span>视图</span>
                           </div>
                           <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
@@ -2152,7 +2131,14 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                   }`}
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0 pr-5">
-                                    <Eye className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                                    <SqlViewIcon
+                                      active={selectedTable === v.name}
+                                      className={`h-3.5 w-3.5 transition-opacity ${
+                                        selectedTable === v.name
+                                          ? 'text-[var(--ds-es)] opacity-100'
+                                          : 'text-[var(--ds-es)] opacity-75 group-hover:opacity-100'
+                                      }`}
+                                    />
                                     <span className="truncate font-mono-code text-[11px]">{v.name}</span>
                                   </div>
                                   <button
@@ -2186,7 +2172,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                             ) : (
                               <ChevronRight className="h-3 w-3 text-[var(--text-muted)]" />
                             )}
-                            <FunctionSquare className="h-3.5 w-3.5 text-emerald-400" />
+                            <SqlFunctionIcon
+                              kind="folder"
+                              className="h-3.5 w-3.5 text-[var(--ds-ssh)]"
+                            />
                             <span>函数</span>
                           </div>
                           <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
@@ -2208,7 +2197,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                   className="flex h-[26px] items-center justify-between gap-2 rounded px-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0">
-                                    <FunctionSquare className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                                    <SqlFunctionIcon className="h-3.5 w-3.5 text-[var(--ds-ssh)] opacity-75 group-hover:opacity-100 transition-opacity" />
                                     <span className="truncate font-mono-code text-[11px]">{r.name}</span>
                                   </div>
                                   <span className="text-[11px] text-[var(--text-muted)] shrink-0">
@@ -2233,7 +2222,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                             ) : (
                               <ChevronRight className="h-3 w-3 text-[var(--text-muted)]" />
                             )}
-                            <FileText className="h-3.5 w-3.5 text-amber-400" />
+                            <SqlQueryIcon
+                              kind="folder"
+                              className="h-3.5 w-3.5 text-[var(--warning)]"
+                            />
                             <span>查询</span>
                           </div>
                           <div className="flex items-center gap-1">
@@ -2271,7 +2263,14 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                   }`}
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0 pr-5">
-                                    <FileText className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                                    <SqlQueryIcon
+                                      active={activeQueryId === q.id}
+                                      className={`h-3.5 w-3.5 transition-opacity ${
+                                        activeQueryId === q.id
+                                          ? 'text-[var(--warning)] opacity-100'
+                                          : 'text-[var(--warning)] opacity-80 group-hover:opacity-100'
+                                      }`}
+                                    />
                                     <span className="truncate text-[11px]">{q.title}</span>
                                   </div>
                                   <button
@@ -2318,7 +2317,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         ref={rightPaneRef}
         className={`flex flex-1 min-w-0 flex-col ${resizingEditor ? 'select-none cursor-row-resize' : ''}`}
       >
-        {/* Row 0: Multi-query Sub-tabs strip (keeps handwritten SQL drafts safe from table clicks!) */}
+        {/* Row 0: Query Sub-tabs strip (shown only when query tabs exist; table clicks go directly to Table View) */}
+        {subTabs.length > 0 && (
         <div
           onContextMenu={(e) => e.preventDefault()}
           className="flex h-8 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 select-none"
@@ -2326,13 +2326,17 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto no-scrollbar">
               {subTabs.map((st) => {
-                const isAct = st.id === activeSubTab.id;
+                const isAct = !isTableMode && st.id === activeSubTab?.id;
+                const canClose = subTabs.length > 1 || Boolean(previewTarget);
                 return (
                   <div
                     key={st.id}
-                    onClick={() => setActiveSubTabId(st.id)}
+                    onClick={() => {
+                      setActiveSubTabId(st.id);
+                      setActiveViewMode('query');
+                    }}
                     onAuxClick={(e) => {
-                      if (e.button === 1 && subTabs.length > 1) {
+                      if (e.button === 1 && canClose) {
                         e.preventDefault();
                         closeSubTab(st.id);
                       }
@@ -2350,15 +2354,13 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                         : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    {st.kind === 'preview' ? (
-                      <Table2 className="h-3 w-3 shrink-0 text-[var(--accent)]" />
-                    ) : st.savedQueryId ? (
-                      <FileText className="h-3 w-3 shrink-0 text-amber-400" />
+                    {st.savedQueryId ? (
+                      <SqlQueryIcon active={isAct} className="h-3.5 w-3.5 text-[var(--warning)]" />
                     ) : (
                       <FileCode2 className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                     )}
                     <span className="truncate">{st.title}</span>
-                    {subTabs.length > 1 && (
+                    {canClose && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -2385,13 +2387,15 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             </button>
           </div>
         </div>
+        )}
 
-        {/* Unified single-row SQL toolbar */}
+        {/* Unified single-row SQL toolbar (Query Tabs only; Table View stays clean) */}
+        {!isTableMode && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-1.5">
           {/* Primary execution controls */}
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 focus-within:border-[var(--accent)]">
-              <Database className="h-3.5 w-3.5 text-[var(--success)] shrink-0" />
+              <SqlDatabaseIcon active className="h-3.5 w-3.5 text-[var(--ds-ssh)]" />
               <select
                 value={activeDB}
                 onChange={(e) => handleSelectDB(e.target.value)}
@@ -2420,39 +2424,29 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               disabled={running}
               onClick={() => runSQL(getActiveQuery())}
               title={
-                editorCollapsed
-                  ? '刷新当前表预览数据'
-                  : hasSelection
-                    ? '仅运行当前在编辑器中框选的 SQL 片段'
-                    : '运行当前页签内的 SQL 语句'
+                hasSelection
+                  ? '仅运行当前在编辑器中框选的 SQL 片段'
+                  : '运行当前页签内的 SQL 语句'
               }
               className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer transition-colors"
             >
-              {editorCollapsed ? (
-                <RefreshCw className={`h-3 w-3 ${running ? 'animate-spin' : ''}`} />
-              ) : (
-                <Play className="h-3 w-3 fill-current" />
-              )}
+              <Play className="h-3 w-3 fill-current" />
               {running
                 ? '运行中...'
-                : editorCollapsed
-                  ? '刷新数据'
-                  : hasSelection
-                    ? `运行选中 (${formatShortcut('Enter')})`
-                    : `运行 (${formatShortcut('Enter')})`}
+                : hasSelection
+                  ? `运行选中 (${formatShortcut('Enter')})`
+                  : `运行 (${formatShortcut('Enter')})`}
             </button>
 
-            {!editorCollapsed && (
-              <button
-                type="button"
-                disabled={running}
-                onClick={handleExplain}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-              >
-                <Zap className="h-3 w-3" />
-                解释
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={running}
+              onClick={handleExplain}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            >
+              <Zap className="h-3 w-3" />
+              解释
+            </button>
 
             <label
               className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-muted)]"
@@ -2492,44 +2486,25 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           </div>
 
           {/* Secondary editor actions */}
-          <div className="flex flex-wrap items-center gap-1">
-            {!resultCollapsed && (
-              <button
-                type="button"
-                onClick={() => setEditorCollapsed((v) => !v)}
-                title={editorCollapsed ? '展开 SQL 编辑区' : '收起 SQL 编辑区以放大结果表格'}
-                className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors cursor-pointer ${
-                  editorCollapsed
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {editorCollapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
-                <span>{editorCollapsed ? '展开 SQL' : '收起 SQL'}</span>
-              </button>
-            )}
-            {!editorCollapsed && (
-              <>
-                <button
-                  type="button"
-                  disabled={savingQuery}
-                  onClick={handleSaveButtonClick}
-                  title={`保存查询 (${formatShortcut('S')})`}
-                  className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  <span>{activeQueryId ? '保存修改' : '保存'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBeautifySQL}
-                  className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-                >
-                  <Wand2 className="h-3.5 w-3.5" />
-                  <span>美化</span>
-                </button>
-              </>
-            )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={savingQuery}
+              onClick={handleSaveButtonClick}
+              title={`保存查询 (${formatShortcut('S')})`}
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            >
+              <Save className="h-3.5 w-3.5" />
+              <span>{activeQueryId ? '保存修改' : '保存'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleBeautifySQL}
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              <span>美化</span>
+            </button>
             <button
               type="button"
               onClick={() => setHistoryOpen((v) => !v)}
@@ -2561,6 +2536,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             )}
           </div>
         </div>
+        )}
 
         {/* SQL Monaco Editor */}
         {!editorCollapsed && (
@@ -2571,7 +2547,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               ? undefined
               : {
                   height: `${
-                    activeSubTab.kind === 'preview' && !previewExpanded && !resizingEditor
+                    isTableMode && !previewExpanded && !resizingEditor
                       ? Math.min(editorHeight, 88)
                       : editorHeight
                   }px`,
@@ -2647,7 +2623,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             aria-label="拖拽调整编辑器高度"
             title="上下拖拽调整编辑器高度（双击恢复默认）"
             onPointerDown={(e) => {
-              if (activeSubTab.kind === 'preview') setPreviewExpanded(true);
+              if (isTableMode) setPreviewExpanded(true);
               handleResizeStart(e);
             }}
             onDoubleClick={handleResetEditorHeight}
@@ -2712,6 +2688,39 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           </div>
 
           <div className="flex items-center gap-2">
+            {isTableMode && subTabs.length === 0 && (
+              <button
+                type="button"
+                onClick={() => createNewQuerySubTab('')}
+                title="新建查询页签（独立草稿，互不覆盖）"
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)]/45 hover:bg-[var(--accent)]/20 cursor-pointer transition-colors"
+              >
+                <Plus className="h-3 w-3" />
+                <span>新建查询</span>
+              </button>
+            )}
+
+            {isTableMode && (
+              <button
+                type="button"
+                disabled={running || loadingSchema}
+                onClick={() => {
+                  if (resultTab === 'schema' && activeTableName) {
+                    void ensureActiveTableSchema(activeTableName, activeTableDB, true);
+                    return;
+                  }
+                  void runSQL(getActiveQuery());
+                }}
+                title={resultTab === 'schema' ? '刷新表结构与 DDL' : '刷新当前表数据'}
+                aria-label={resultTab === 'schema' ? '刷新表结构与 DDL' : '刷新当前表数据'}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer transition-colors"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${running || loadingSchema ? 'animate-spin' : ''}`}
+                />
+              </button>
+            )}
+
             {!resultCollapsed && resultTab === 'data' && execResult?.is_query && execResult.rows.length > 0 && (
               <div className="flex h-6 w-48 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 focus-within:border-[var(--accent)] transition-colors">
                 <Search className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
@@ -2745,17 +2754,16 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setResultCollapsed((v) => !v);
-                if (editorCollapsed) setEditorCollapsed(false);
-              }}
-              title={resultCollapsed ? '展开结果区' : '收起结果区以全屏编辑 SQL'}
-              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-            >
-              {resultCollapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-            </button>
+            {!isTableMode && (
+              <button
+                type="button"
+                onClick={() => setResultCollapsed((v) => !v)}
+                title={resultCollapsed ? '展开结果区' : '收起结果区以全屏编辑 SQL'}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+              >
+                {resultCollapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
+            )}
           </div>
         </div>
 
@@ -3267,7 +3275,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             }}
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            <Table2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <SqlTableIcon kind="folder" className="h-3.5 w-3.5 text-[var(--accent)]" />
             <span>查看前 100 行</span>
           </button>
           <button
@@ -3356,7 +3364,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           </button>
           <button
             type="button"
-            disabled={subTabs.length <= 1}
+            disabled={subTabs.length <= 1 && !previewTarget}
             onClick={() => {
               const id = subTabCtxMenu.tabId;
               setSubTabCtxMenu(null);
