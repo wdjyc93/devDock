@@ -434,7 +434,23 @@ func (s *Store) UpdateConnection(id string, in ConnectionInput) (Connection, err
 	if err != nil {
 		return Connection{}, err
 	}
-	cfgBytes, err := json.Marshal(in.Config)
+	connType := in.Type
+	if connType == "" {
+		connType = existing.Type
+	}
+	cfg := in.Config
+	if cfg.JumpServerAssetID == "" && existing.Config.JumpServerAssetID != "" &&
+		connType == existing.Type &&
+		cfg.Host == existing.Config.Host &&
+		cfg.Port == existing.Config.Port {
+		cfg.JumpServerAssetID = existing.Config.JumpServerAssetID
+		cfg.JumpServerAssetName = existing.Config.JumpServerAssetName
+		cfg.JumpServerAccount = existing.Config.JumpServerAccount
+		cfg.JumpServerProtocol = existing.Config.JumpServerProtocol
+		cfg.JumpServerTokenExpiresAt = existing.Config.JumpServerTokenExpiresAt
+		cfg.JumpServerTokenReusable = existing.Config.JumpServerTokenReusable
+	}
+	cfgBytes, err := json.Marshal(cfg)
 	if err != nil {
 		return Connection{}, err
 	}
@@ -465,16 +481,16 @@ func (s *Store) UpdateConnection(id string, in ConnectionInput) (Connection, err
 	}
 	_, err = s.db.Exec(
 		`UPDATE connections SET env_id=?, type=?, name=?, tunnel_id=?, config_json=?, encrypted_secret=?, updated_at=? WHERE id=?`,
-		envID, in.Type, in.Name, in.TunnelID, string(cfgBytes), enc, now, id,
+		envID, connType, in.Name, in.TunnelID, string(cfgBytes), enc, now, id,
 	)
 	if err != nil {
 		return Connection{}, err
 	}
 	existing.EnvID = envID
-	existing.Type = in.Type
+	existing.Type = connType
 	existing.Name = in.Name
 	existing.TunnelID = in.TunnelID
-	existing.Config = in.Config
+	existing.Config = cfg
 	existing.HasSecret = len(enc) > 0
 	existing.UpdatedAt = now
 	return existing, nil

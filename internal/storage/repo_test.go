@@ -1,0 +1,85 @@
+package storage
+
+import (
+	"testing"
+
+	"devdock/internal/vault"
+)
+
+func TestUpdateConnectionPreservesJumpServerMetadata(t *testing.T) {
+	dir := t.TempDir()
+	cipher, err := vault.NewFromDir(dir)
+	if err != nil {
+		t.Fatalf("NewFromDir: %v", err)
+	}
+	store, err := Open(dir, cipher)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer store.Close()
+
+	created, err := store.CreateConnection(ConnectionInput{
+		EnvID: "env_prod",
+		Type:  "mysql",
+		Name:  "腾讯云_数仓_sharkcloud_10.102.4.39",
+		Config: ConnectionConfig{
+			Host:                     "jumpserver.xjjk.com",
+			Port:                     5525,
+			Username:                 "tok-user-1",
+			ReadOnly:                 true,
+			JumpServerAssetID:        "asset-123",
+			JumpServerAssetName:      "腾讯云_数仓_sharkcloud_10.102.4.39",
+			JumpServerAccount:        "acc-456",
+			JumpServerProtocol:       "mysql",
+			JumpServerTokenExpiresAt: "2026-12-22T12:00:00Z",
+			JumpServerTokenReusable:  true,
+		},
+		Password: "secret-password",
+	})
+	if err != nil {
+		t.Fatalf("CreateConnection: %v", err)
+	}
+
+	// Simulate editing name/notes via generic connection modal without JumpServer fields.
+	updated, err := store.UpdateConnection(created.ID, ConnectionInput{
+		EnvID: "env_prod",
+		Type:  "mysql",
+		Name:  "腾讯云_数仓_sharkcloud",
+		Config: ConnectionConfig{
+			Host:     "jumpserver.xjjk.com",
+			Port:     5525,
+			Username: "tok-user-1",
+			ReadOnly: true,
+			Notes:    "renamed",
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpdateConnection: %v", err)
+	}
+
+	if updated.Config.JumpServerAssetID != "asset-123" ||
+		updated.Config.JumpServerAccount != "acc-456" ||
+		updated.Config.JumpServerProtocol != "mysql" ||
+		updated.Config.JumpServerTokenExpiresAt != "2026-12-22T12:00:00Z" ||
+		!updated.Config.JumpServerTokenReusable {
+		t.Fatalf("expected JumpServer metadata to be preserved, got %+v", updated.Config)
+	}
+
+	// Changing host/port to a different non-JumpServer target should not keep JumpServer binding.
+	repurposed, err := store.UpdateConnection(created.ID, ConnectionInput{
+		EnvID: "env_prod",
+		Type:  "mysql",
+		Name:  "Direct MySQL",
+		Config: ConnectionConfig{
+			Host:     "127.0.0.1",
+			Port:     3306,
+			Username: "root",
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpdateConnection repurpose: %v", err)
+	}
+	if repurposed.Config.JumpServerAssetID != "" {
+		t.Fatalf("expected JumpServer metadata cleared when host/port changed, got %+v", repurposed.Config)
+	}
+}

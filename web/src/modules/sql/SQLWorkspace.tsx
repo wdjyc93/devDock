@@ -55,6 +55,13 @@ import {
   ensureSQLCompletionProvider,
   setSQLCompletionSchema,
 } from './sqlCompletion';
+import {
+  buildInsertSQL,
+  buildUpdateSQL,
+  extractTableTargetFromSQL,
+  formatTableRef,
+  isNumericSQLType,
+} from './sqlResultUtils';
 
 const SYSTEM_DATABASES = new Set([
   'information_schema',
@@ -71,11 +78,7 @@ function isSystemDatabase(name: string): boolean {
 }
 
 function isNumericColumnType(colType?: string): boolean {
-  if (!colType) return false;
-  const upper = colType.toUpperCase();
-  return /\b(BIGINT|INT|INTEGER|SMALLINT|TINYINT|MEDIUMINT|DECIMAL|NUMERIC|FLOAT|DOUBLE|REAL|YEAR)\b/.test(
-    upper
-  );
+  return isNumericSQLType(colType);
 }
 
 const MAX_ROW_OPTIONS = [100, 500, 1000, 2000, 5000, 10000];
@@ -99,6 +102,7 @@ interface SubTabExecState {
   result: SQLExecResult | null;
   error: string;
   lastLimit: number;
+  executedSQL?: string;
 }
 
 interface SQLHistoryEntry {
@@ -393,6 +397,18 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     col: string;
     value: string;
   } | null>(null);
+  const [selectedRows, setSelectedRows] = useState<number[]>([]);
+  const [rowAnchorDisplayIdx, setRowAnchorDisplayIdx] = useState<number | null>(null);
+  const [resultCtxMenu, setResultCtxMenu] = useState<{
+    x: number;
+    y: number;
+    rowIdx: number;
+    col?: string;
+    value?: string;
+    submenuSide: 'right' | 'left';
+  } | null>(null);
+  const [resultSubmenuOpen, setResultSubmenuOpen] = useState(false);
+  const resultCtxRef = useRef<HTMLDivElement | null>(null);
 
   // Double-click cell detail viewer modal
   const [cellDetailModal, setCellDetailModal] = useState<{
@@ -441,22 +457,29 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
   // Dismiss context menus on outside click / Escape
   useEffect(() => {
-    if (!tableCtxMenu && !subTabCtxMenu) return;
+    if (!tableCtxMenu && !subTabCtxMenu && !resultCtxMenu) return;
     const onDown = (e: MouseEvent) => {
       if (tableCtxRef.current && tableCtxRef.current.contains(e.target as Node)) return;
       if (subTabCtxRef.current && subTabCtxRef.current.contains(e.target as Node)) return;
+      if (resultCtxRef.current && resultCtxRef.current.contains(e.target as Node)) return;
       setTableCtxMenu(null);
       setSubTabCtxMenu(null);
+      setResultCtxMenu(null);
+      setResultSubmenuOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setTableCtxMenu(null);
         setSubTabCtxMenu(null);
+        setResultCtxMenu(null);
+        setResultSubmenuOpen(false);
       }
     };
     const closeAll = () => {
       setTableCtxMenu(null);
       setSubTabCtxMenu(null);
+      setResultCtxMenu(null);
+      setResultSubmenuOpen(false);
     };
     window.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
@@ -468,7 +491,15 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       window.removeEventListener('resize', closeAll);
       window.removeEventListener('blur', closeAll);
     };
-  }, [tableCtxMenu, subTabCtxMenu]);
+  }, [tableCtxMenu, subTabCtxMenu, resultCtxMenu]);
+
+  useEffect(() => {
+    setSelectedRows([]);
+    setRowAnchorDisplayIdx(null);
+    setSelectedCell(null);
+    setResultCtxMenu(null);
+    setResultSubmenuOpen(false);
+  }, [activeSubTabId]);
 
   // Close cell detail modal on Escape
   useEffect(() => {
@@ -958,14 +989,25 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             result: res,
             error: '',
             lastLimit: maxRows,
+            executedSQL: trimmed,
           },
         }));
         setResultTab('data');
         setResultCollapsed(false);
         setSelectedCell(null);
+        setSelectedRows([]);
+        setRowAnchorDisplayIdx(null);
+        setResultCtxMenu(null);
         setResultFilter('');
         setResultSort(null);
         setPendingGuard(null);
+        if (res.is_query) {
+          const inferred = extractTableTargetFromSQL(trimmed);
+          const tblName = inferred?.table || activeSubTab.tableName;
+          if (tblName && (!inferred?.db || inferred.db === activeDB) && !columnsByTable[tblName]) {
+            fetchTableColumns(tblName).catch(() => {});
+          }
+        }
         appendHistory({
           sql: trimmed,
           database: activeDB,
@@ -1354,6 +1396,149 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       .writeText(text)
       .then(() => pushToast({ kind: 'info', title }))
       .catch(() => pushToast({ kind: 'error', title: '复制失败，请检查浏览器剪贴板权限' }));
+  };
+
+  const selectedRowsSet = useMemo(() => new Set(selectedRows), [selectedRows]);
+
+  const getOrderedSelectedRows = useCallback((): { row: Record<string, unknown>; originalIdx: number }[] => {
+    if (!execResult?.is_query) return [];
+    if (selectedRows.length === 0) return [];
+    const set = new Set(selectedRows);
+    const inDisplayOrder = processedRows.filter((item) => set.has(item.originalIdx));
+    if (inDisplayOrder.length > 0) return inDisplayOrder;
+    return selectedRows
+      .filter((idx) => execResult.rows[idx])
+      .map((idx) => ({ row: execResult.rows[idx], originalIdx: idx }));
+  }, [execResult, processedRows, selectedRows]);
+
+  const copyRowsAsSQL = (mode: 'insert' | 'update') => {
+    if (!execResult?.is_query) return;
+    const targets = getOrderedSelectedRows();
+    if (targets.length === 0) return;
+
+    const sqlTarget =
+      extractTableTargetFromSQL(currentExec?.executedSQL) ||
+      (activeSubTab.tableName ? { table: activeSubTab.tableName } : null) ||
+      (selectedTable ? { table: selectedTable } : null);
+    const tableRef = formatTableRef(sqlTarget);
+    const tableName = sqlTarget?.table || '';
+    const schemaCols =
+      (tableName && columnsByTable[tableName]) ||
+      (tableSchema && tableSchema.table === tableName ? tableSchema.columns : undefined) ||
+      [];
+    const pkCols = schemaCols.filter((c) => c.primary_key).map((c) => c.name);
+    const rows = targets.map((t) => t.row);
+    const sqlTextOut =
+      mode === 'insert'
+        ? buildInsertSQL(tableRef, execResult.columns, execResult.column_types, rows)
+        : buildUpdateSQL(tableRef, execResult.columns, execResult.column_types, pkCols, rows);
+
+    copyText(
+      sqlTextOut,
+      `已复制 ${targets.length} 行 ${mode.toUpperCase()} SQL`
+    );
+  };
+
+  const copySelectedRowsAsJSON = () => {
+    if (!execResult?.is_query) return;
+    const targets = getOrderedSelectedRows();
+    if (targets.length === 0) return;
+    if (targets.length === 1) {
+      copyRowAsJSON(targets[0].row, targets[0].originalIdx);
+      return;
+    }
+    const list = targets.map(({ row }) => {
+      const ordered: Record<string, unknown> = {};
+      execResult.columns.forEach((c) => {
+        ordered[c] = row[c] ?? null;
+      });
+      return ordered;
+    });
+    copyText(JSON.stringify(list, null, 2), `已复制 ${targets.length} 行 (JSON)`);
+  };
+
+  const copySelectedRowsAsTSV = () => {
+    if (!execResult?.is_query) return;
+    const targets = getOrderedSelectedRows();
+    if (targets.length === 0) return;
+    if (targets.length === 1) {
+      copyRowAsTSV(targets[0].row, targets[0].originalIdx);
+      return;
+    }
+    const lines = targets
+      .map(({ row }) =>
+        execResult.columns
+          .map((c) => {
+            const v = row[c];
+            return v === null || v === undefined ? '' : String(v).replace(/\t|\r|\n/g, ' ');
+          })
+          .join('\t')
+      )
+      .join('\n');
+    copyText(lines, `已复制 ${targets.length} 行 (TSV，可直接粘贴到表格)`);
+  };
+
+  const handleSelectResultRow = (
+    originalIdx: number,
+    displayIdx: number,
+    e: React.MouseEvent,
+    cellInfo?: { col: string; value: string }
+  ) => {
+    if (e.shiftKey && rowAnchorDisplayIdx !== null) {
+      const start = Math.min(rowAnchorDisplayIdx, displayIdx);
+      const end = Math.max(rowAnchorDisplayIdx, displayIdx);
+      const rangeIds = processedRows.slice(start, end + 1).map((item) => item.originalIdx);
+      setSelectedRows(rangeIds);
+    } else if (e.metaKey || e.ctrlKey) {
+      setSelectedRows((prev) =>
+        prev.includes(originalIdx) ? prev.filter((id) => id !== originalIdx) : [...prev, originalIdx]
+      );
+      setRowAnchorDisplayIdx(displayIdx);
+    } else {
+      setSelectedRows([originalIdx]);
+      setRowAnchorDisplayIdx(displayIdx);
+    }
+
+    if (cellInfo) {
+      setSelectedCell({ rowIdx: originalIdx, col: cellInfo.col, value: cellInfo.value });
+    } else if (execResult?.columns[0]) {
+      const firstCol = execResult.columns[0];
+      const firstVal = execResult.rows[originalIdx]?.[firstCol];
+      setSelectedCell({
+        rowIdx: originalIdx,
+        col: firstCol,
+        value: firstVal === null || firstVal === undefined ? 'NULL' : String(firstVal),
+      });
+    }
+  };
+
+  const handleResultRowContextMenu = (
+    originalIdx: number,
+    displayIdx: number,
+    e: React.MouseEvent,
+    cellInfo?: { col: string; value: string }
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!selectedRowsSet.has(originalIdx)) {
+      setSelectedRows([originalIdx]);
+      setRowAnchorDisplayIdx(displayIdx);
+    }
+    if (cellInfo) {
+      setSelectedCell({ rowIdx: originalIdx, col: cellInfo.col, value: cellInfo.value });
+    }
+    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 200));
+    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 230));
+    const submenuSide = x + 360 > window.innerWidth ? 'left' : 'right';
+    setResultSubmenuOpen(false);
+    setResultCtxMenu({
+      x,
+      y,
+      rowIdx: originalIdx,
+      col: cellInfo?.col,
+      value: cellInfo?.value,
+      submenuSide,
+    });
   };
 
   const copyRowAsJSON = (row: Record<string, unknown>, rowIdx: number) => {
@@ -2474,18 +2659,25 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                   </th>
                   {execResult.columns.map((col, idx) => {
                     const sortDir = resultSort?.col === col ? resultSort.dir : null;
-                    const isNum = isNumericColumnType(execResult.column_types[idx]);
                     return (
                       <th
                         key={col + idx}
-                        title={`点击按 ${col} 排序；点击右侧复制图标复制字段名`}
+                        title={`点击字段名复制 · 点击空白处按 ${col} 排序`}
                         onClick={() => toggleColumnSort(col)}
-                        className={`group border-r border-[var(--border-subtle)] px-3 py-2 font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none ${
-                          isNum ? 'text-right' : 'text-left'
-                        }`}
+                        className="group border-r border-[var(--border-subtle)] px-3 py-2 text-left font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none"
                       >
-                        <span className={`inline-flex items-center gap-1.5 ${isNum ? 'flex-row-reverse' : ''}`}>
-                          <span className="font-semibold">{col}</span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            title={`点击复制字段名：${col}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              copyText(col, `已复制字段名：${col}`);
+                            }}
+                            className="font-semibold text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                          >
+                            {col}
+                          </button>
                           {execResult.column_types[idx] && (
                             <span className="rounded bg-[var(--bg-panel)] px-1 py-px text-[11px] font-normal text-[var(--text-muted)]">
                               {execResult.column_types[idx]}
@@ -2498,17 +2690,6 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                           ) : (
                             <ArrowUpDown className="h-2.5 w-2.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-60 shrink-0" />
                           )}
-                          <button
-                            type="button"
-                            title={`复制字段名：${col}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              copyText(col, `已复制字段名：${col}`);
-                            }}
-                            className="rounded p-0.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-canvas)] hover:text-[var(--accent)] shrink-0 cursor-pointer"
-                          >
-                            <Copy className="h-2.5 w-2.5" />
-                          </button>
                         </span>
                       </th>
                     );
@@ -2529,34 +2710,28 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                   </tr>
                 ) : (
                   processedRows.map(({ row, originalIdx }, displayIdx) => {
-                    const isActiveRow = selectedCell?.rowIdx === originalIdx;
+                    const isRowSelected =
+                      selectedRowsSet.has(originalIdx) || selectedCell?.rowIdx === originalIdx;
                     return (
                       <tr
                         key={originalIdx}
                         className={
-                          isActiveRow
-                            ? 'bg-[var(--accent-soft)]/45'
+                          isRowSelected
+                            ? 'bg-[var(--accent-soft)]/55'
                             : displayIdx % 2 === 1
                               ? 'bg-[var(--bg-sidebar)]/40 hover:bg-[var(--bg-hover)]/75'
                               : 'bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)]/75'
                         }
                       >
                         <td
-                          title={`点击复制第 ${displayIdx + 1} 行整行数据 (JSON)`}
-                          onClick={() => {
-                            const firstCol = execResult.columns[0] || '';
-                            const firstVal = row[firstCol];
-                            setSelectedCell({
-                              rowIdx: originalIdx,
-                              col: firstCol,
-                              value:
-                                firstVal === null || firstVal === undefined
-                                  ? 'NULL'
-                                  : String(firstVal),
-                            });
-                            copyRowAsJSON(row, displayIdx);
-                          }}
-                          className="border-r border-[var(--border-subtle)] px-2 py-1.5 text-center text-[11px] text-[var(--text-muted)] tabular-nums cursor-pointer hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] select-none"
+                          title={`单击选中 · ${IS_MAC ? '⌘' : 'Ctrl'}+点击多选 · Shift+点击连选 · 右击复制 SQL`}
+                          onClick={(e) => handleSelectResultRow(originalIdx, displayIdx, e)}
+                          onContextMenu={(e) => handleResultRowContextMenu(originalIdx, displayIdx, e)}
+                          className={`border-r border-[var(--border-subtle)] px-2 py-1.5 text-center text-[11px] tabular-nums cursor-pointer select-none ${
+                            isRowSelected
+                              ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                              : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]'
+                          }`}
                         >
                           {displayIdx + 1}
                         </td>
@@ -2570,11 +2745,20 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                           return (
                             <td
                               key={col}
-                              onClick={() =>
-                                setSelectedCell({ rowIdx: originalIdx, col, value: display })
+                              onClick={(e) =>
+                                handleSelectResultRow(originalIdx, displayIdx, e, {
+                                  col,
+                                  value: display,
+                                })
+                              }
+                              onContextMenu={(e) =>
+                                handleResultRowContextMenu(originalIdx, displayIdx, e, {
+                                  col,
+                                  value: display,
+                                })
                               }
                               onDoubleClick={() => openCellDetail(originalIdx, col, val)}
-                              className={`max-w-xs truncate border-r border-[var(--border-subtle)] px-3 py-1.5 cursor-pointer tabular-nums ${
+                              className={`max-w-xs truncate border-r border-[var(--border-subtle)] px-3 py-1.5 cursor-pointer tabular-nums select-none ${
                                 isNum ? 'text-right' : 'text-left'
                               } ${
                                 isNull
@@ -2585,7 +2769,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                     ? 'bg-[var(--accent-soft)] ring-1 ring-inset ring-[var(--accent)]/60 text-[var(--text-primary)]'
                                     : 'text-[var(--text-primary)]'
                               }`}
-                              title="单击选中，双击查看完整内容 / JSON 格式化"
+                              title="单击选中，双击查看完整内容，右击复制 SQL"
                             >
                               {display}
                             </td>
@@ -2613,6 +2797,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               >
                 {selectedCell.col}
               </button>
+              {selectedRows.length > 1 && (
+                <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)] shrink-0 tabular-nums">
+                  已选 {selectedRows.length} 行
+                </span>
+              )}
               <span className="truncate font-mono-code text-[11px] text-[var(--text-secondary)]">
                 {selectedCell.value}
               </span>
@@ -2918,6 +3107,137 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           >
             关闭其他页签
           </button>
+        </div>
+      )}
+
+      {/* Result grid right-click context menu */}
+      {resultCtxMenu && execResult?.is_query && (
+        <div
+          ref={resultCtxRef}
+          onContextMenu={(e) => e.preventDefault()}
+          style={{ left: resultCtxMenu.x, top: resultCtxMenu.y }}
+          className="devdock-glass devdock-pop fixed z-[70] w-48 rounded-xl border border-[var(--border-strong)] p-1 text-xs select-none"
+        >
+          {selectedRows.length > 1 && (
+            <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] tabular-nums">
+              已选中 {selectedRows.length} 行
+            </div>
+          )}
+
+          <div
+            className="relative"
+            onMouseEnter={() => setResultSubmenuOpen(true)}
+            onMouseLeave={() => setResultSubmenuOpen(false)}
+          >
+            <button
+              type="button"
+              onClick={() => setResultSubmenuOpen((v) => !v)}
+              className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                resultSubmenuOpen
+                  ? 'bg-[var(--accent)] text-white'
+                  : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <FileCode2
+                  className={`h-3.5 w-3.5 ${
+                    resultSubmenuOpen ? 'text-white' : 'text-[var(--accent)]'
+                  }`}
+                />
+                <span>复制为 SQL</span>
+              </span>
+              <ChevronRight className="h-3.5 w-3.5 opacity-80" />
+            </button>
+
+            {resultSubmenuOpen && (
+              <div
+                className={`devdock-glass devdock-pop absolute top-0 w-36 rounded-xl border border-[var(--border-strong)] p-1 text-xs ${
+                  resultCtxMenu.submenuSide === 'left'
+                    ? 'right-full mr-1'
+                    : 'left-full ml-1'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResultCtxMenu(null);
+                    setResultSubmenuOpen(false);
+                    copyRowsAsSQL('insert');
+                  }}
+                  className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left font-mono-code text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  INSERT
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResultCtxMenu(null);
+                    setResultSubmenuOpen(false);
+                    copyRowsAsSQL('update');
+                  }}
+                  className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left font-mono-code text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  UPDATE
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+          {resultCtxMenu.col && resultCtxMenu.value !== undefined && (
+            <button
+              type="button"
+              onClick={() => {
+                const val = resultCtxMenu.value ?? '';
+                setResultCtxMenu(null);
+                copyText(val, '已复制单元格值');
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <Copy className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <span>复制单元格值</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setResultCtxMenu(null);
+              copySelectedRowsAsJSON();
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <Braces className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <span>{selectedRows.length > 1 ? `复制 ${selectedRows.length} 行为 JSON` : '复制为 JSON'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setResultCtxMenu(null);
+              copySelectedRowsAsTSV();
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <Table2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <span>{selectedRows.length > 1 ? `复制 ${selectedRows.length} 行为 TSV` : '复制为 TSV'}</span>
+          </button>
+
+          {processedRows.length > 1 && (
+            <>
+              <div className="my-1 border-t border-[var(--border-subtle)]" />
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedRows(processedRows.map((item) => item.originalIdx));
+                  setRowAnchorDisplayIdx(0);
+                  setResultCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <span>全选当前结果 ({processedRows.length} 行)</span>
+              </button>
+            </>
+          )}
         </div>
       )}
 

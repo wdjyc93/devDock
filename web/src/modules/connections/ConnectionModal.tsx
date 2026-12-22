@@ -157,35 +157,59 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   if (!newConnectionModalOpen) return null;
 
   const sourceIdForSecret = editingConnectionId || cloningConnectionId || undefined;
+  const editingConnection = editingConnectionId
+    ? connections.find((c) => c.id === editingConnectionId)
+    : undefined;
   const sourceHasSecret = Boolean(
     sourceIdForSecret && connections.find((c) => c.id === sourceIdForSecret)?.has_secret
   );
 
-  const buildPayload = () => ({
-    env_id: envId,
-    type,
-    name: name.trim() || `${type.toUpperCase()} (${host})`,
-    tunnel_id: tunnelId,
-    password,
-    token: type === 'es' ? token : '',
-    private_key: type === 'ssh' ? privateKey : '',
-    passphrase: type === 'ssh' ? passphrase : '',
-    source_connection_id: sourceHasSecret ? sourceIdForSecret : undefined,
-    config: {
-      host: host.trim(),
-      port: Number(port) || DEFAULT_PORTS[type],
-      username: username.trim(),
-      database: type !== 'ssh' ? database.trim() : undefined,
-      auth_type: type === 'ssh' ? authType : undefined,
-      default_path: type === 'ssh' ? defaultPath.trim() : undefined,
-      tls: type === 'es' ? tlsEnabled : undefined,
-      skip_tls_verify: type === 'es' && tlsEnabled ? skipTLSVerify : undefined,
-      sentinel: type === 'redis' ? sentinel : undefined,
-      master_name: type === 'redis' && sentinel ? masterName.trim() : undefined,
-      read_only: readOnly,
-      notes: notes.trim(),
-    },
-  });
+  const buildPayload = () => {
+    const trimmedHost = host.trim();
+    const resolvedPort = Number(port) || DEFAULT_PORTS[type];
+    const preserveJumpServerMeta = Boolean(
+      editingConnection?.config.jumpserver_asset_id &&
+        editingConnection.type === type &&
+        trimmedHost === (editingConnection.config.host || '') &&
+        resolvedPort ===
+          (editingConnection.config.port || DEFAULT_PORTS[editingConnection.type] || 3306)
+    );
+    return {
+      env_id: envId,
+      type,
+      name: name.trim() || `${type.toUpperCase()} (${host})`,
+      tunnel_id: tunnelId,
+      password,
+      token: type === 'es' ? token : '',
+      private_key: type === 'ssh' ? privateKey : '',
+      passphrase: type === 'ssh' ? passphrase : '',
+      source_connection_id: sourceHasSecret ? sourceIdForSecret : undefined,
+      config: {
+        ...(preserveJumpServerMeta
+          ? {
+              jumpserver_asset_id: editingConnection?.config.jumpserver_asset_id,
+              jumpserver_asset_name: editingConnection?.config.jumpserver_asset_name,
+              jumpserver_account: editingConnection?.config.jumpserver_account,
+              jumpserver_protocol: editingConnection?.config.jumpserver_protocol,
+              jumpserver_token_expires_at: editingConnection?.config.jumpserver_token_expires_at,
+              jumpserver_token_reusable: editingConnection?.config.jumpserver_token_reusable,
+            }
+          : {}),
+        host: trimmedHost,
+        port: resolvedPort,
+        username: username.trim(),
+        database: type !== 'ssh' ? database.trim() : undefined,
+        auth_type: type === 'ssh' ? authType : undefined,
+        default_path: type === 'ssh' ? defaultPath.trim() : undefined,
+        tls: type === 'es' ? tlsEnabled : undefined,
+        skip_tls_verify: type === 'es' && tlsEnabled ? skipTLSVerify : undefined,
+        sentinel: type === 'redis' ? sentinel : undefined,
+        master_name: type === 'redis' && sentinel ? masterName.trim() : undefined,
+        read_only: readOnly,
+        notes: notes.trim(),
+      },
+    };
+  };
 
   const handleTest = async () => {
     setTesting(true);
