@@ -293,7 +293,8 @@ func selectReleaseAssetForOS(rel *githubRelease, goos string) (downloadURL, asse
 			}
 		}
 	case "windows":
-		// Prefer standalone binary over Setup installer so in-app self-update replaces DevDock.exe in place.
+		// Prefer NSIS installer so Windows ships a single package that keeps shortcuts
+		// and Add/Remove Programs version metadata in sync during silent self-updates.
 		var fallback *githubReleaseAsset
 		for i := range rel.Assets {
 			a := &rel.Assets[i]
@@ -301,7 +302,7 @@ func selectReleaseAssetForOS(rel *githubRelease, goos string) (downloadURL, asse
 			if !strings.HasSuffix(lower, ".exe") {
 				continue
 			}
-			if !strings.Contains(lower, "setup") && !strings.Contains(lower, "installer") {
+			if isWindowsInstallerAsset(a.Name) {
 				return a.BrowserDownloadURL, a.Name, a.Size
 			}
 			if fallback == nil {
@@ -341,6 +342,11 @@ func detectAppBundlePath() string {
 	}
 }
 
+func isWindowsInstallerAsset(assetName string) bool {
+	lower := strings.ToLower(assetName)
+	return strings.HasSuffix(lower, ".exe") && (strings.Contains(lower, "setup") || strings.Contains(lower, "installer"))
+}
+
 func canSelfUpdate(assetName string) bool {
 	if assetName == "" {
 		return false
@@ -349,8 +355,7 @@ func canSelfUpdate(assetName string) bool {
 	case "darwin":
 		return detectAppBundlePath() != ""
 	case "windows":
-		lower := strings.ToLower(assetName)
-		return strings.HasSuffix(lower, ".exe") && !strings.Contains(lower, "setup") && !strings.Contains(lower, "installer")
+		return strings.HasSuffix(strings.ToLower(assetName), ".exe")
 	default:
 		return false
 	}
@@ -719,9 +724,58 @@ rm -rf "$TMPDIR" || true
 	)
 }
 
-func buildWindowsUpdateScript(logPath, newExePath, targetExe, tmpDir string, pid int) string {
+func buildWindowsUpdateScript(logPath, newAssetPath, targetExe, tmpDir string, pid int) string {
 	psEscape := func(s string) string {
 		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	}
+	if isWindowsInstallerAsset(filepath.Base(newAssetPath)) {
+		return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$log = %s
+$pidToWait = %d
+$src = %s
+$dst = %s
+$tmpDir = %s
+$dstDir = (Split-Path -Parent $dst).TrimEnd('\')
+
+Start-Transcript -Path $log -Append | Out-Null
+Write-Output "=== DevDock Windows silent installer update started $(Get-Date) ==="
+Write-Output "SRC=$src DST=$dst DIR=$dstDir PID=$pidToWait"
+
+for ($i = 0; $i -lt 50; $i++) {
+  if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 300
+}
+
+# Use ProcessStartInfo so NSIS receives raw "/S /D=<dir>" without PowerShell quoting /D=.
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = $src
+$psi.Arguments = "/S /D=$dstDir"
+$psi.UseShellExecute = $false
+$psi.CreateNoWindow = $true
+$proc = [System.Diagnostics.Process]::Start($psi)
+if (-not $proc) {
+  throw "无法启动安装程序 $src"
+}
+$proc.WaitForExit()
+Write-Output "Installer exit code: $($proc.ExitCode)"
+if ($proc.ExitCode -ne 0) {
+  throw "安装程序返回异常退出码 ($($proc.ExitCode))"
+}
+if (-not (Test-Path -LiteralPath $dst)) {
+  throw "安装完成后未找到目标程序 $dst"
+}
+
+Start-Process -FilePath $dst -WorkingDirectory $dstDir -WindowStyle Normal
+Start-Sleep -Milliseconds 800
+Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+Stop-Transcript | Out-Null
+`,
+			psEscape(logPath),
+			pid,
+			psEscape(newAssetPath),
+			psEscape(targetExe),
+			psEscape(tmpDir),
+		)
 	}
 	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 $log = %s
@@ -773,7 +827,7 @@ Stop-Transcript | Out-Null
 `,
 		psEscape(logPath),
 		pid,
-		psEscape(newExePath),
+		psEscape(newAssetPath),
 		psEscape(targetExe),
 		psEscape(tmpDir),
 	)

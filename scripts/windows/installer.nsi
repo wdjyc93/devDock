@@ -3,7 +3,7 @@
 !include "MUI2.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.2.12"
+  !define APP_VERSION "0.2.13"
 !endif
 !ifndef BIN_PATH
   !define BIN_PATH "..\..\bin\devdock-windows-amd64.exe"
@@ -52,9 +52,11 @@ Section "DevDock 主程序 (必选)" SecCore
   SectionIn RO
   SetOutPath "$INSTDIR"
 
-  ; Close any running DevDock instance so the binary can be replaced cleanly.
-  nsExec::ExecToLog 'taskkill /F /IM ${APP_EXE}'
-  Sleep 300
+  ; Close any running DevDock instance except this installer process itself
+  ; (prevents self-termination if the installer file was ever renamed to DevDock.exe).
+  System::Call 'kernel32::GetCurrentProcessId()i.r0'
+  nsExec::ExecToLog 'taskkill /F /FI "IMAGENAME eq ${APP_EXE}" /FI "PID ne $0"'
+  Sleep 500
 
   File "/oname=${APP_EXE}" "${BIN_PATH}"
   WriteUninstaller "$INSTDIR\Uninstall.exe"

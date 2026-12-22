@@ -58,6 +58,7 @@ func TestExtractChangelogSection(t *testing.T) {
 }
 
 func TestBuildWindowsUpdateScript(t *testing.T) {
+	// Standalone binary fallback mode
 	script := buildWindowsUpdateScript(
 		`C:\Users\张三\.devdock\update.log`,
 		`C:\Temp\devdock-new.exe`,
@@ -73,6 +74,24 @@ func TestBuildWindowsUpdateScript(t *testing.T) {
 	}
 	if !strings.Contains(script, "-WorkingDirectory $dstDir") || !strings.Contains(script, "Move-Item -LiteralPath $dst -Destination $backup") {
 		t.Fatalf("expected safe backup/retry replacement in script: %s", script)
+	}
+
+	// NSIS silent installer mode
+	instScript := buildWindowsUpdateScript(
+		`C:\Users\张三\.devdock\update.log`,
+		`C:\Temp\setup-devdock-amd64.exe`,
+		`C:\Users\张三\AppData\Local\Programs\DevDock\DevDock.exe`,
+		`C:\Temp\devdock-upd`,
+		67890,
+	)
+	if !strings.Contains(instScript, "$pidToWait = 67890") {
+		t.Fatalf("missing pid in installer script: %s", instScript)
+	}
+	if !strings.Contains(instScript, `ProcessStartInfo`) || !strings.Contains(instScript, `"/S /D=$dstDir"`) {
+		t.Fatalf("expected raw NSIS silent /S /D= launch via ProcessStartInfo: %s", instScript)
+	}
+	if !strings.Contains(instScript, "Start-Process -FilePath $dst -WorkingDirectory $dstDir") {
+		t.Fatalf("expected app relaunch after silent install: %s", instScript)
 	}
 }
 
@@ -94,28 +113,23 @@ func TestBuildMacUpdateScript(t *testing.T) {
 	}
 }
 
-func TestSelectReleaseAssetPrefersPortableOverSetup(t *testing.T) {
+func TestSelectReleaseAssetPrefersSetupInstaller(t *testing.T) {
 	rel := &githubRelease{
 		Assets: []githubReleaseAsset{
 			{Name: "DevDock-macOS-arm64.dmg", BrowserDownloadURL: "https://example.com/mac.dmg"},
-			{Name: "DevDock-Setup-amd64.exe", BrowserDownloadURL: "https://example.com/setup.exe"},
 			{Name: "devdock-windows-amd64.exe", BrowserDownloadURL: "https://example.com/app.exe"},
-			{Name: "setup-devdock-amd64.exe", BrowserDownloadURL: "https://example.com/setup-new.exe"},
+			{Name: "setup-devdock-amd64.exe", BrowserDownloadURL: "https://example.com/setup.exe"},
 		},
 	}
 	dl, name, _ := selectReleaseAssetForOS(rel, "windows")
-	if name != "devdock-windows-amd64.exe" || dl != "https://example.com/app.exe" {
-		t.Fatalf("expected standalone exe over setup installer, got name=%q url=%q", name, dl)
+	if name != "setup-devdock-amd64.exe" || dl != "https://example.com/setup.exe" {
+		t.Fatalf("expected setup installer for windows, got name=%q url=%q", name, dl)
+	}
+	if !isWindowsInstallerAsset(name) {
+		t.Fatalf("expected %q to be recognized as installer", name)
 	}
 	macDL, macName, _ := selectReleaseAssetForOS(rel, "darwin")
 	if macName != "DevDock-macOS-arm64.dmg" || macDL != "https://example.com/mac.dmg" {
 		t.Fatalf("expected mac dmg, got name=%q url=%q", macName, macDL)
-	}
-	// Ensure portable exe sorts before setup installer in both ASCII and case-insensitive order
-	// so older clients (<= v0.2.9) picking the first .exe still receive the standalone binary.
-	portable := "devdock-windows-amd64.exe"
-	installer := "setup-devdock-amd64.exe"
-	if !(portable < installer && strings.ToLower(portable) < strings.ToLower(installer)) {
-		t.Fatalf("expected %q to sort before %q", portable, installer)
 	}
 }
