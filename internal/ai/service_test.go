@@ -79,8 +79,13 @@ func TestBuildPromptAndInvocation(t *testing.T) {
 	}
 
 	winExts := candidateExtensionsForOS("windows")
-	if len(winExts) != 3 || winExts[0] != ".exe" || winExts[1] != ".cmd" {
-		t.Fatalf("expected windows candidate extensions without extensionless shim, got %v", winExts)
+	if len(winExts) != 5 || winExts[0] != ".exe" || winExts[1] != ".cmd" || winExts[3] != ".ps1" {
+		t.Fatalf("expected windows candidate extensions (.exe .cmd .bat .ps1 .com), got %v", winExts)
+	}
+	for _, ext := range winExts {
+		if ext == "" {
+			t.Fatalf("expected no extensionless entry in windows candidate extensions, got %v", winExts)
+		}
 	}
 
 	fu := BuildFollowUpPrompt("### 第 1 轮只读查询结果\n返回 1 行", false)
@@ -213,5 +218,34 @@ func TestImageMaterializeAndPrompt(t *testing.T) {
 	// Reject invalid mime
 	if _, _, _, err := svc.materializeImages([]ImageAttachment{{MimeType: "image/svg+xml", Data: pngB64}}); err == nil {
 		t.Fatalf("expected error for unsupported svg mime")
+	}
+}
+
+func TestResolveBinaryWindowsPs1AndPEFallback(t *testing.T) {
+	psDir := t.TempDir()
+	agyPs1 := filepath.Join(psDir, "agy.ps1")
+	if err := os.WriteFile(agyPs1, []byte("Write-Output '1.6.3'"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveBinaryInDirs("agy", "", "windows", []string{psDir}); got != agyPs1 {
+		t.Fatalf("expected .ps1 wrapper to resolve to %q, got %q", agyPs1, got)
+	}
+
+	shimDir := t.TempDir()
+	posixShim := filepath.Join(shimDir, "agy")
+	if err := os.WriteFile(posixShim, []byte("#!/bin/sh\necho hi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveBinaryInDirs("agy", "", "windows", []string{shimDir}); got != "" {
+		t.Fatalf("expected extensionless POSIX shim to be ignored on windows, got %q", got)
+	}
+
+	peDir := t.TempDir()
+	peBin := filepath.Join(peDir, "agy")
+	if err := os.WriteFile(peBin, []byte("MZ\x90\x00stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveBinaryInDirs("agy", "", "windows", []string{peDir}); got != peBin {
+		t.Fatalf("expected extensionless Windows PE binary to resolve to %q, got %q", peBin, got)
 	}
 }

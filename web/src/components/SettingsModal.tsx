@@ -185,6 +185,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
   }, [settingsModalOpen, activeTab]);
 
   useEffect(() => {
+    if (!settingsModalOpen || activeTab !== 'ai') return;
+    const onFocus = () => {
+      void probeAI();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsModalOpen, activeTab, settings.aiCustomPaths]);
+
+  useEffect(() => {
     if (!settingsModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -684,10 +694,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                           />
                         </div>
                         {IS_WINDOWS && p.id === 'agy' && !p.available && (
-                          <div className="flex items-center justify-between gap-2 rounded bg-[var(--bg-panel)]/80 px-2 py-1 text-[11px] text-[var(--text-muted)]">
-                            <span className="truncate">
-                              Windows 桌面端不含独立 CLI，PowerShell 安装：
-                              <code className="ml-1 font-mono-code text-[var(--text-secondary)]">
+                          <div className="flex items-start justify-between gap-2 rounded bg-[var(--bg-panel)]/80 px-2 py-1.5 text-[11px] text-[var(--text-muted)]">
+                            <span className="leading-relaxed break-all">
+                              Windows 桌面端不含独立 CLI（已自动扫描 %LOCALAPPDATA%\agy\bin 等目录及系统 PATH），可在 PowerShell 安装：
+                              <code className="ml-1 font-mono-code text-[var(--text-secondary)] select-all">
                                 {AGY_WIN_INSTALL_CMD}
                               </code>
                             </span>

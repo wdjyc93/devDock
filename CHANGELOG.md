@@ -2,6 +2,15 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.25 (2026-12-23)
+
+- **Windows AI CLI（`agy`）探测与负缓存修复**：
+  - 消除「未检测到可用 CLI」被缓存 2 分钟的负缓存逻辑：只要尚未检测到可用 CLI，用户安装 `agy` 后切回对话即可立即识别，不再持续提示未检测到。
+  - 扩展 Windows CLI 探测逻辑：支持 `.ps1` / `.com` 后缀及无后缀 Windows PE 可执行文件（仍自动过滤 npm 的 POSIX shell shim），补充 `.agy\bin`、`%LOCALAPPDATA%\agy`、`Programs\agy`、`antigravity-cli\bin`、WinGet 包目录、`ProgramFiles` 及注册表 `App Paths`，并支持通过注册表用户/系统环境变量展开 `Path` 中的自定义 `%VAR%`。
+  - 设置页「AI 助手 (CLI)」新增窗口重新聚焦自动复检，并完整展示 Windows PowerShell 安装命令避免截断。
+
+---
+
 ## v0.2.24 (2026-12-23)
 
 - **强制更新两阶段自动下载与就绪倒计时重启**：

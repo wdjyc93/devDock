@@ -14,46 +14,126 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
+func readWindowsRegistryEnvMap() map[string]string {
+	envMap := make(map[string]string)
+	for _, src := range []struct {
+		root registry.Key
+		sub  string
+	}{
+		{registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Session Manager\Environment`},
+		{registry.CURRENT_USER, `Environment`},
+		{registry.CURRENT_USER, `Volatile Environment`},
+	} {
+		k, err := registry.OpenKey(src.root, src.sub, registry.QUERY_VALUE)
+		if err != nil {
+			continue
+		}
+		names, rerr := k.ReadValueNames(0)
+		if rerr == nil {
+			for _, name := range names {
+				if val, _, gerr := k.GetStringValue(name); gerr == nil && val != "" {
+					if expanded, eerr := registry.ExpandString(val); eerr == nil && expanded != "" {
+						val = expanded
+					}
+					envMap[strings.ToUpper(name)] = val
+				}
+			}
+		}
+		_ = k.Close()
+	}
+	return envMap
+}
+
+func expandWithRegistryEnv(raw string, regEnv map[string]string) string {
+	expanded, _ := registry.ExpandString(raw)
+	if expanded == "" {
+		expanded = raw
+	}
+	if !strings.Contains(expanded, "%") || len(regEnv) == 0 {
+		return expanded
+	}
+	return winEnvVarRe.ReplaceAllStringFunc(expanded, func(match string) string {
+		key := strings.ToUpper(match[1 : len(match)-1])
+		if val, ok := regEnv[key]; ok && val != "" {
+			return val
+		}
+		if val := os.Getenv(match[1 : len(match)-1]); val != "" {
+			return val
+		}
+		return match
+	})
+}
+
 func platformSearchPaths(home string) []string {
 	var out []string
-	localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
-	appData := strings.TrimSpace(os.Getenv("APPDATA"))
-	programFiles := strings.TrimSpace(os.Getenv("ProgramFiles"))
+	regEnv := readWindowsRegistryEnvMap()
+	getEnvOrReg := func(key string) string {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
+		return strings.TrimSpace(regEnv[strings.ToUpper(key)])
+	}
+
+	if home == "" {
+		home = getEnvOrReg("USERPROFILE")
+	}
+	localApp := getEnvOrReg("LOCALAPPDATA")
+	appData := getEnvOrReg("APPDATA")
+	programFiles := getEnvOrReg("ProgramFiles")
 	if programFiles == "" {
 		programFiles = `C:\Program Files`
 	}
+	programW6432 := getEnvOrReg("ProgramW6432")
+	programFilesX86 := getEnvOrReg("ProgramFiles(x86)")
 
 	// Official Antigravity CLI (`agy.exe`) default Windows install location first.
 	if localApp != "" {
-		out = append(out, filepath.Join(localApp, "agy", "bin"))
+		out = append(out,
+			filepath.Join(localApp, "agy", "bin"),
+			filepath.Join(localApp, "agy"),
+		)
 	} else if home != "" {
-		out = append(out, filepath.Join(home, "AppData", "Local", "agy", "bin"))
+		out = append(out,
+			filepath.Join(home, "AppData", "Local", "agy", "bin"),
+			filepath.Join(home, "AppData", "Local", "agy"),
+		)
 	}
 
 	if home != "" {
 		out = append(out,
+			filepath.Join(home, ".agy", "bin"),
+			filepath.Join(home, ".agy"),
 			filepath.Join(home, ".gemini", "bin"),
 			filepath.Join(home, ".gemini", "antigravity", "bin"),
+			filepath.Join(home, ".gemini", "antigravity-cli", "bin"),
 			filepath.Join(home, ".antigravity", "bin"),
 			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, "bin"),
 			filepath.Join(home, ".claude", "local"),
 			filepath.Join(home, ".cargo", "bin"),
 			filepath.Join(home, ".bun", "bin"),
 			filepath.Join(home, ".volta", "bin"),
 			filepath.Join(home, "scoop", "shims"),
 			filepath.Join(home, "AppData", "Roaming", "npm"),
+			filepath.Join(home, "AppData", "Local", "Programs", "agy", "bin"),
+			filepath.Join(home, "AppData", "Local", "Programs", "agy"),
 			filepath.Join(home, "AppData", "Local", "Programs", "Antigravity", "bin"),
 			filepath.Join(home, "AppData", "Local", "Programs", "Antigravity"),
 			filepath.Join(home, "AppData", "Local", "Programs", "Ollama"),
 		)
 	}
-	if scoop := strings.TrimSpace(os.Getenv("SCOOP")); scoop != "" {
+	if scoop := getEnvOrReg("SCOOP"); scoop != "" {
 		out = append(out, filepath.Join(scoop, "shims"))
 	}
 	if localApp != "" {
 		out = append(out,
+			filepath.Join(localApp, "antigravity-cli", "bin"),
+			filepath.Join(localApp, "Programs", "agy", "bin"),
+			filepath.Join(localApp, "Programs", "agy"),
 			filepath.Join(localApp, "Programs", "Antigravity", "bin"),
 			filepath.Join(localApp, "Programs", "Antigravity"),
+			filepath.Join(localApp, "Programs", "Antigravity", "resources", "app", "bin"),
+			filepath.Join(localApp, "Programs", "Antigravity", "resources", "bin"),
 			filepath.Join(localApp, "Antigravity", "bin"),
 			filepath.Join(localApp, "Programs", "claude"),
 			filepath.Join(localApp, "AnthropicClaude"),
@@ -63,10 +143,18 @@ func platformSearchPaths(home string) []string {
 			filepath.Join(localApp, "Microsoft", "WinGet", "Links"),
 			filepath.Join(localApp, "Microsoft", "WindowsApps"),
 		)
+		for _, pkgPattern := range []string{"*agy*", "*Antigravity*", "*Claude*", "*Codex*", "*Gemini*", "*Ollama*"} {
+			if pkgs, err := filepath.Glob(filepath.Join(localApp, "Microsoft", "WinGet", "Packages", pkgPattern)); err == nil {
+				for _, pkgDir := range pkgs {
+					out = append(out, pkgDir, filepath.Join(pkgDir, "bin"))
+				}
+			}
+		}
 	}
 	if appData != "" {
 		out = append(out,
 			filepath.Join(appData, "npm"),
+			filepath.Join(appData, "agy", "bin"),
 			filepath.Join(appData, "Antigravity", "bin"),
 		)
 		if nvmBins, err := filepath.Glob(filepath.Join(appData, "nvm", "v*")); err == nil {
@@ -78,22 +166,60 @@ func platformSearchPaths(home string) []string {
 			out = append(out, fnmBins...)
 		}
 	}
-	if pnpmHome := strings.TrimSpace(os.Getenv("PNPM_HOME")); pnpmHome != "" {
+	if pnpmHome := getEnvOrReg("PNPM_HOME"); pnpmHome != "" {
 		out = append(out, pnpmHome)
 	}
-	if nvmSymlink := strings.TrimSpace(os.Getenv("NVM_SYMLINK")); nvmSymlink != "" {
+	if nvmSymlink := getEnvOrReg("NVM_SYMLINK"); nvmSymlink != "" {
 		out = append(out, nvmSymlink)
 	}
-	if choco := strings.TrimSpace(os.Getenv("ChocolateyInstall")); choco != "" {
+	if choco := getEnvOrReg("ChocolateyInstall"); choco != "" {
 		out = append(out, filepath.Join(choco, "bin"))
 	} else {
 		out = append(out, `C:\ProgramData\chocolatey\bin`)
 	}
 	out = append(out,
+		filepath.Join(programFiles, "agy", "bin"),
+		filepath.Join(programFiles, "agy"),
 		filepath.Join(programFiles, "Antigravity", "bin"),
+		filepath.Join(programFiles, "Antigravity"),
 		filepath.Join(programFiles, "Ollama"),
 		filepath.Join(programFiles, "nodejs"),
 	)
+	if programW6432 != "" {
+		out = append(out,
+			filepath.Join(programW6432, "agy", "bin"),
+			filepath.Join(programW6432, "Antigravity", "bin"),
+		)
+	}
+	if programFilesX86 != "" {
+		out = append(out,
+			filepath.Join(programFilesX86, "agy", "bin"),
+			filepath.Join(programFilesX86, "Antigravity", "bin"),
+		)
+	}
+
+	// Check Windows App Paths registrations for supported CLIs.
+	for _, exeName := range []string{"agy.exe", "claude.exe", "codex.exe", "gemini.exe", "ollama.exe"} {
+		for _, root := range []registry.Key{registry.CURRENT_USER, registry.LOCAL_MACHINE} {
+			sub := `Software\Microsoft\Windows\CurrentVersion\App Paths\` + exeName
+			if k, err := registry.OpenKey(root, sub, registry.QUERY_VALUE); err == nil {
+				if val, _, gerr := k.GetStringValue(""); gerr == nil && val != "" {
+					cleanVal := strings.Trim(strings.TrimSpace(expandWithRegistryEnv(val, regEnv)), "\"")
+					if cleanVal != "" {
+						out = append(out, filepath.Dir(cleanVal))
+					}
+				}
+				if pval, _, gerr := k.GetStringValue("Path"); gerr == nil && pval != "" {
+					for _, p := range filepath.SplitList(expandWithRegistryEnv(pval, regEnv)) {
+						if trimmed := strings.Trim(strings.TrimSpace(p), "\""); trimmed != "" {
+							out = append(out, trimmed)
+						}
+					}
+				}
+				_ = k.Close()
+			}
+		}
+	}
 
 	// Read persisted User and System PATH from Registry in case GUI process inherited a stale environment.
 	for _, src := range []struct {
@@ -105,10 +231,7 @@ func platformSearchPaths(home string) []string {
 	} {
 		if k, err := registry.OpenKey(src.root, src.sub, registry.QUERY_VALUE); err == nil {
 			if rawPath, _, gerr := k.GetStringValue("Path"); gerr == nil && rawPath != "" {
-				expanded, _ := registry.ExpandString(rawPath)
-				if expanded == "" {
-					expanded = rawPath
-				}
+				expanded := expandWithRegistryEnv(rawPath, regEnv)
 				for _, p := range filepath.SplitList(expanded) {
 					if trimmed := strings.Trim(strings.TrimSpace(p), "\""); trimmed != "" {
 						out = append(out, trimmed)
