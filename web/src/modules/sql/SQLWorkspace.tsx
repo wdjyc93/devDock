@@ -18,6 +18,7 @@ import {
   FileCode2,
   FilePlus2,
   History,
+  KeyRound,
   Maximize2,
   Play,
   Plus,
@@ -1488,6 +1489,21 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
   const selectedRowsSet = useMemo(() => new Set(selectedRows), [selectedRows]);
 
+  const resultColumnMetaMap = useMemo(() => {
+    const map = new Map<string, SQLColumnInfo>();
+    const sqlTarget =
+      extractSingleTableTargetFromSQL(currentExec?.executedSQL) ||
+      (isTableMode && previewTarget?.tableName ? { table: previewTarget.tableName } : null);
+    const tbl = sqlTarget?.table;
+    if (!tbl) return map;
+    const cols =
+      columnsByTable[tbl] ||
+      (tableSchema && tableSchema.table === tbl ? tableSchema.columns : undefined) ||
+      [];
+    cols.forEach((c) => map.set(c.name, c));
+    return map;
+  }, [currentExec?.executedSQL, isTableMode, previewTarget?.tableName, columnsByTable, tableSchema]);
+
   const getOrderedSelectedRows = useCallback((): { row: Record<string, unknown>; originalIdx: number }[] => {
     if (!execResult?.is_query) return [];
     if (selectedRows.length === 0) return [];
@@ -2934,30 +2950,38 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                   </th>
                   {execResult.columns.map((col, idx) => {
                     const sortDir = resultSort?.col === col ? resultSort.dir : null;
+                    const colMeta = resultColumnMetaMap.get(col);
+                    const colTypeLabel = (
+                      colMeta?.data_type ||
+                      execResult.column_types[idx] ||
+                      ''
+                    ).toUpperCase();
                     return (
                       <th
                         key={col + idx}
                         title={`点击字段名复制 · 点击空白处按 ${col} 排序`}
                         onClick={() => toggleColumnSort(col)}
-                        className="group border-r border-[var(--border-subtle)] px-3 py-2 text-left font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none"
+                        className="group border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-left align-top font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none"
                       >
-                        <span className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            title={`点击复制字段名：${col}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              copyText(col, `已复制字段名：${col}`);
-                            }}
-                            className="font-semibold text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
-                          >
-                            {col}
-                          </button>
-                          {execResult.column_types[idx] && (
-                            <span className="rounded bg-[var(--bg-panel)] px-1 py-px text-[11px] font-normal text-[var(--text-muted)]">
-                              {execResult.column_types[idx]}
-                            </span>
-                          )}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 min-w-0">
+                            {colMeta?.primary_key && (
+                              <span title="主键列" className="inline-flex shrink-0">
+                                <KeyRound className="h-3 w-3 text-[var(--warning)]" />
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              title={`点击复制字段名：${col}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                copyText(col, `已复制字段名：${col}`);
+                              }}
+                              className="font-semibold leading-tight text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                            >
+                              {col}
+                            </button>
+                          </span>
                           {sortDir === 'asc' ? (
                             <ArrowUp className="h-3 w-3 text-[var(--accent)] shrink-0" />
                           ) : sortDir === 'desc' ? (
@@ -2965,7 +2989,12 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                           ) : (
                             <ArrowUpDown className="h-2.5 w-2.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-60 shrink-0" />
                           )}
-                        </span>
+                        </div>
+                        {colTypeLabel && (
+                          <div className="mt-0.5 font-normal text-[11px] leading-tight text-[var(--text-muted)]">
+                            {colTypeLabel}
+                          </div>
+                        )}
                       </th>
                     );
                   })}
@@ -2992,7 +3021,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                         key={originalIdx}
                         className={
                           isRowSelected
-                            ? 'bg-[var(--accent-soft)]/55'
+                            ? 'bg-[var(--accent)]/22 hover:bg-[var(--accent)]/26'
                             : displayIdx % 2 === 1
                               ? 'bg-[var(--bg-sidebar)]/40 hover:bg-[var(--bg-hover)]/75'
                               : 'bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)]/75'
@@ -3004,7 +3033,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                           onContextMenu={(e) => handleResultRowContextMenu(originalIdx, displayIdx, e)}
                           className={`border-r border-[var(--border-subtle)] px-2 py-1.5 text-center text-[11px] tabular-nums cursor-pointer select-none ${
                             isRowSelected
-                              ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                              ? 'bg-[var(--accent)]/30 font-semibold text-[var(--accent)]'
                               : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]'
                           }`}
                         >
@@ -3033,15 +3062,15 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                 })
                               }
                               onDoubleClick={() => openCellDetail(originalIdx, col, val)}
-                              className={`max-w-xs truncate border-r border-[var(--border-subtle)] px-3 py-1.5 cursor-pointer tabular-nums select-none ${
+                              className={`max-w-xs truncate border-r border-[var(--border-subtle)] px-2.5 py-1.5 cursor-pointer tabular-nums select-none ${
                                 isNum ? 'text-right' : 'text-left'
                               } ${
                                 isNull
                                   ? isSel
-                                    ? 'italic bg-[var(--accent-soft)] ring-1 ring-inset ring-[var(--accent)]/60 text-[var(--text-primary)]'
+                                    ? 'italic bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
                                     : 'italic text-[var(--text-muted)]'
                                   : isSel
-                                    ? 'bg-[var(--accent-soft)] ring-1 ring-inset ring-[var(--accent)]/60 text-[var(--text-primary)]'
+                                    ? 'bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
                                     : 'text-[var(--text-primary)]'
                               }`}
                               title={`单击选中 (${formatShortcut('C')} 复制值)，双击查看完整内容，右击复制 SQL`}
