@@ -528,6 +528,8 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 				effReq := req
 				effReq.Provider = ai.ProviderAgy
 				effReq.ImagePaths = agySess.ImagePaths()
+				effReq.PromptFilePath = agySess.PromptFilePath()
+				effReq.ContextFilePath = agySess.ContextFilePath()
 				roundPrompt = ai.BuildPrompt(effReq)
 			} else {
 				roundPrompt = ai.BuildFollowUpPrompt(roundResults.String(), req.FinalSummaryOnly)

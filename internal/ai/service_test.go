@@ -74,8 +74,21 @@ func TestBuildPromptAndInvocation(t *testing.T) {
 	}
 
 	args, stdin := buildCLIInvocation(ProviderInfo{ID: ProviderAgy}, StreamRequest{Model: "gemini-4-hydrogen", Effort: "low"}, "hi")
-	if stdin != "" || args[len(args)-1] != "-p=hi" {
-		t.Fatalf("unexpected agy invocation: args=%v stdin=%q", args, stdin)
+	if !strings.Contains(strings.Join(args, " "), "--input-format stream-json") || strings.Contains(strings.Join(args, " "), "-p=hi") {
+		t.Fatalf("expected agy to use stdin stream-json without -p= arg: args=%v", args)
+	}
+	if !strings.Contains(stdin, `"content":"hi"`) || !strings.HasSuffix(stdin, "\n") {
+		t.Fatalf("unexpected agy stdin NDJSON payload: %q", stdin)
+	}
+
+	gemArgs, gemStdin := buildCLIInvocation(ProviderInfo{ID: ProviderGemini}, StreamRequest{Model: "gemini-2.5-pro"}, "long prompt body")
+	if gemStdin != "long prompt body" || strings.Join(gemArgs, " ") != "-p  -o stream-json -m gemini-2.5-pro" {
+		t.Fatalf("expected gemini prompt on stdin with empty -p arg: args=%v stdin=%q", gemArgs, gemStdin)
+	}
+
+	claudeArgsTextFile, _ := buildCLIInvocation(ProviderInfo{ID: ProviderClaude}, StreamRequest{PromptFilePath: "attachments/prompt-1.txt"}, "hi")
+	if !strings.Contains(strings.Join(claudeArgsTextFile, " "), "--allowedTools Read") {
+		t.Fatalf("expected claude Read tool enabled when PromptFilePath is set: %v", claudeArgsTextFile)
 	}
 
 	winExts := candidateExtensionsForOS("windows")
@@ -247,5 +260,50 @@ func TestResolveBinaryWindowsPs1AndPEFallback(t *testing.T) {
 	}
 	if got := resolveBinaryInDirs("agy", "", "windows", []string{peDir}); got != peBin {
 		t.Fatalf("expected extensionless Windows PE binary to resolve to %q, got %q", peBin, got)
+	}
+}
+
+func TestMaterializeLargeInputsAndBuildPrompt(t *testing.T) {
+	svc := NewService(t.TempDir())
+	hugePrompt := "HEAD_MARKER\n" + strings.Repeat("日志行 detail=abc123\n", 2500) + "TAIL_MARKER"
+	hugeCtx := "CTX_HEAD\n" + strings.Repeat("field_col varchar(64)\n", 1800) + "CTX_TAIL"
+
+	promptRel, ctxRel, cleanup, err := svc.materializeLargeInputs(ProviderAgy, hugePrompt, hugeCtx)
+	if err != nil {
+		t.Fatalf("materializeLargeInputs failed: %v", err)
+	}
+	if promptRel == "" || ctxRel == "" {
+		t.Fatalf("expected both prompt and context sandbox files, got prompt=%q ctx=%q", promptRel, ctxRel)
+	}
+
+	rawPrompt, err := os.ReadFile(filepath.Join(svc.sandboxDir, filepath.FromSlash(promptRel)))
+	if err != nil || string(rawPrompt) != hugePrompt {
+		t.Fatalf("expected full untruncated prompt persisted on disk (%d bytes), got len=%d err=%v", len(hugePrompt), len(rawPrompt), err)
+	}
+	rawCtx, err := os.ReadFile(filepath.Join(svc.sandboxDir, filepath.FromSlash(ctxRel)))
+	if err != nil || string(rawCtx) != hugeCtx {
+		t.Fatalf("expected full untruncated context persisted on disk (%d bytes), got len=%d err=%v", len(hugeCtx), len(rawCtx), err)
+	}
+
+	built := BuildPrompt(StreamRequest{
+		Provider:        ProviderAgy,
+		Prompt:          hugePrompt,
+		Context:         hugeCtx,
+		PromptFilePath:  promptRel,
+		ContextFilePath: ctxRel,
+	})
+	if !strings.Contains(built, "HEAD_MARKER") || !strings.Contains(built, "TAIL_MARKER") {
+		t.Fatalf("expected both head and tail preserved inline in BuildPrompt")
+	}
+	if !strings.Contains(built, promptRel) || !strings.Contains(built, ctxRel) {
+		t.Fatalf("expected sandbox file references in BuildPrompt")
+	}
+	if !strings.Contains(built, "只读文件查看工具") {
+		t.Fatalf("expected read-only file tool permission note when sandbox text files exist")
+	}
+
+	cleanup()
+	if _, statErr := os.Stat(filepath.Join(svc.sandboxDir, filepath.FromSlash(promptRel))); !os.IsNotExist(statErr) {
+		t.Fatalf("expected prompt temp file removed on cleanup, err=%v", statErr)
 	}
 }

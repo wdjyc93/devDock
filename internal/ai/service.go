@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 type ProviderID string
@@ -79,6 +80,17 @@ type StreamRequest struct {
 	QueryConnection   string            `json:"-"`
 	QueryRoundResults string            `json:"-"`
 	ImagePaths        []string          `json:"-"` // Server-populated relative paths in sandboxDir
+	PromptFilePath    string            `json:"-"` // Server-populated relative path when user prompt is materialized to disk
+	ContextFilePath   string            `json:"-"` // Server-populated relative path when workspace context exceeds inline cap
+}
+
+const (
+	maxInlineUserPromptBytes = 16 * 1024
+	maxInlineContextBytes    = 24 * 1024
+)
+
+func (r StreamRequest) hasSandboxAttachments() bool {
+	return len(r.ImagePaths) > 0 || r.PromptFilePath != "" || r.ContextFilePath != ""
 }
 
 type providerSpec struct {
@@ -566,11 +578,15 @@ func BuildPrompt(req StreamRequest) string {
 		b.WriteString("   - `mode` 取值：`\"replace\"` 表示替换当前文档内容（适合改写/整理/空文档直接写入），`\"append\"` 表示追加到当前文档末尾。\n")
 		b.WriteString("   - 若 `content` 中需要包含 Markdown 代码块，请确保外层使用四个反引号 ````devdock_doc_edit 并将内容以合法 JSON 字符串写入 `content`。\n")
 		b.WriteString("   - 输出该代码块后，再用 1~2 句话简要说明已修改或写入的内容。\n")
-		if len(req.ImagePaths) > 0 && req.Provider != ProviderCodex && req.Provider != ProviderOllama {
-			b.WriteString("   - 若需要查看下方用户附加的图片文件，允许使用只读文件查看工具读取图片。\n")
+		if req.hasSandboxAttachments() && req.Provider != ProviderCodex && req.Provider != ProviderOllama {
+			b.WriteString("   - 若需要查看下方用户附加的图片或超长文本沙箱文件，允许使用只读文件查看工具读取。\n")
 		}
 	} else if req.CanQueryReadOnly {
-		b.WriteString("2. 不要调用本地文件编辑、终端命令执行或浏览工具；但你可以且应当在需要核实真实表名/字段/关联关系/样例数据时，通过 DevDock 后端代理执行【严格只读】数据库/ES查询（写入/DDL 会被平台强制拦截，且不会暴露任何连接凭据）。\n")
+		if req.hasSandboxAttachments() && req.Provider != ProviderCodex && req.Provider != ProviderOllama {
+			b.WriteString("2. 不要调用本地文件编辑、终端命令执行或浏览工具（若下方附带了沙箱图片或超长文本文件，允许使用只读文件查看工具读取）；但你可以且应当在需要核实真实表名/字段/关联关系/样例数据时，通过 DevDock 后端代理执行【严格只读】数据库/ES查询（写入/DDL 会被平台强制拦截，且不会暴露任何连接凭据）。\n")
+		} else {
+			b.WriteString("2. 不要调用本地文件编辑、终端命令执行或浏览工具；但你可以且应当在需要核实真实表名/字段/关联关系/样例数据时，通过 DevDock 后端代理执行【严格只读】数据库/ES查询（写入/DDL 会被平台强制拦截，且不会暴露任何连接凭据）。\n")
+		}
 		switch req.QueryEngine {
 		case "es":
 			b.WriteString("   只读查询调用方式：当你需要实时查询 Elasticsearch / OpenSearch（例如 `_cat/indices`、`_mapping` 或只读 `_search`/`_count`）时，在回复中输出如下专用代码块：\n")
@@ -588,8 +604,8 @@ func BuildPrompt(req StreamRequest) string {
 			b.WriteString("   支持一次输出 1~5 条独立的 `SELECT`/`SHOW`/`DESCRIBE`/`EXPLAIN`（后端会并发执行并 `LIMIT 50` 脱敏返回，请尽量合并到同一轮以减少轮次）。若遇 Doris/StarRocks 等数仓或 `DESCRIBE` 返回 `malformed packet`，请勿继续尝试 `DESCRIBE`，改用 `information_schema.columns` 或 `SHOW CREATE TABLE`。若上下文涉及泛微 `ecology` 表单，字段中文名通常位于 `workflow_billfield` JOIN `HtmlLabelInfo(id=fieldlabel AND languageid=7)`，选项位于 `workflow_selectitem`。信息足够后请直接给出最终结论或完整 SQL，绝对不要声称没有权限执行查询。\n")
 		}
 	} else {
-		if len(req.ImagePaths) > 0 && req.Provider != ProviderCodex && req.Provider != ProviderOllama {
-			b.WriteString("2. 不要调用任何文件编辑、本地命令执行或浏览工具；仅允许使用只读文件查看工具读取下方用户附加的图片文件，直接输出技术分析与可执行代码。\n")
+		if req.hasSandboxAttachments() && req.Provider != ProviderCodex && req.Provider != ProviderOllama {
+			b.WriteString("2. 不要调用任何文件编辑、本地命令执行或浏览工具；仅允许使用只读文件查看工具读取下方用户附加的图片或超长文本沙箱文件，直接输出技术分析与可执行代码。\n")
 		} else {
 			b.WriteString("2. 不要调用任何文件编辑、本地命令执行或浏览工具；直接输出技术分析与可执行代码。\n")
 		}
@@ -612,8 +628,22 @@ func BuildPrompt(req StreamRequest) string {
 	}
 
 	b.WriteString("\n当前请求：\n")
-	b.WriteString(strings.TrimSpace(req.Prompt))
-	b.WriteString("\n")
+	trimmedPrompt := strings.TrimSpace(req.Prompt)
+	if req.PromptFilePath != "" && len(trimmedPrompt) > maxInlineUserPromptBytes {
+		head := truncateUTF8Bytes(trimmedPrompt, 4*1024)
+		tail := truncateUTF8Tail(trimmedPrompt, 4*1024)
+		lineCount := strings.Count(trimmedPrompt, "\n") + 1
+		b.WriteString(head)
+		b.WriteString(fmt.Sprintf(
+			"\n\n...(中间部分已折叠：用户共输入 %d 字节 / %d 行，完整未截断原文已保存至当前沙箱工作目录文件 `%s`，请务必先使用只读文件查看工具读取完整内容后再作答)...\n\n",
+			len(trimmedPrompt), lineCount, req.PromptFilePath,
+		))
+		b.WriteString(tail)
+		b.WriteString("\n")
+	} else {
+		b.WriteString(trimmedPrompt)
+		b.WriteString("\n")
+	}
 
 	if len(req.ImagePaths) > 0 {
 		if req.Provider == ProviderCodex || req.Provider == ProviderOllama {
@@ -665,7 +695,13 @@ func BuildPrompt(req StreamRequest) string {
 
 	if ctxText := strings.TrimSpace(req.Context); ctxText != "" {
 		b.WriteString("\n--- 当前工作区脱敏上下文 ---\n")
-		b.WriteString(truncateUTF8Bytes(ctxText, 24*1024))
+		b.WriteString(truncateUTF8Bytes(ctxText, maxInlineContextBytes))
+		if req.ContextFilePath != "" && len(ctxText) > maxInlineContextBytes {
+			b.WriteString(fmt.Sprintf(
+				"\n...(上下文超过 24KB，完整未截断内容共 %d 字节已保存至沙箱文件 `%s`，如需查看其余部分可使用只读文件查看工具读取)",
+				len(ctxText), req.ContextFilePath,
+			))
+		}
 		b.WriteString("\n--- 上下文结束 ---\n")
 	}
 
@@ -969,6 +1005,77 @@ func (s *Service) materializeImages(images []ImageAttachment) (relPaths []string
 	return relPaths, rawBase64, cleanup, nil
 }
 
+func truncateUTF8Tail(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return s[start:]
+}
+
+func (s *Service) materializeLargeInputs(provider ProviderID, prompt string, ctxText string) (promptRel, ctxRel string, cleanup func(), err error) {
+	cleanup = func() {}
+	if provider == ProviderOllama {
+		return "", "", cleanup, nil
+	}
+	trimmedPrompt := strings.TrimSpace(prompt)
+	trimmedCtx := strings.TrimSpace(ctxText)
+	needPrompt := len(trimmedPrompt) > maxInlineUserPromptBytes
+	needCtx := len(trimmedCtx) > maxInlineContextBytes
+	if !needPrompt && !needCtx {
+		return "", "", cleanup, nil
+	}
+
+	attDir := filepath.Join(s.sandboxDir, "attachments")
+	if mkErr := os.MkdirAll(attDir, 0o700); mkErr != nil {
+		return "", "", cleanup, fmt.Errorf("创建长文本临时目录失败: %w", mkErr)
+	}
+
+	var created []string
+	cleanup = func() {
+		for _, p := range created {
+			_ = os.Remove(p)
+		}
+		_ = os.Remove(attDir)
+	}
+
+	writeText := func(prefix, content string) (string, error) {
+		var rnd [6]byte
+		_, _ = rand.Read(rnd[:])
+		fileName := fmt.Sprintf("%s-%d-%s.txt", prefix, time.Now().UnixNano(), hex.EncodeToString(rnd[:]))
+		absPath := filepath.Join(attDir, fileName)
+		if wErr := os.WriteFile(absPath, []byte(content), 0o600); wErr != nil {
+			return "", wErr
+		}
+		created = append(created, absPath)
+		return filepath.ToSlash(filepath.Join("attachments", fileName)), nil
+	}
+
+	if needPrompt {
+		rel, wErr := writeText("prompt", trimmedPrompt)
+		if wErr != nil {
+			cleanup()
+			return "", "", func() {}, fmt.Errorf("写入超长用户输入临时文件失败: %w", wErr)
+		}
+		promptRel = rel
+	}
+	if needCtx {
+		rel, wErr := writeText("context", trimmedCtx)
+		if wErr != nil {
+			cleanup()
+			return "", "", func() {}, fmt.Errorf("写入超长上下文临时文件失败: %w", wErr)
+		}
+		ctxRel = rel
+	}
+	return promptRel, ctxRel, cleanup, nil
+}
+
 func (s *Service) Stream(
 	ctx context.Context,
 	req StreamRequest,
@@ -1012,18 +1119,21 @@ func (s *Service) Stream(
 	}
 	defer cleanupImages()
 
+	promptRel, ctxRel, cleanupTexts, err := s.materializeLargeInputs(chosen.ID, req.Prompt, req.Context)
+	if err != nil {
+		return err
+	}
+	defer cleanupTexts()
+
 	effectiveReq := req
 	effectiveReq.Provider = chosen.ID
 	effectiveReq.ImagePaths = relPaths
+	effectiveReq.PromptFilePath = promptRel
+	effectiveReq.ContextFilePath = ctxRel
 
 	fullPrompt := BuildPrompt(effectiveReq)
 	if chosen.ID == ProviderOllama {
 		return s.streamOllama(ctx, *chosen, effectiveReq, fullPrompt, rawBase64, onDelta)
-	}
-
-	if runtime.GOOS == "windows" && (chosen.ID == ProviderAgy || chosen.ID == ProviderGemini) {
-		// Prevent Windows CreateProcessW 32,767 UTF-16 char command-line overflow while keeping user prompt at the top.
-		fullPrompt = capPromptForWindowsArg(fullPrompt, 28000)
 	}
 
 	args, stdinData := buildCLIInvocation(*chosen, effectiveReq, fullPrompt)
@@ -1103,16 +1213,19 @@ func (s *Service) Stream(
 // AgySession maintains a single live `agy --input-format stream-json --output-format stream-json`
 // process across multiple query rounds so round 1..N pay zero CLI/server cold-start and zero schema re-upload.
 type AgySession struct {
-	provider      ProviderInfo
-	cmd           *exec.Cmd
-	stdin         io.WriteCloser
-	lines         chan string
-	stderr        *bytes.Buffer
-	waitDone      chan error
-	imagePaths    []string
-	cleanupImages func()
-	mu            sync.Mutex
-	closed        bool
+	provider        ProviderInfo
+	cmd             *exec.Cmd
+	stdin           io.WriteCloser
+	lines           chan string
+	stderr          *bytes.Buffer
+	waitDone        chan error
+	imagePaths      []string
+	promptFilePath  string
+	contextFilePath string
+	cleanupImages   func()
+	cleanupTexts    func()
+	mu              sync.Mutex
+	closed          bool
 }
 
 func (s *Service) spawnAgySession(ctx context.Context, chosen ProviderInfo, model, eff string) (*AgySession, error) {
@@ -1295,6 +1408,11 @@ func (s *Service) TryStartAgySession(
 	if err != nil {
 		return nil, err
 	}
+	promptRel, ctxRel, cleanupTexts, err := s.materializeLargeInputs(ProviderAgy, req.Prompt, req.Context)
+	if err != nil {
+		cleanupImages()
+		return nil, err
+	}
 
 	model := strings.TrimSpace(req.Model)
 	eff := strings.TrimSpace(req.Effort)
@@ -1305,17 +1423,24 @@ func (s *Service) TryStartAgySession(
 
 	if warm := s.takeWarmAgySession(sig); warm != nil {
 		warm.imagePaths = relPaths
+		warm.promptFilePath = promptRel
+		warm.contextFilePath = ctxRel
 		warm.cleanupImages = cleanupImages
+		warm.cleanupTexts = cleanupTexts
 		return warm, nil
 	}
 
 	sess, err := s.spawnAgySession(ctx, *chosen, model, eff)
 	if err != nil {
 		cleanupImages()
+		cleanupTexts()
 		return nil, err
 	}
 	sess.imagePaths = relPaths
+	sess.promptFilePath = promptRel
+	sess.contextFilePath = ctxRel
 	sess.cleanupImages = cleanupImages
+	sess.cleanupTexts = cleanupTexts
 	return sess, nil
 }
 
@@ -1323,8 +1448,16 @@ func (a *AgySession) ImagePaths() []string {
 	return a.imagePaths
 }
 
-func (a *AgySession) SendRound(ctx context.Context, promptText string, onDelta func(text string)) error {
-	payload, err := json.Marshal(struct {
+func (a *AgySession) PromptFilePath() string {
+	return a.promptFilePath
+}
+
+func (a *AgySession) ContextFilePath() string {
+	return a.contextFilePath
+}
+
+func marshalAgyUserMessage(promptText string) ([]byte, error) {
+	return json.Marshal(struct {
 		Event   string `json:"event"`
 		Message struct {
 			Role    string `json:"role"`
@@ -1340,6 +1473,10 @@ func (a *AgySession) SendRound(ctx context.Context, promptText string, onDelta f
 			Content: promptText,
 		},
 	})
+}
+
+func (a *AgySession) SendRound(ctx context.Context, promptText string, onDelta func(text string)) error {
+	payload, err := marshalAgyUserMessage(promptText)
 	if err != nil {
 		return err
 	}
@@ -1448,6 +1585,9 @@ func (a *AgySession) Close() {
 	if a.cleanupImages != nil {
 		a.cleanupImages()
 	}
+	if a.cleanupTexts != nil {
+		a.cleanupTexts()
+	}
 }
 
 func buildCLIInvocation(p ProviderInfo, req StreamRequest, fullPrompt string) (args []string, stdin string) {
@@ -1457,6 +1597,7 @@ func buildCLIInvocation(p ProviderInfo, req StreamRequest, fullPrompt string) (a
 		args = []string{
 			"--disable-slash-commands",
 			"--sandbox",
+			"--input-format", "stream-json",
 			"--output-format", "stream-json",
 		}
 		if model != "" {
@@ -1467,6 +1608,9 @@ func buildCLIInvocation(p ProviderInfo, req StreamRequest, fullPrompt string) (a
 			eff = "low"
 		}
 		args = append(args, "--effort", eff)
+		if payload, err := marshalAgyUserMessage(fullPrompt); err == nil {
+			return args, string(payload) + "\n"
+		}
 		args = append(args, "-p="+fullPrompt)
 		return args, ""
 
@@ -1478,7 +1622,7 @@ func buildCLIInvocation(p ProviderInfo, req StreamRequest, fullPrompt string) (a
 			"--include-partial-messages",
 			"--permission-mode", "plan",
 		}
-		if len(req.ImagePaths) > 0 {
+		if req.hasSandboxAttachments() {
 			args = append(args, "--tools", "Read", "--allowedTools", "Read")
 		} else {
 			args = append(args, "--tools", "")
@@ -1506,13 +1650,13 @@ func buildCLIInvocation(p ProviderInfo, req StreamRequest, fullPrompt string) (a
 
 	case ProviderGemini:
 		args = []string{
-			"-p", fullPrompt,
+			"-p", "",
 			"-o", "stream-json",
 		}
 		if model != "" {
 			args = append(args, "-m", model)
 		}
-		return args, ""
+		return args, fullPrompt
 	}
 	return []string{fullPrompt}, ""
 }

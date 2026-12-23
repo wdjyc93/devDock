@@ -555,6 +555,13 @@ export const AIDrawer: React.FC = () => {
   };
 
   useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), 176)}px`;
+  }, [input]);
+
+  useEffect(() => {
     if (!streaming) return;
     setNowMs(Date.now());
     const timer = window.setInterval(() => {
@@ -2409,7 +2416,7 @@ export const AIDrawer: React.FC = () => {
                   : '生成中：输入新条件后按 Enter 可直接打断并继续...'
                 : '提问表结构定位、SQL / DSL 编写或报错排查，支持粘贴截图...'
             }
-            className="w-full resize-none bg-transparent text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+            className="w-full max-h-44 resize-none overflow-y-auto bg-transparent text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
           <input
             ref={fileInputRef}
@@ -2470,6 +2477,14 @@ export const AIDrawer: React.FC = () => {
               {lastMeta?.version && (
                 <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums truncate">
                   {lastMeta.version}
+                </span>
+              )}
+              {input.length >= 4000 && (
+                <span
+                  title="长文本会通过标准输入及沙箱附件完整传递给 AI，不会被命令行截断"
+                  className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums shrink-0"
+                >
+                  · {(new Blob([input]).size / 1024).toFixed(1)} KB
                 </span>
               )}
             </div>
