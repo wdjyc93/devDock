@@ -5,7 +5,6 @@ import { DEVDOCK_MONACO_BASE_OPTIONS, getDevDockMonacoTheme } from '@/lib/monaco
 import {
   ArrowDownAZ,
   Braces,
-  Copy,
   Download,
   Edit3,
   Eye,
@@ -1423,13 +1422,6 @@ export const TextEditorWorkspace: React.FC = () => {
     pushToast({ kind: 'info', title: '已移除空行' });
   };
 
-  const copyAll = () => {
-    navigator.clipboard
-      ?.writeText(activeDoc.content)
-      .then(() => pushToast({ kind: 'info', title: '已复制全部文本' }))
-      .catch(() => pushToast({ kind: 'error', title: '复制失败' }));
-  };
-
   const lineCount = useMemo(
     () => (activeDoc.content === '' ? 1 : activeDoc.content.split(/\r?\n/).length),
     [activeDoc.content]
@@ -1823,15 +1815,6 @@ export const TextEditorWorkspace: React.FC = () => {
           >
             <GitCompare className="h-3 w-3" />
             <span>Diff</span>
-          </button>
-          <button
-            type="button"
-            onClick={copyAll}
-            title="复制全部内容"
-            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            <Copy className="h-3 w-3" />
-            <span>复制</span>
           </button>
         </div>
       </div>

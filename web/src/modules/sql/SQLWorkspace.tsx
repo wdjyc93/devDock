@@ -2734,17 +2734,6 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 </span>
               )}
             </button>
-            {execResult?.is_query && (
-              <button
-                type="button"
-                onClick={() => void handleExportCSV()}
-                title="导出当前查询结果为 CSV 文件（含 UTF-8 BOM，Excel 无乱码）"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-              >
-                <Download className="h-3 w-3" />
-                导出 CSV
-              </button>
-            )}
           </div>
         </div>
         )}
@@ -2841,7 +2830,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             className={`group relative flex h-1.5 shrink-0 cursor-row-resize touch-none items-center justify-center border-t border-[var(--border-subtle)] transition-colors ${
               resizingEditor
                 ? 'bg-[var(--accent)]/20'
-                : 'bg-[var(--bg-sidebar)] hover:bg-[var(--accent)]/12'
+                : 'bg-[var(--bg-canvas)] hover:bg-[var(--accent)]/12'
             }`}
           >
             <span
@@ -2855,7 +2844,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         )}
 
         {/* Result header tabs + quick row filter */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 h-9 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 h-8 shrink-0">
           <div className="flex h-full items-stretch gap-3">
             <button
               type="button"
@@ -2929,6 +2918,18 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 <RefreshCw
                   className={`h-3 w-3 ${running || loadingSchema ? 'animate-spin' : ''}`}
                 />
+              </button>
+            )}
+
+            {!resultCollapsed && resultTab === 'data' && execResult?.is_query && (
+              <button
+                type="button"
+                onClick={() => void handleExportCSV()}
+                title="导出当前查询结果为 CSV 文件（含 UTF-8 BOM，Excel 无乱码）"
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+              >
+                <Download className="h-3 w-3" />
+                <span>导出 CSV</span>
               </button>
             )}
 
