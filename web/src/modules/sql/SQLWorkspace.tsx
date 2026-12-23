@@ -317,6 +317,12 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const [treeWidth, setTreeWidth] = useState<number>(readSavedTreeWidth);
   const [resizingTree, setResizingTree] = useState(false);
   const [treeFilter, setTreeFilter] = useState('');
+  const treeScrollRef = useRef<HTMLDivElement | null>(null);
+  const [treeViewportHeight, setTreeViewportHeight] = useState(560);
+  const [treeWindow, setTreeWindow] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 80,
+  });
   const [expandedSections, setExpandedSections] = useState<{
     db: boolean;
     tables: boolean;
@@ -905,6 +911,228 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         (d === activeDB && hasActiveDBMatches)
     );
   }, [sortedDatabases, normalizedFilter, activeDB, hasActiveDBMatches]);
+
+  type TreeFlatRow =
+    | {
+        kind: 'db';
+        key: string;
+        db: string;
+        isActiveDB: boolean;
+        isSysDB: boolean;
+        isExpanded: boolean;
+      }
+    | {
+        kind: 'section';
+        key: string;
+        section: 'tables' | 'views' | 'functions' | 'queries';
+        label: string;
+        count: number;
+        expanded: boolean;
+      }
+    | { kind: 'empty'; key: string; text: string }
+    | { kind: 'table'; key: string; table: SQLTableInfo }
+    | { kind: 'view'; key: string; view: SQLTableInfo }
+    | { kind: 'routine'; key: string; routine: SQLRoutineInfo }
+    | { kind: 'query'; key: string; query: SavedQuery };
+
+  const treeFlatLayout = useMemo(() => {
+    const rows: TreeFlatRow[] = [];
+    for (const db of visibleDatabases) {
+      const isActiveDB = db === activeDB;
+      const isSysDB = isSystemDatabase(db);
+      const isExpanded = isActiveDB && expandedSections.db;
+      rows.push({
+        kind: 'db',
+        key: `db:${db}`,
+        db,
+        isActiveDB,
+        isSysDB,
+        isExpanded,
+      });
+      if (!isExpanded) continue;
+
+      rows.push({
+        kind: 'section',
+        key: `sec:${db}:tables`,
+        section: 'tables',
+        label: '表',
+        count: tableItems.length,
+        expanded: expandedSections.tables,
+      });
+      if (expandedSections.tables) {
+        if (tableItems.length === 0) {
+          rows.push({
+            kind: 'empty',
+            key: `empty:${db}:tables`,
+            text: loadingMeta ? '加载中...' : '暂无数据表',
+          });
+        } else {
+          for (const t of tableItems) {
+            rows.push({ kind: 'table', key: `tbl:${db}:${t.name}`, table: t });
+          }
+        }
+      }
+
+      rows.push({
+        kind: 'section',
+        key: `sec:${db}:views`,
+        section: 'views',
+        label: '视图',
+        count: viewItems.length,
+        expanded: expandedSections.views,
+      });
+      if (expandedSections.views) {
+        if (viewItems.length === 0) {
+          rows.push({ kind: 'empty', key: `empty:${db}:views`, text: '暂无视图' });
+        } else {
+          for (const v of viewItems) {
+            rows.push({ kind: 'view', key: `view:${db}:${v.name}`, view: v });
+          }
+        }
+      }
+
+      rows.push({
+        kind: 'section',
+        key: `sec:${db}:functions`,
+        section: 'functions',
+        label: '函数',
+        count: routineItems.length,
+        expanded: expandedSections.functions,
+      });
+      if (expandedSections.functions) {
+        if (routineItems.length === 0) {
+          rows.push({
+            kind: 'empty',
+            key: `empty:${db}:functions`,
+            text: '暂无函数或存储过程',
+          });
+        } else {
+          for (const r of routineItems) {
+            rows.push({
+              kind: 'routine',
+              key: `fn:${db}:${r.type}:${r.name}`,
+              routine: r,
+            });
+          }
+        }
+      }
+
+      rows.push({
+        kind: 'section',
+        key: `sec:${db}:queries`,
+        section: 'queries',
+        label: '查询',
+        count: queryItems.length,
+        expanded: expandedSections.queries,
+      });
+      if (expandedSections.queries) {
+        if (queryItems.length === 0) {
+          rows.push({
+            kind: 'empty',
+            key: `empty:${db}:queries`,
+            text: '暂无保存的查询',
+          });
+        } else {
+          for (const q of queryItems) {
+            rows.push({ kind: 'query', key: `qry:${db}:${q.id}`, query: q });
+          }
+        }
+      }
+    }
+
+    const offsets = new Array<number>(rows.length + 1);
+    let y = 0;
+    for (let i = 0; i < rows.length; i++) {
+      offsets[i] = y;
+      y += rows[i].kind === 'db' ? 30 : 28;
+    }
+    offsets[rows.length] = y;
+    return { rows, offsets, totalHeight: y };
+  }, [
+    visibleDatabases,
+    activeDB,
+    expandedSections,
+    tableItems,
+    viewItems,
+    routineItems,
+    queryItems,
+    loadingMeta,
+  ]);
+
+  const findTreeRowAtOffset = useCallback((offsets: number[], y: number): number => {
+    const n = offsets.length - 1;
+    if (n <= 0) return 0;
+    if (y <= 0) return 0;
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (offsets[mid] <= y) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo;
+  }, []);
+
+  const syncTreeWindow = useCallback(
+    (scrollTop: number, viewportH: number, force = false) => {
+      const { rows, offsets } = treeFlatLayout;
+      if (rows.length === 0) {
+        setTreeWindow((prev) => (prev.start === 0 && prev.end === 0 ? prev : { start: 0, end: 0 }));
+        return;
+      }
+      const OVERSCAN = 20;
+      const MARGIN = 6;
+      const visStart = findTreeRowAtOffset(offsets, scrollTop);
+      const visEnd = findTreeRowAtOffset(offsets, scrollTop + Math.max(viewportH, 300));
+      const nextStart = Math.max(0, visStart - OVERSCAN);
+      const nextEnd = Math.min(rows.length, visEnd + 1 + OVERSCAN);
+
+      setTreeWindow((prev) => {
+        if (
+          !force &&
+          prev.end <= rows.length &&
+          visStart >= prev.start + MARGIN &&
+          visEnd + 1 <= prev.end - MARGIN
+        ) {
+          return prev;
+        }
+        if (prev.start === nextStart && prev.end === nextEnd) {
+          return prev;
+        }
+        return { start: nextStart, end: nextEnd };
+      });
+    },
+    [treeFlatLayout, findTreeRowAtOffset]
+  );
+
+  useEffect(() => {
+    const el = treeScrollRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = el.clientHeight || 560;
+      setTreeViewportHeight(h);
+      syncTreeWindow(el.scrollTop, h, true);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [syncTreeWindow]);
+
+  useEffect(() => {
+    const el = treeScrollRef.current;
+    syncTreeWindow(el ? el.scrollTop : 0, treeViewportHeight, true);
+  }, [treeFlatLayout, treeViewportHeight, syncTreeWindow]);
+
+  useEffect(() => {
+    if (treeScrollRef.current) {
+      treeScrollRef.current.scrollTop = 0;
+    }
+  }, [normalizedFilter, connection.id]);
 
   // Filtered & sorted rows for the result table
   const processedRows = useMemo(() => {
@@ -1903,7 +2131,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       {/* Left: Navicat-style Resizable Database Object Tree (表 / 视图 / 函数 / 查询) */}
       <div
         style={{ width: `${treeWidth}px` }}
-        className="relative flex shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-panel)] select-none"
+        className="relative flex min-h-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-panel)] select-none"
       >
         {/* Search & refresh bar */}
         <div className="flex items-center gap-1.5 border-b border-[var(--border-subtle)] p-2">
@@ -1954,9 +2182,14 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           </button>
         </div>
 
-        {/* Hierarchical Object Tree */}
-        <div className="flex-1 overflow-y-auto px-1.5 py-1.5 text-xs space-y-0.5">
-          {visibleDatabases.length === 0 ? (
+        {/* Hierarchical Object Tree (Virtualized for large schemas) */}
+        <div
+          ref={treeScrollRef}
+          onScroll={(e) => syncTreeWindow(e.currentTarget.scrollTop, treeViewportHeight)}
+          style={{ contain: 'layout paint' }}
+          className="flex-1 min-h-0 overflow-y-auto px-1.5 py-1.5 text-xs"
+        >
+          {treeFlatLayout.rows.length === 0 ? (
             <div className="px-2 py-3 text-center text-[11px] text-[var(--text-muted)] space-y-1.5">
               <div>{loadingMeta ? '加载数据库中...' : '未找到匹配的数据库或对象'}</div>
               {!loadingMeta && settings.sqlHideSystemDatabases && databases.some((d) => isSystemDatabase(d)) && (
@@ -1970,348 +2203,307 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               )}
             </div>
           ) : (
-            visibleDatabases.map((db) => {
-              const isActiveDB = db === activeDB;
-              const isSysDB = isSystemDatabase(db);
-              const isExpanded = isActiveDB && expandedSections.db;
+            (() => {
+              const safeStart = Math.min(treeWindow.start, treeFlatLayout.rows.length);
+              const safeEnd = Math.min(treeWindow.end, treeFlatLayout.rows.length);
+              const topOffset = treeFlatLayout.offsets[safeStart] ?? 0;
+              const visibleRows = treeFlatLayout.rows.slice(safeStart, safeEnd);
               return (
-                <div key={db}>
-                  {/* Database node */}
+                <div
+                  style={{ height: `${treeFlatLayout.totalHeight}px`, position: 'relative' }}
+                >
                   <div
-                    onClick={() => {
-                      if (isActiveDB) {
-                        toggleSection('db');
-                      } else {
-                        handleSelectDB(db);
-                      }
+                    style={{
+                      transform: `translateY(${topOffset}px)`,
                     }}
-                    title={isActiveDB ? `${db}（当前库）` : `点击切换并展开 ${db}`}
-                    className={`flex items-center justify-between gap-1.5 rounded-md px-1.5 py-1.5 cursor-pointer transition-colors ${
-                      isActiveDB
-                        ? 'bg-[var(--bg-hover)] font-medium text-[var(--text-primary)]'
-                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                    }`}
                   >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {isExpanded ? (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                      )}
-                      <SqlDatabaseIcon
-                        active={isActiveDB}
-                        className={`h-3.5 w-3.5 ${
-                          isActiveDB ? 'text-[var(--ds-ssh)]' : 'text-[var(--text-muted)]'
-                        }`}
-                      />
-                      <span className="truncate font-mono-code text-[12px]">{db}</span>
-                    </div>
-                    {isSysDB && (
-                      <span className="shrink-0 rounded bg-[var(--bg-canvas)] px-1 py-0.5 font-mono-code text-[11px] text-[var(--text-muted)]">
-                        sys
-                      </span>
-                    )}
-                  </div>
+                    {visibleRows.map((row) => {
+                      if (row.kind === 'db') {
+                        return (
+                          <div
+                            key={row.key}
+                            onClick={() => {
+                              if (row.isActiveDB) {
+                                toggleSection('db');
+                              } else {
+                                handleSelectDB(row.db);
+                              }
+                            }}
+                            title={row.isActiveDB ? `${row.db}（当前库）` : `点击切换并展开 ${row.db}`}
+                            className={`mb-[2px] flex h-[28px] items-center justify-between gap-1.5 rounded-md px-1.5 cursor-pointer ${
+                              row.isActiveDB
+                                ? 'bg-[var(--bg-hover)] font-medium text-[var(--text-primary)]'
+                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {row.isExpanded ? (
+                                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                              )}
+                              <SqlDatabaseIcon
+                                active={row.isActiveDB}
+                                className={`h-3.5 w-3.5 ${
+                                  row.isActiveDB ? 'text-[var(--ds-ssh)]' : 'text-[var(--text-muted)]'
+                                }`}
+                              />
+                              <span className="truncate font-mono-code text-[12px]">{row.db}</span>
+                            </div>
+                            {row.isSysDB && (
+                              <span className="shrink-0 rounded bg-[var(--bg-canvas)] px-1 py-0.5 font-mono-code text-[11px] text-[var(--text-muted)]">
+                                sys
+                              </span>
+                            )}
+                          </div>
+                        );
+                      }
 
-                  {isExpanded && (
-                    <div className="ml-3 mt-0.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
-                      {/* 1. 表 (Tables) */}
-                      <div>
-                        <div
-                          onClick={() => toggleSection('tables')}
-                          className="flex items-center justify-between rounded px-1.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-                        >
-                          <div className="flex items-center gap-1.5">
-                            {expandedSections.tables ? (
-                              <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
-                            ) : (
-                              <ChevronRight className="h-3 w-3 text-[var(--text-muted)]" />
-                            )}
-                            <SqlTableIcon
-                              kind="folder"
-                              className="h-3.5 w-3.5 text-[var(--accent)]"
-                            />
-                            <span>表</span>
-                          </div>
-                          <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
-                            {tableItems.length}
-                          </span>
-                        </div>
-                        {expandedSections.tables && (
-                          <div className="ml-4 mt-0.5 space-y-0.5">
-                            {tableItems.length === 0 ? (
-                              <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">
-                                {loadingMeta ? '加载中...' : '暂无数据表'}
+                      if (row.kind === 'section') {
+                        return (
+                          <div
+                            key={row.key}
+                            className="ml-3 h-[28px] pb-[2px] border-l border-[var(--border-subtle)] pl-1.5"
+                          >
+                            <div
+                              onClick={() => toggleSection(row.section)}
+                              className="group flex h-[26px] items-center justify-between rounded px-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                              <div className="flex items-center gap-1.5">
+                                {row.expanded ? (
+                                  <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+                                ) : (
+                                  <ChevronRight className="h-3 w-3 text-[var(--text-muted)]" />
+                                )}
+                                {row.section === 'tables' && (
+                                  <SqlTableIcon kind="folder" className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                )}
+                                {row.section === 'views' && (
+                                  <SqlViewIcon kind="folder" className="h-3.5 w-3.5 text-[var(--ds-es)]" />
+                                )}
+                                {row.section === 'functions' && (
+                                  <SqlFunctionIcon kind="folder" className="h-3.5 w-3.5 text-[var(--ds-ssh)]" />
+                                )}
+                                {row.section === 'queries' && (
+                                  <SqlQueryIcon kind="folder" className="h-3.5 w-3.5 text-[var(--warning)]" />
+                                )}
+                                <span>{row.label}</span>
                               </div>
-                            ) : (
-                              tableItems.map((t) => (
-                                <div
-                                  key={t.name}
-                                  title={`${t.name}（点击在预览页打开，不覆盖查询草稿；右键更多操作）`}
-                                  onClick={() => handleTableClick(t.name, false)}
-                                  onContextMenu={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 200));
-                                    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 230));
-                                    setTableCtxMenu({ name: t.name, isView: false, x, y });
-                                  }}
-                                  className={`group relative flex h-[26px] items-center justify-between gap-2 rounded px-1.5 cursor-pointer ${
-                                    selectedTable === t.name
-                                      ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
-                                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-1.5 min-w-0">
-                                    <SqlTableIcon
-                                      active={selectedTable === t.name}
-                                      className={`h-3.5 w-3.5 transition-opacity ${
-                                        selectedTable === t.name
-                                          ? 'text-[var(--accent)] opacity-100'
-                                          : 'text-[var(--ds-mysql)] opacity-75 group-hover:opacity-100'
-                                      }`}
-                                    />
-                                    <span className="truncate font-mono-code text-[11px]">{t.name}</span>
-                                  </div>
-                                  <div className="relative flex h-5 shrink-0 items-center justify-end min-w-[20px]">
-                                    {typeof t.rows === 'number' && t.rows > 0 && (
-                                      <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums group-hover:opacity-0 group-focus-within:opacity-0">
-                                        {t.rows}
-                                      </span>
-                                    )}
-                                    <button
-                                      type="button"
-                                      title="查看表结构与 DDL"
-                                      aria-label={`查看 ${t.name} 表结构与 DDL`}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleTableClick(t.name, true);
-                                      }}
-                                      className="absolute right-0 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] cursor-pointer"
-                                    >
-                                      <FileCode2 className="h-3 w-3" />
-                                    </button>
-                                  </div>
-                                </div>
-                              ))
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* 2. 视图 (Views) */}
-                      <div>
-                        <div
-                          onClick={() => toggleSection('views')}
-                          className="flex items-center justify-between rounded px-1.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-                        >
-                          <div className="flex items-center gap-1.5">
-                            {expandedSections.views ? (
-                              <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
-                            ) : (
-                              <ChevronRight className="h-3 w-3 text-[var(--text-muted)]" />
-                            )}
-                            <SqlViewIcon
-                              kind="folder"
-                              className="h-3.5 w-3.5 text-[var(--ds-es)]"
-                            />
-                            <span>视图</span>
-                          </div>
-                          <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
-                            {viewItems.length}
-                          </span>
-                        </div>
-                        {expandedSections.views && (
-                          <div className="ml-4 mt-0.5 space-y-0.5">
-                            {viewItems.length === 0 ? (
-                              <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">
-                                暂无视图
-                              </div>
-                            ) : (
-                              viewItems.map((v) => (
-                                <div
-                                  key={v.name}
-                                  title={`${v.name}（点击在预览页打开，右键更多操作）`}
-                                  onClick={() => handleTableClick(v.name, false)}
-                                  onContextMenu={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 200));
-                                    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 210));
-                                    setTableCtxMenu({ name: v.name, isView: true, x, y });
-                                  }}
-                                  className={`group relative flex h-[26px] items-center justify-between gap-2 rounded px-1.5 cursor-pointer ${
-                                    selectedTable === v.name
-                                      ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
-                                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-1.5 min-w-0 pr-5">
-                                    <SqlViewIcon
-                                      active={selectedTable === v.name}
-                                      className={`h-3.5 w-3.5 transition-opacity ${
-                                        selectedTable === v.name
-                                          ? 'text-[var(--ds-es)] opacity-100'
-                                          : 'text-[var(--ds-es)] opacity-75 group-hover:opacity-100'
-                                      }`}
-                                    />
-                                    <span className="truncate font-mono-code text-[11px]">{v.name}</span>
-                                  </div>
+                              <div className="flex items-center gap-1">
+                                <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
+                                  {row.count}
+                                </span>
+                                {row.section === 'queries' && (
                                   <button
                                     type="button"
-                                    title="查看视图结构与 DDL"
-                                    aria-label={`查看 ${v.name} 视图结构与 DDL`}
+                                    title="新建空白查询页签"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      handleTableClick(v.name, true);
+                                      createNewQuerySubTab('');
                                     }}
-                                    className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] cursor-pointer"
+                                    className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--accent)]"
                                   >
-                                    <FileCode2 className="h-3 w-3" />
+                                    <Plus className="h-3 w-3" />
                                   </button>
-                                </div>
-                              ))
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* 3. 函数 (Functions / Procedures) */}
-                      <div>
-                        <div
-                          onClick={() => toggleSection('functions')}
-                          className="flex items-center justify-between rounded px-1.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-                        >
-                          <div className="flex items-center gap-1.5">
-                            {expandedSections.functions ? (
-                              <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
-                            ) : (
-                              <ChevronRight className="h-3 w-3 text-[var(--text-muted)]" />
-                            )}
-                            <SqlFunctionIcon
-                              kind="folder"
-                              className="h-3.5 w-3.5 text-[var(--ds-ssh)]"
-                            />
-                            <span>函数</span>
-                          </div>
-                          <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
-                            {routineItems.length}
-                          </span>
-                        </div>
-                        {expandedSections.functions && (
-                          <div className="ml-4 mt-0.5 space-y-0.5">
-                            {routineItems.length === 0 ? (
-                              <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">
-                                暂无函数或存储过程
+                                )}
                               </div>
-                            ) : (
-                              routineItems.map((r) => (
-                                <div
-                                  key={`${r.type}-${r.name}`}
-                                  onClick={() => handleRoutineClick(r)}
-                                  title={`查看 ${r.type} ${r.name} 定义`}
-                                  className="flex h-[26px] items-center justify-between gap-2 rounded px-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-                                >
-                                  <div className="flex items-center gap-1.5 min-w-0">
-                                    <SqlFunctionIcon className="h-3.5 w-3.5 text-[var(--ds-ssh)] opacity-75 group-hover:opacity-100 transition-opacity" />
-                                    <span className="truncate font-mono-code text-[11px]">{r.name}</span>
-                                  </div>
-                                  <span className="text-[11px] text-[var(--text-muted)] shrink-0">
-                                    {r.type === 'PROCEDURE' ? 'PROC' : 'FN'}
-                                  </span>
-                                </div>
-                              ))
-                            )}
+                            </div>
                           </div>
-                        )}
-                      </div>
+                        );
+                      }
 
-                      {/* 4. 查询 (Saved Queries) */}
-                      <div>
-                        <div
-                          onClick={() => toggleSection('queries')}
-                          className="group flex items-center justify-between rounded px-1.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-                        >
-                          <div className="flex items-center gap-1.5">
-                            {expandedSections.queries ? (
-                              <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
-                            ) : (
-                              <ChevronRight className="h-3 w-3 text-[var(--text-muted)]" />
-                            )}
-                            <SqlQueryIcon
-                              kind="folder"
-                              className="h-3.5 w-3.5 text-[var(--warning)]"
-                            />
-                            <span>查询</span>
+                      if (row.kind === 'empty') {
+                        return (
+                          <div
+                            key={row.key}
+                            className="ml-3 h-[28px] pb-[2px] border-l border-[var(--border-subtle)] pl-7 flex items-center text-[11px] text-[var(--text-muted)]"
+                          >
+                            {row.text}
                           </div>
-                          <div className="flex items-center gap-1">
-                            <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
-                              {queryItems.length}
-                            </span>
+                        );
+                      }
+
+                      if (row.kind === 'table') {
+                        const t = row.table;
+                        const isSel = selectedTable === t.name;
+                        return (
+                          <div
+                            key={row.key}
+                            className="ml-3 h-[28px] pb-[2px] border-l border-[var(--border-subtle)] pl-[22px]"
+                          >
+                            <div
+                              title={`${t.name}（点击在预览页打开，不覆盖查询草稿；右键更多操作）`}
+                              onClick={() => handleTableClick(t.name, false)}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 200));
+                                const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 230));
+                                setTableCtxMenu({ name: t.name, isView: false, x, y });
+                              }}
+                              className={`group relative flex h-[26px] items-center justify-between gap-2 rounded px-1.5 cursor-pointer ${
+                                isSel
+                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
+                                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <SqlTableIcon
+                                  active={isSel}
+                                  className={`h-3.5 w-3.5 ${
+                                    isSel
+                                      ? 'text-[var(--accent)] opacity-100'
+                                      : 'text-[var(--ds-mysql)] opacity-75 group-hover:opacity-100'
+                                  }`}
+                                />
+                                <span className="truncate font-mono-code text-[11px]">{t.name}</span>
+                              </div>
+                              <div className="relative flex h-5 shrink-0 items-center justify-end min-w-[20px]">
+                                {typeof t.rows === 'number' && t.rows > 0 && (
+                                  <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums group-hover:opacity-0 group-focus-within:opacity-0">
+                                    {t.rows}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  title="查看表结构与 DDL"
+                                  aria-label={`查看 ${t.name} 表结构与 DDL`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleTableClick(t.name, true);
+                                  }}
+                                  className="absolute right-0 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] cursor-pointer"
+                                >
+                                  <FileCode2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (row.kind === 'view') {
+                        const v = row.view;
+                        const isSel = selectedTable === v.name;
+                        return (
+                          <div
+                            key={row.key}
+                            className="ml-3 h-[28px] pb-[2px] border-l border-[var(--border-subtle)] pl-[22px]"
+                          >
+                            <div
+                              title={`${v.name}（点击在预览页打开，右键更多操作）`}
+                              onClick={() => handleTableClick(v.name, false)}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 200));
+                                const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 210));
+                                setTableCtxMenu({ name: v.name, isView: true, x, y });
+                              }}
+                              className={`group relative flex h-[26px] items-center justify-between gap-2 rounded px-1.5 cursor-pointer ${
+                                isSel
+                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
+                                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0 pr-5">
+                                <SqlViewIcon
+                                  active={isSel}
+                                  className={`h-3.5 w-3.5 ${
+                                    isSel
+                                      ? 'text-[var(--ds-es)] opacity-100'
+                                      : 'text-[var(--ds-es)] opacity-75 group-hover:opacity-100'
+                                  }`}
+                                />
+                                <span className="truncate font-mono-code text-[11px]">{v.name}</span>
+                              </div>
+                              <button
+                                type="button"
+                                title="查看视图结构与 DDL"
+                                aria-label={`查看 ${v.name} 视图结构与 DDL`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleTableClick(v.name, true);
+                                }}
+                                className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <FileCode2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (row.kind === 'routine') {
+                        const r = row.routine;
+                        return (
+                          <div
+                            key={row.key}
+                            className="ml-3 h-[28px] pb-[2px] border-l border-[var(--border-subtle)] pl-[22px]"
+                          >
+                            <div
+                              onClick={() => handleRoutineClick(r)}
+                              title={`查看 ${r.type} ${r.name} 定义`}
+                              className="group flex h-[26px] items-center justify-between gap-2 rounded px-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <SqlFunctionIcon className="h-3.5 w-3.5 text-[var(--ds-ssh)] opacity-75 group-hover:opacity-100" />
+                                <span className="truncate font-mono-code text-[11px]">{r.name}</span>
+                              </div>
+                              <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                                {r.type === 'PROCEDURE' ? 'PROC' : 'FN'}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      const q = row.query;
+                      const isSelQ = activeQueryId === q.id;
+                      return (
+                        <div
+                          key={row.key}
+                          className="ml-3 h-[28px] pb-[2px] border-l border-[var(--border-subtle)] pl-[22px]"
+                        >
+                          <div
+                            onClick={() => handleOpenSavedQuery(q)}
+                            className={`group relative flex h-[26px] items-center justify-between gap-2 rounded px-1.5 cursor-pointer ${
+                              isSelQ
+                                ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
+                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 pr-5">
+                              <SqlQueryIcon
+                                active={isSelQ}
+                                className={`h-3.5 w-3.5 ${
+                                  isSelQ
+                                    ? 'text-[var(--warning)] opacity-100'
+                                    : 'text-[var(--warning)] opacity-80 group-hover:opacity-100'
+                                }`}
+                              />
+                              <span className="truncate text-[11px]">{q.title}</span>
+                            </div>
                             <button
                               type="button"
-                              title="新建空白查询页签"
+                              title="删除查询"
+                              aria-label={`删除查询 ${q.title}`}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                createNewQuerySubTab('');
+                                handleDeleteSavedQuery(q);
                               }}
-                              className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--accent)]"
+                              className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:text-[var(--danger)] cursor-pointer"
                             >
-                              <Plus className="h-3 w-3" />
+                              <Trash2 className="h-3 w-3" />
                             </button>
                           </div>
                         </div>
-                        {expandedSections.queries && (
-                          <div className="ml-4 mt-0.5 space-y-0.5">
-                            {queryItems.length === 0 ? (
-                              <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">
-                                暂无保存的查询
-                              </div>
-                            ) : (
-                              queryItems.map((q) => (
-                                <div
-                                  key={q.id}
-                                  onClick={() => handleOpenSavedQuery(q)}
-                                  className={`group relative flex h-[26px] items-center justify-between gap-2 rounded px-1.5 cursor-pointer ${
-                                    activeQueryId === q.id
-                                      ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
-                                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-1.5 min-w-0 pr-5">
-                                    <SqlQueryIcon
-                                      active={activeQueryId === q.id}
-                                      className={`h-3.5 w-3.5 transition-opacity ${
-                                        activeQueryId === q.id
-                                          ? 'text-[var(--warning)] opacity-100'
-                                          : 'text-[var(--warning)] opacity-80 group-hover:opacity-100'
-                                      }`}
-                                    />
-                                    <span className="truncate text-[11px]">{q.title}</span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    title="删除查询"
-                                    aria-label={`删除查询 ${q.title}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleDeleteSavedQuery(q);
-                                    }}
-                                    className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:text-[var(--danger)] cursor-pointer"
-                                  >
-                                    <Trash2 className="h-3 w-3" />
-                                  </button>
-                                </div>
-                              ))
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
+                      );
+                    })}
+                  </div>
                 </div>
               );
-            })
+            })()
           )}
         </div>
 
