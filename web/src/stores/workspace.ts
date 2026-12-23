@@ -14,6 +14,7 @@ const SETTINGS_STORAGE_KEY = 'devdock.settings.v1';
 export type ThemePresetId = DevDockThemePreset;
 export type AccentPresetId = 'blue' | 'emerald' | 'violet' | 'amber';
 export type AISendWhileBusyMode = 'interrupt' | 'queue';
+export type AISpeedMode = 'fast' | 'balanced' | 'deep' | 'custom';
 
 export interface AppSettings {
   theme: 'dark' | 'light';
@@ -29,6 +30,7 @@ export interface AppSettings {
   autoCollapseSidebarInWorkspace: boolean;
   autoCheckUpdate: boolean;
   aiProvider: AIProviderId;
+  aiSpeedMode: AISpeedMode;
   aiModel: string;
   aiEffort: '' | 'low' | 'medium' | 'high';
   aiCustomPaths: Record<string, string>;
@@ -50,6 +52,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoCollapseSidebarInWorkspace: true,
   autoCheckUpdate: true,
   aiProvider: 'auto',
+  aiSpeedMode: 'fast',
   aiModel: '',
   aiEffort: '',
   aiCustomPaths: {},
@@ -122,6 +125,13 @@ function loadSavedSettings(): AppSettings {
         ['auto', 'agy', 'claude', 'codex', 'gemini', 'ollama'].includes(parsed.aiProvider)
           ? parsed.aiProvider
           : DEFAULT_SETTINGS.aiProvider,
+      aiSpeedMode:
+        parsed.aiSpeedMode &&
+        ['fast', 'balanced', 'deep', 'custom'].includes(parsed.aiSpeedMode)
+          ? parsed.aiSpeedMode
+          : typeof parsed.aiModel === 'string' && parsed.aiModel.trim()
+            ? 'custom'
+            : 'fast',
       aiModel: typeof parsed.aiModel === 'string' ? parsed.aiModel.trim() : '',
       aiEffort:
         parsed.aiEffort && ['low', 'medium', 'high'].includes(parsed.aiEffort)

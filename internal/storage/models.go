@@ -130,14 +130,34 @@ type AuditLog struct {
 }
 
 type SchemaMemoryRecord struct {
+	ConnectionID  string    `json:"connection_id"`
+	SourceType    string    `json:"source_type"` // mysql | es
+	SnapshotJSON  string    `json:"snapshot_json"`
+	Notes         string    `json:"notes"`
+	DBCount       int       `json:"db_count"`
+	TableCount    int       `json:"table_count"`
+	FieldCount    int       `json:"field_count"`
+	KBInitialized bool      `json:"kb_initialized"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+type KBEntry struct {
+	ID           string    `json:"id"`
 	ConnectionID string    `json:"connection_id"`
-	SourceType   string    `json:"source_type"` // mysql | es
-	SnapshotJSON string    `json:"snapshot_json"`
-	Notes        string    `json:"notes"`
-	DBCount      int       `json:"db_count"`
-	TableCount   int       `json:"table_count"`
-	FieldCount   int       `json:"field_count"`
+	Category     string    `json:"category"` // relation | dict | sql_template | rule | doc
+	Title        string    `json:"title"`
+	Content      string    `json:"content"`
+	Tags         string    `json:"tags"`
+	Source       string    `json:"source"` // manual | auto_remember | import
 	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type KBEntryInput struct {
+	Category string `json:"category"`
+	Title    string `json:"title"`
+	Content  string `json:"content"`
+	Tags     string `json:"tags"`
+	Source   string `json:"source"`
 }
 
 type HTTPRequestRecord struct {

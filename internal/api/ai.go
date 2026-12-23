@@ -31,6 +31,20 @@ func (s *Server) handleAIProviders(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleAIPrewarm(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Provider    string            `json:"provider"`
+		Model       string            `json:"model"`
+		Effort      string            `json:"effort"`
+		CustomPaths map[string]string `json:"custom_paths"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if body.Provider == "" || body.Provider == "auto" || body.Provider == "agy" {
+		go s.aiSvc.PrewarmAgy(body.Model, body.Effort, body.CustomPaths)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) syncAndSaveSchemaMemory(ctx context.Context, conn storage.Connection, sec storage.ConnectionSecret) (storage.SchemaMemoryRecord, error) {
 	switch conn.Type {
 	case "mysql":
@@ -46,7 +60,12 @@ func (s *Server) syncAndSaveSchemaMemory(ctx context.Context, conn storage.Conne
 		if err != nil {
 			return storage.SchemaMemoryRecord{}, err
 		}
-		return s.store.SaveSchemaMemorySnapshot(conn.ID, "mysql", string(raw), len(snap.Databases), len(snap.Tables), fieldCount)
+		rec, saveErr := s.store.SaveSchemaMemorySnapshot(conn.ID, "mysql", string(raw), len(snap.Databases), len(snap.Tables), fieldCount)
+		if saveErr == nil {
+			_ = s.autoPopulateKBFromRecord(conn, rec)
+			rec.KBInitialized = true
+		}
+		return rec, saveErr
 
 	case "es":
 		snap, err := s.esMgr.InspectAllMappings(ctx, conn, sec)
@@ -61,7 +80,12 @@ func (s *Server) syncAndSaveSchemaMemory(ctx context.Context, conn storage.Conne
 		if err != nil {
 			return storage.SchemaMemoryRecord{}, err
 		}
-		return s.store.SaveSchemaMemorySnapshot(conn.ID, "es", string(raw), 1, len(snap.Indices), fieldCount)
+		rec, saveErr := s.store.SaveSchemaMemorySnapshot(conn.ID, "es", string(raw), 1, len(snap.Indices), fieldCount)
+		if saveErr == nil {
+			_ = s.autoPopulateKBFromRecord(conn, rec)
+			rec.KBInitialized = true
+		}
+		return rec, saveErr
 
 	default:
 		return storage.SchemaMemoryRecord{}, fmt.Errorf("连接类型 %s 暂不支持自动 Schema 记忆", conn.Type)
@@ -98,10 +122,11 @@ func buildMemoryOverviewItems(rec storage.SchemaMemoryRecord) []string {
 	return nil
 }
 
-func memorySummaryPayload(rec storage.SchemaMemoryRecord, exists bool) map[string]any {
+func memorySummaryPayload(rec storage.SchemaMemoryRecord, exists bool, kbCount int) map[string]any {
 	if !exists {
 		return map[string]any{
-			"exists": false,
+			"exists":   false,
+			"kb_count": kbCount,
 		}
 	}
 	return map[string]any{
@@ -112,6 +137,7 @@ func memorySummaryPayload(rec storage.SchemaMemoryRecord, exists bool) map[strin
 		"db_count":      rec.DBCount,
 		"table_count":   rec.TableCount,
 		"field_count":   rec.FieldCount,
+		"kb_count":      kbCount,
 		"updated_at":    rec.UpdatedAt,
 		"items":         buildMemoryOverviewItems(rec),
 	}
@@ -124,7 +150,8 @@ func (s *Server) handleAIMemoryGet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, memorySummaryPayload(rec, ok))
+	kbCount, _ := s.store.CountKBEntries(connID)
+	writeJSON(w, http.StatusOK, memorySummaryPayload(rec, ok, kbCount))
 }
 
 func (s *Server) handleAIMemorySync(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +169,8 @@ func (s *Server) handleAIMemorySync(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, memorySummaryPayload(rec, true))
+	kbCount, _ := s.store.CountKBEntries(connID)
+	writeJSON(w, http.StatusOK, memorySummaryPayload(rec, true, kbCount))
 }
 
 func (s *Server) handleAIMemoryUpdateNotes(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +203,8 @@ func (s *Server) handleAIMemoryUpdateNotes(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, memorySummaryPayload(rec, true))
+	kbCount, _ := s.store.CountKBEntries(connID)
+	writeJSON(w, http.StatusOK, memorySummaryPayload(rec, true, kbCount))
 }
 
 func (s *Server) handleAIMemoryDelete(w http.ResponseWriter, r *http.Request) {
@@ -219,13 +248,22 @@ func (s *Server) enrichRequestWithMemory(ctx context.Context, req *ai.StreamRequ
 			rec = synced
 			exists = true
 		}
+	} else if !rec.KBInitialized {
+		s.ensureAutoKBInitialized(conn)
 	}
 
-	if !exists {
-		return nil
+	kbRows, _ := s.store.ListKBEntries(conn.ID)
+	kbCtxEntries := make([]ai.KBEntryContext, 0, len(kbRows))
+	for _, row := range kbRows {
+		kbCtxEntries = append(kbCtxEntries, ai.KBEntryContext{
+			ID:       row.ID,
+			Category: row.Category,
+			Title:    row.Title,
+			Content:  row.Content,
+			Tags:     row.Tags,
+		})
 	}
 
-	var memCtx string
 	// Include recent user turns when user sends short follow-ups like "继续" so schema search retains topic keywords
 	var histPrompt strings.Builder
 	for i := len(req.History) - 1; i >= 0 && histPrompt.Len() < 400; i-- {
@@ -235,15 +273,25 @@ func (s *Server) enrichRequestWithMemory(ctx context.Context, req *ai.StreamRequ
 		}
 	}
 	searchInput := req.Prompt + "\n" + histPrompt.String() + "\n" + req.Context
-	if conn.Type == "mysql" {
-		var snap sqldriver.ConnectionSchemaSnapshot
-		if json.Unmarshal([]byte(rec.SnapshotJSON), &snap) == nil && len(snap.Tables) > 0 {
-			memCtx = ai.BuildSQLMemoryContext(conn.Name, snap, req.ActiveTarget, rec.Notes, searchInput, scope)
+
+	var memCtx string
+	if exists {
+		if conn.Type == "mysql" {
+			var snap sqldriver.ConnectionSchemaSnapshot
+			if json.Unmarshal([]byte(rec.SnapshotJSON), &snap) == nil && len(snap.Tables) > 0 {
+				memCtx = ai.BuildSQLMemoryContextWithKB(conn.Name, snap, req.ActiveTarget, rec.Notes, kbCtxEntries, searchInput, scope)
+			}
+		} else if conn.Type == "es" {
+			var snap esdriver.ClusterMappingSnapshot
+			if json.Unmarshal([]byte(rec.SnapshotJSON), &snap) == nil && len(snap.Indices) > 0 {
+				memCtx = ai.BuildESMemoryContextWithKB(conn.Name, snap, req.ActiveTarget, rec.Notes, kbCtxEntries, searchInput, scope)
+			}
 		}
-	} else if conn.Type == "es" {
-		var snap esdriver.ClusterMappingSnapshot
-		if json.Unmarshal([]byte(rec.SnapshotJSON), &snap) == nil && len(snap.Indices) > 0 {
-			memCtx = ai.BuildESMemoryContext(conn.Name, snap, req.ActiveTarget, rec.Notes, searchInput, scope)
+	}
+
+	if memCtx == "" && len(kbCtxEntries) > 0 {
+		if kbOnly, _, _ := ai.BuildKBContext(kbCtxEntries, searchInput, 8*1024); kbOnly != "" {
+			memCtx = kbOnly
 		}
 	}
 
@@ -255,7 +303,10 @@ func (s *Server) enrichRequestWithMemory(ctx context.Context, req *ai.StreamRequ
 		} else {
 			req.Context = memCtx
 		}
-		return memorySummaryPayload(rec, true)
+		return memorySummaryPayload(rec, exists, len(kbRows))
+	}
+	if len(kbRows) > 0 || exists {
+		return memorySummaryPayload(rec, exists, len(kbRows))
 	}
 	return nil
 }
@@ -318,6 +369,8 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 	var usedProvider string
 	var metaSent bool
 	var roundResults strings.Builder
+	var visibleAnswer strings.Builder
+	var succeededQueryLabels []string
 	var hasVisibleText bool
 	var trailingNLs int
 	var needSepBeforeNextText bool
@@ -331,6 +384,7 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 			}
 			if hasVisibleText && trailingNLs < 2 {
 				sep := strings.Repeat("\n", 2-trailingNLs)
+				visibleAnswer.WriteString(sep)
 				sendEvent("delta", map[string]any{"text": sep})
 				trailingNLs = 2
 			}
@@ -365,11 +419,39 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 		if trailingNLs > 2 {
 			trailingNLs = 2
 		}
+		visibleAnswer.WriteString(text)
 		sendEvent("delta", map[string]any{"text": text})
 	}
 
 	var err error
-	for round := 0; round <= aiMaxQueryRounds; round++ {
+	onMeta := func(p ai.ProviderInfo) {
+		usedProvider = string(p.ID)
+		if !metaSent {
+			metaSent = true
+			sendEvent("meta", map[string]any{
+				"provider":           p.ID,
+				"name":               p.Name,
+				"version":            p.Version,
+				"path":               p.BinaryPath,
+				"memory":             memMeta,
+				"can_query_readonly": req.CanQueryReadOnly,
+				"query_engine":       req.QueryEngine,
+			})
+		}
+	}
+
+	var agySess *ai.AgySession
+	agySess, err = s.aiSvc.TryStartAgySession(ctx, req, onMeta)
+	if agySess != nil {
+		defer func() {
+			agySess.Close()
+			if err == nil {
+				go s.aiSvc.PrewarmAgy(req.Model, req.Effort, req.CustomPaths)
+			}
+		}()
+	}
+
+	for round := 0; err == nil && round <= aiMaxQueryRounds; round++ {
 		if round == aiMaxQueryRounds {
 			// Final synthesis round: disable additional devdock_query blocks so AI always delivers a complete answer.
 			req.CanQueryReadOnly = false
@@ -432,32 +514,28 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 			},
 		)
 
-		err = s.aiSvc.Stream(
-			ctx,
-			req,
-			func(p ai.ProviderInfo) {
-				usedProvider = string(p.ID)
-				if !metaSent {
-					metaSent = true
-					sendEvent("meta", map[string]any{
-						"provider":           p.ID,
-						"name":               p.Name,
-						"version":            p.Version,
-						"path":               p.BinaryPath,
-						"memory":             memMeta,
-						"can_query_readonly": req.CanQueryReadOnly,
-						"query_engine":       req.QueryEngine,
-					})
-				}
-			},
-			func(chunk string) {
-				roundRaw.WriteString(chunk)
-				visible := filter.Write(chunk)
-				if visible != "" {
-					emitVisibleDelta(visible)
-				}
-			},
-		)
+		onChunk := func(chunk string) {
+			roundRaw.WriteString(chunk)
+			visible := filter.Write(chunk)
+			if visible != "" {
+				emitVisibleDelta(visible)
+			}
+		}
+
+		if agySess != nil {
+			var roundPrompt string
+			if round == 0 {
+				effReq := req
+				effReq.Provider = ai.ProviderAgy
+				effReq.ImagePaths = agySess.ImagePaths()
+				roundPrompt = ai.BuildPrompt(effReq)
+			} else {
+				roundPrompt = ai.BuildFollowUpPrompt(roundResults.String(), req.FinalSummaryOnly)
+			}
+			err = agySess.SendRound(ctx, roundPrompt, onChunk)
+		} else {
+			err = s.aiSvc.Stream(ctx, req, onMeta, onChunk)
+		}
 		if rem := filter.Flush(); rem != "" {
 			emitVisibleDelta(rem)
 		}
@@ -495,6 +573,14 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 			roundResults.WriteByte('\n')
 		}
 		roundResults.WriteString(fmt.Sprintf("### 第 %d 轮只读查询结果\n", round+1))
+
+		// Execute all queries in the same round concurrently while keeping deterministic output order.
+		type queryOutcome struct {
+			formatted string
+			errLine   string
+			okRaw     string
+		}
+		outcomes := make([]queryOutcome, len(specs))
 		for idx, spec := range specs {
 			qID := fmt.Sprintf("r%d-q%d", round, idx)
 			label := queryDisplayLabel(req.QueryEngine, spec)
@@ -503,28 +589,63 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 				"phase":   "running",
 				"engine":  req.QueryEngine,
 				"label":   label,
-				"summary": "只读执行中（单条超过 60 秒自动断连）...",
+				"summary": "只读并发执行中（单条超过 60 秒自动断连）...",
 			})
-			formatted, pillSummary, qErr := s.executeAIReadOnlyQuery(ctx, req.ConnectionID, req.ActiveTarget, spec)
-			if qErr != nil {
+		}
+
+		var qWG sync.WaitGroup
+		for idx, spec := range specs {
+			qWG.Add(1)
+			go func(i int, sp ai.DevDockQuerySpec) {
+				defer qWG.Done()
+				qID := fmt.Sprintf("r%d-q%d", round, i)
+				label := queryDisplayLabel(req.QueryEngine, sp)
+				qStart := time.Now()
+				formatted, pillSummary, qErr := s.executeAIReadOnlyQuery(ctx, req.ConnectionID, req.ActiveTarget, sp)
+				wallMs := time.Since(qStart).Milliseconds()
+				if qErr != nil {
+					errMsg := truncateString(qErr.Error(), 110)
+					sendEvent("tool", map[string]any{
+						"id":          qID,
+						"phase":       "error",
+						"engine":      req.QueryEngine,
+						"label":       label,
+						"summary":     fmt.Sprintf("%s · %dms", errMsg, wallMs),
+						"duration_ms": wallMs,
+					})
+					outcomes[i] = queryOutcome{
+						errLine: fmt.Sprintf("- 查询 `%s` 失败：%s\n", label, qErr.Error()),
+					}
+					return
+				}
 				sendEvent("tool", map[string]any{
-					"id":      qID,
-					"phase":   "error",
-					"engine":  req.QueryEngine,
-					"label":   label,
-					"summary": truncateString(qErr.Error(), 120),
+					"id":          qID,
+					"phase":       "done",
+					"engine":      req.QueryEngine,
+					"label":       label,
+					"summary":     pillSummary,
+					"duration_ms": wallMs,
 				})
-				roundResults.WriteString(fmt.Sprintf("- 查询 `%s` 失败：%s\n", label, qErr.Error()))
-				continue
+				rawQuery := strings.TrimSpace(sp.SQL)
+				if rawQuery == "" {
+					rawQuery = label
+				} else if sp.Database != "" && !strings.Contains(strings.ToLower(rawQuery), strings.ToLower(sp.Database)+".") {
+					rawQuery = "-- db:" + sp.Database + "\n" + rawQuery
+				}
+				outcomes[i] = queryOutcome{formatted: formatted, okRaw: rawQuery}
+			}(idx, spec)
+		}
+		qWG.Wait()
+
+		for _, out := range outcomes {
+			if out.errLine != "" {
+				roundResults.WriteString(out.errLine)
+			} else if out.formatted != "" {
+				roundResults.WriteString(out.formatted)
+				if out.okRaw != "" {
+					succeededQueryLabels = append(succeededQueryLabels, out.okRaw)
+				}
 			}
-			sendEvent("tool", map[string]any{
-				"id":      qID,
-				"phase":   "done",
-				"engine":  req.QueryEngine,
-				"label":   label,
-				"summary": pillSummary,
-			})
-			roundResults.WriteString(formatted)
 		}
 
 		req.QueryRoundResults = truncateUTF8BytesLocal(roundResults.String(), aiTotalRoundBytes)
@@ -565,6 +686,15 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 			DurationMs:   durMs,
 		})
 		return
+	}
+
+	if learned, ok := s.autoLearnFromCompletedTurn(req.ConnectionID, req.Prompt, visibleAnswer.String(), succeededQueryLabels); ok {
+		if cnt, err := s.store.CountKBEntries(req.ConnectionID); err == nil {
+			sendEvent("kb_update", map[string]any{
+				"count": cnt,
+				"title": learned.Title,
+			})
+		}
 	}
 
 	s.store.AppendAudit(storage.AuditLog{

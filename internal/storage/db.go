@@ -129,6 +129,19 @@ func (s *Store) migrate() error {
 		updated_at DATETIME NOT NULL
 	);
 
+	CREATE TABLE IF NOT EXISTS ai_kb_entries (
+		id TEXT PRIMARY KEY,
+		connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+		category TEXT NOT NULL DEFAULT 'rule',
+		title TEXT NOT NULL,
+		content TEXT NOT NULL DEFAULT '',
+		tags TEXT NOT NULL DEFAULT '',
+		source TEXT NOT NULL DEFAULT 'manual',
+		updated_at DATETIME NOT NULL
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_ai_kb_conn_updated ON ai_kb_entries(connection_id, updated_at DESC);
+
 	CREATE TABLE IF NOT EXISTS integration_configs (
 		provider TEXT PRIMARY KEY,
 		config_json TEXT NOT NULL DEFAULT '{}',
@@ -170,8 +183,30 @@ func (s *Store) migrate() error {
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
 	}
+	if err := s.ensureColumn("ai_schema_memory", "kb_initialized", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	// Clean up legacy built-in SQLite sample connections since only MySQL & Redis are supported.
 	_, err := s.db.Exec(`DELETE FROM connections WHERE type = 'sqlite' AND name IN ('示例电商库 (SQLite)', '生产只读演示库 (SQLite)')`)
+	return err
+}
+
+func (s *Store) ensureColumn(tableName, colName, colDef string) error {
+	rows, err := s.db.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, tableName))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err == nil && name == colName {
+			return nil
+		}
+	}
+	_, err = s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, tableName, colName, colDef))
 	return err
 }
 

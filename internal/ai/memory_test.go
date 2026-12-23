@@ -117,3 +117,59 @@ func TestBuildSQLMemoryContextLargeSchemaBudgetAndDomainRanking(t *testing.T) {
 		t.Fatalf("expected workflow tables to rank into context, got: %s", ctx)
 	}
 }
+
+func TestBuildSQLMemoryContextWithKBBooosting(t *testing.T) {
+	tables := make([]sqldriver.TableMemory, 0, 200)
+	for i := 0; i < 180; i++ {
+		tables = append(tables, sqldriver.TableMemory{
+			Database: "mall4cloud_ods",
+			Name:     fmt.Sprintf("ods_noise_%03d", i),
+			Columns:  []sqldriver.ColumnInfo{{Name: "id", DataType: "bigint"}},
+		})
+	}
+	tables = append(tables,
+		sqldriver.TableMemory{
+			Database: "mall4cloud_saas_scrm",
+			Name:     "sys_user",
+			Comment:  "员工表",
+			Columns: []sqldriver.ColumnInfo{
+				{Name: "sys_user_id", DataType: "bigint", PrimaryKey: true},
+				{Name: "sys_user_code", DataType: "varchar(64)", Comment: "工号"},
+			},
+		},
+		sqldriver.TableMemory{
+			Database: "mall4cloud_saas_scrm",
+			Name:     "wework_user",
+			Comment:  "企微账号表",
+			Columns: []sqldriver.ColumnInfo{
+				{Name: "id", DataType: "bigint", PrimaryKey: true},
+				{Name: "sys_user_id", DataType: "bigint"},
+				{Name: "wx_user_id", DataType: "varchar(64)"},
+			},
+		},
+	)
+	snap := sqldriver.ConnectionSchemaSnapshot{
+		Databases: []string{"mall4cloud_ods", "mall4cloud_saas_scrm"},
+		Tables:    tables,
+	}
+	kb := []KBEntryContext{
+		{
+			ID:       "kb-1",
+			Category: "relation",
+			Title:    "工号与企业微信账号关联",
+			Tags:     "sys_user, wework_user, 工号, 企微",
+			Content:  "sys_user.sys_user_code 为工号，通过 sys_user_id 关联 wework_user",
+		},
+	}
+
+	ctx := BuildSQLMemoryContextWithKB("腾讯云数仓", snap, "", "", kb, "帮我查工号 13273 关联的企业微信", "connection")
+	if !strings.Contains(ctx, "连接知识库") || !strings.Contains(ctx, "工号与企业微信账号关联") {
+		t.Fatalf("expected KB section in context, got: %s", ctx)
+	}
+	if !strings.Contains(ctx, "sys_user_code") || !strings.Contains(ctx, "wx_user_id") {
+		t.Fatalf("expected KB-boosted table columns expanded in context, got: %s", ctx)
+	}
+	if len(ctx) > 8*1024 {
+		t.Fatalf("expected strong KB hit to trim context <= 8KB, got %d bytes", len(ctx))
+	}
+}

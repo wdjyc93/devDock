@@ -127,14 +127,38 @@ var orderedSpecs = []providerSpec{
 	},
 }
 
+type cachedProviders struct {
+	sig       string
+	list      []ProviderInfo
+	defaultID ProviderID
+	expiresAt time.Time
+}
+
 type Service struct {
 	sandboxDir string
+	cacheMu    sync.Mutex
+	provCache  *cachedProviders
+	warmMu     sync.Mutex
+	warmSess   *AgySession
+	warmSig    string
+	warmedAt   time.Time
 }
 
 func NewService(dataDir string) *Service {
 	sandbox := filepath.Join(dataDir, "ai_sandbox")
 	_ = os.MkdirAll(sandbox, 0o700)
 	return &Service{sandboxDir: sandbox}
+}
+
+func (s *Service) Close() {
+	s.warmMu.Lock()
+	ws := s.warmSess
+	s.warmSess = nil
+	s.warmSig = ""
+	s.warmMu.Unlock()
+	if ws != nil {
+		ws.Close()
+	}
 }
 
 // buildSearchPaths gathers user CLI directories that GUI apps omit from default PATH.
@@ -448,7 +472,44 @@ func (s *Service) DetectProviders(ctx context.Context, customPaths map[string]st
 			break
 		}
 	}
+
+	s.cacheMu.Lock()
+	s.provCache = &cachedProviders{
+		sig:       customPathsSignature(customPaths),
+		list:      append([]ProviderInfo(nil), list...),
+		defaultID: defaultID,
+		expiresAt: time.Now().Add(2 * time.Minute),
+	}
+	s.cacheMu.Unlock()
+
 	return list, defaultID
+}
+
+func customPathsSignature(customPaths map[string]string) string {
+	if len(customPaths) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(customPaths)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// DetectProvidersCached returns cached CLI provider detection results within a short TTL
+// so multi-round AI tool queries do not re-spawn `--version` probes on every round.
+func (s *Service) DetectProvidersCached(ctx context.Context, customPaths map[string]string) ([]ProviderInfo, ProviderID) {
+	sig := customPathsSignature(customPaths)
+	s.cacheMu.Lock()
+	c := s.provCache
+	if c != nil && c.sig == sig && time.Now().Before(c.expiresAt) {
+		listCopy := append([]ProviderInfo(nil), c.list...)
+		defID := c.defaultID
+		s.cacheMu.Unlock()
+		return listCopy, defID
+	}
+	s.cacheMu.Unlock()
+	return s.DetectProviders(ctx, customPaths)
 }
 
 // BuildPrompt composes a security-conscious, task-specific prompt without including credentials.
@@ -486,11 +547,13 @@ func BuildPrompt(req StreamRequest) string {
 			b.WriteString("   ```\n")
 			b.WriteString("   如果需要带 JSON 请求体的只读检索，可填写 `\"method\":\"POST\",\"path\":\"/<index>/_search\",\"body\":{\"size\":5}`。尽量在单次回复中合并列出独立查询（最多 5 条）以减少轮次；发出后请等待回传结果，绝对不要声称没有查询权限。\n")
 		default:
-			b.WriteString("   只读查询调用方式：当上下文里表字段或映射（例如泛微 `workflow_base` 的 `formid` 与 `formtable_main_*`、跨库字段详情、枚举值样例）不够明确，或用户直接要求你执行只读 SQL 查询时，在回复中输出如下专用代码块：\n")
+			b.WriteString("   只读查询调用方式 & 【严禁猜测规则】：\n")
+			b.WriteString("   - SQL 中使用的每一个库名、表名和字段名，必须严格来自上方「连接知识库」或「高相关表字段详情」明确给出的名称；严禁凭常规命名习惯猜测 `id`、`mobile`、`user_account` 或未列出的库名。\n")
+			b.WriteString("   - 若目标表未在上方展开字段详情，必须先查该表的 `information_schema.columns` 获取真实列名后再写业务 SQL；若已展开，第 1 轮直接查业务数据（勿重复查 `information_schema`），拿到数据后直接输出最终结论。\n")
 			b.WriteString("   ```devdock_query\n")
 			b.WriteString("   {\"database\":\"可选默认库名\",\"sql\":\"SELECT ... LIMIT 20\"}\n")
 			b.WriteString("   ```\n")
-			b.WriteString("   支持一次输出 1~5 条独立的 `SELECT`/`SHOW`/`DESCRIBE`/`EXPLAIN`（系统会自动并行/顺序执行并 `LIMIT 50` 脱敏返回结果，请尽量在同一轮合并所需探查以减少轮次）。若上下文涉及泛微 `ecology` 表单，字段中文名通常位于 `workflow_billfield` JOIN `HtmlLabelInfo(id=fieldlabel AND languageid=7)`，选项位于 `workflow_selectitem`。信息足够后请直接给出最终结论或完整 SQL，绝对不要声称没有权限执行查询。\n")
+			b.WriteString("   支持一次输出 1~5 条独立的 `SELECT`/`SHOW`/`DESCRIBE`/`EXPLAIN`（后端会并发执行并 `LIMIT 50` 脱敏返回，请尽量合并到同一轮以减少轮次）。若遇 Doris/StarRocks 等数仓或 `DESCRIBE` 返回 `malformed packet`，请勿继续尝试 `DESCRIBE`，改用 `information_schema.columns` 或 `SHOW CREATE TABLE`。若上下文涉及泛微 `ecology` 表单，字段中文名通常位于 `workflow_billfield` JOIN `HtmlLabelInfo(id=fieldlabel AND languageid=7)`，选项位于 `workflow_selectitem`。信息足够后请直接给出最终结论或完整 SQL，绝对不要声称没有权限执行查询。\n")
 		}
 	} else {
 		if len(req.ImagePaths) > 0 && req.Provider != ProviderCodex && req.Provider != ProviderOllama {
@@ -499,7 +562,7 @@ func BuildPrompt(req StreamRequest) string {
 			b.WriteString("2. 不要调用任何文件编辑、本地命令执行或浏览工具；直接输出技术分析与可执行代码。\n")
 		}
 	}
-	b.WriteString("3. 默认用简洁中文回答，代码段使用标准 Markdown 代码块。\n")
+	b.WriteString("3. 默认用精简中文回答（结论控制在精简表格 + 1~3 句核心说明 + 必要 SQL；若结果字段多，表格只保留最关键的 4~5 列，避免宽表拖慢输出），代码段使用标准 Markdown 代码块。\n")
 
 	switch req.Task {
 	case "sql_gen", "sql_fix":
@@ -574,6 +637,21 @@ func BuildPrompt(req StreamRequest) string {
 		b.WriteString("\n--- 上下文结束 ---\n")
 	}
 
+	return b.String()
+}
+
+// BuildFollowUpPrompt composes a lightweight subsequent-round prompt for persistent CLI sessions
+// without re-sending the 24KB schema/history context.
+func BuildFollowUpPrompt(roundResults string, finalSummaryOnly bool) string {
+	var b strings.Builder
+	b.WriteString("--- DevDock 只读查询实查结果（已由工作台后端安全执行） ---\n")
+	b.WriteString(strings.TrimSpace(roundResults))
+	b.WriteString("\n--- 实查结果结束 ---\n")
+	if finalSummaryOnly {
+		b.WriteString("本轮只读查询已关闭，严禁再输出任何 ```devdock_query 代码块。请立刻基于以上全部实查结果给出精简结论（核心 4~5 列紧凑表格 + 1~3 句说明 + 必要 SQL）。")
+	} else {
+		b.WriteString("请严格使用知识库或实查结果中明确存在的库名、表名与字段名（严禁盲猜列名）。若关键结论已明确，请直接给出精简最终结论（核心 4~5 列紧凑表格 + 1~3 句说明 + 必要 SQL），不要做多余核查轮次；仅在确实缺少关键数据时再输出 1~3 条 ```devdock_query 代码块。")
+	}
 	return b.String()
 }
 
@@ -872,7 +950,7 @@ func (s *Service) Stream(
 		req.Prompt = "请查看我附带的图片，并结合上下文进行分析。"
 	}
 
-	providers, defaultID := s.DetectProviders(ctx, req.CustomPaths)
+	providers, defaultID := s.DetectProvidersCached(ctx, req.CustomPaths)
 	selectedID := req.Provider
 	if selectedID == "" || selectedID == ProviderAuto {
 		selectedID = defaultID
@@ -987,6 +1065,353 @@ func (s *Service) Stream(
 	return nil
 }
 
+// AgySession maintains a single live `agy --input-format stream-json --output-format stream-json`
+// process across multiple query rounds so round 1..N pay zero CLI/server cold-start and zero schema re-upload.
+type AgySession struct {
+	provider      ProviderInfo
+	cmd           *exec.Cmd
+	stdin         io.WriteCloser
+	lines         chan string
+	stderr        *bytes.Buffer
+	waitDone      chan error
+	imagePaths    []string
+	cleanupImages func()
+	mu            sync.Mutex
+	closed        bool
+}
+
+func (s *Service) spawnAgySession(ctx context.Context, chosen ProviderInfo, model, eff string) (*AgySession, error) {
+	args := []string{
+		"--disable-slash-commands",
+		"--sandbox",
+		"--input-format", "stream-json",
+		"--output-format", "stream-json",
+	}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if eff != "" {
+		args = append(args, "--effort", eff)
+	}
+
+	cmd := execPlatformCLI(ctx, chosen.BinaryPath, args...)
+	cmd.Dir = s.sandboxDir
+	cmd.Env = enrichedEnv()
+
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdinPipe.Close()
+		return nil, err
+	}
+	var stderrBuf bytes.Buffer
+	cmd.Stderr = &stderrBuf
+
+	if err := cmd.Start(); err != nil {
+		_ = stdinPipe.Close()
+		return nil, fmt.Errorf("启动 %s 失败: %w", chosen.Name, err)
+	}
+
+	lines := make(chan string, 64)
+	waitDone := make(chan error, 1)
+	go func() {
+		scanner := bufio.NewScanner(stdoutPipe)
+		scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+		close(lines)
+		waitDone <- cmd.Wait()
+	}()
+
+	return &AgySession{
+		provider: chosen,
+		cmd:      cmd,
+		stdin:    stdinPipe,
+		lines:    lines,
+		stderr:   &stderrBuf,
+		waitDone: waitDone,
+	}, nil
+}
+
+// PrewarmAgy boots one idle `agy` standby session in the background so the next chat turn
+// skips the ~4-5s embedded language server initialization.
+func (s *Service) PrewarmAgy(model, effort string, customPaths map[string]string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	providers, _ := s.DetectProvidersCached(ctx, customPaths)
+	cancel()
+
+	var agyInfo *ProviderInfo
+	for i := range providers {
+		if providers[i].ID == ProviderAgy && providers[i].Available {
+			agyInfo = &providers[i]
+			break
+		}
+	}
+	if agyInfo == nil {
+		return
+	}
+
+	m := strings.TrimSpace(model)
+	eff := strings.TrimSpace(effort)
+	if eff == "" {
+		eff = "low"
+	}
+	sig := agyInfo.BinaryPath + "|" + m + "|" + eff
+
+	s.warmMu.Lock()
+	if s.warmSess != nil {
+		select {
+		case <-s.warmSess.waitDone:
+			s.warmSess.Close()
+			s.warmSess = nil
+		default:
+			if s.warmSig == sig && time.Since(s.warmedAt) < 4*time.Minute {
+				s.warmMu.Unlock()
+				return
+			}
+			old := s.warmSess
+			s.warmSess = nil
+			go old.Close()
+		}
+	}
+	s.warmMu.Unlock()
+
+	sess, err := s.spawnAgySession(context.Background(), *agyInfo, m, eff)
+	if err != nil {
+		return
+	}
+
+	s.warmMu.Lock()
+	if s.warmSess != nil {
+		s.warmMu.Unlock()
+		sess.Close()
+		return
+	}
+	s.warmSess = sess
+	s.warmSig = sig
+	s.warmedAt = time.Now()
+	s.warmMu.Unlock()
+}
+
+func (s *Service) takeWarmAgySession(sig string) *AgySession {
+	s.warmMu.Lock()
+	ws := s.warmSess
+	wsSig := s.warmSig
+	wsAt := s.warmedAt
+	s.warmSess = nil
+	s.warmSig = ""
+	s.warmMu.Unlock()
+
+	if ws == nil {
+		return nil
+	}
+	select {
+	case <-ws.waitDone:
+		ws.Close()
+		return nil
+	default:
+	}
+	if wsSig != sig || time.Since(wsAt) >= 4*time.Minute {
+		go ws.Close()
+		return nil
+	}
+	return ws
+}
+
+// TryStartAgySession starts (or reuses a pre-warmed) persistent multi-round `agy` process
+// if the selected provider resolves to `agy`. For other providers, it returns (nil, nil).
+func (s *Service) TryStartAgySession(
+	ctx context.Context,
+	req StreamRequest,
+	onMeta func(p ProviderInfo),
+) (*AgySession, error) {
+	providers, defaultID := s.DetectProvidersCached(ctx, req.CustomPaths)
+	selectedID := req.Provider
+	if selectedID == "" || selectedID == ProviderAuto {
+		selectedID = defaultID
+	}
+
+	var chosen *ProviderInfo
+	for i := range providers {
+		if providers[i].ID == selectedID {
+			chosen = &providers[i]
+			break
+		}
+	}
+	if chosen == nil || !chosen.Available {
+		return nil, errors.New("未在本机检测到可用的 AI CLI（如 agy / claude / codex / gemini），请在偏好设置「AI 助手」中检查路径或安装情况")
+	}
+	if chosen.ID != ProviderAgy {
+		return nil, nil
+	}
+
+	if onMeta != nil {
+		onMeta(*chosen)
+	}
+
+	relPaths, _, cleanupImages, err := s.materializeImages(req.Images)
+	if err != nil {
+		return nil, err
+	}
+
+	model := strings.TrimSpace(req.Model)
+	eff := strings.TrimSpace(req.Effort)
+	if eff == "" {
+		eff = "low"
+	}
+	sig := chosen.BinaryPath + "|" + model + "|" + eff
+
+	if warm := s.takeWarmAgySession(sig); warm != nil {
+		warm.imagePaths = relPaths
+		warm.cleanupImages = cleanupImages
+		return warm, nil
+	}
+
+	sess, err := s.spawnAgySession(ctx, *chosen, model, eff)
+	if err != nil {
+		cleanupImages()
+		return nil, err
+	}
+	sess.imagePaths = relPaths
+	sess.cleanupImages = cleanupImages
+	return sess, nil
+}
+
+func (a *AgySession) ImagePaths() []string {
+	return a.imagePaths
+}
+
+func (a *AgySession) SendRound(ctx context.Context, promptText string, onDelta func(text string)) error {
+	payload, err := json.Marshal(struct {
+		Event   string `json:"event"`
+		Message struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"message"`
+	}{
+		Event: "user",
+		Message: struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		}{
+			Role:    "user",
+			Content: promptText,
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	a.mu.Lock()
+	closed := a.closed
+	if !closed {
+		_, err = a.stdin.Write(append(payload, '\n'))
+	}
+	a.mu.Unlock()
+	if closed {
+		return errors.New("AI 会话已关闭")
+	}
+	if err != nil {
+		return fmt.Errorf("发送指令到 %s 失败: %w", a.provider.Name, err)
+	}
+
+	var emitted strings.Builder
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case line, ok := <-a.lines:
+			if !ok {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				var waitErr error
+				select {
+				case waitErr = <-a.waitDone:
+				default:
+				}
+				errText := strings.TrimSpace(a.stderr.String())
+				if errText == "" && waitErr != nil {
+					errText = waitErr.Error()
+				}
+				if errText == "" {
+					errText = "进程提前结束"
+				}
+				return fmt.Errorf("%s 执行失败: %s", a.provider.Name, errText)
+			}
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
+				continue
+			}
+			var ev struct {
+				Event      string `json:"event"`
+				StepUpdate *struct {
+					StepType  string `json:"step_type"`
+					TextDelta string `json:"text_delta"`
+				} `json:"step_update"`
+				Result *struct {
+					Status   string `json:"status"`
+					Response string `json:"response"`
+					Error    string `json:"error"`
+				} `json:"result"`
+			}
+			if json.Unmarshal([]byte(trimmed), &ev) != nil {
+				continue
+			}
+			if ev.Event == "step_update" && ev.StepUpdate != nil && ev.StepUpdate.StepType == "agent_response" {
+				if ev.StepUpdate.TextDelta != "" {
+					emitted.WriteString(ev.StepUpdate.TextDelta)
+					onDelta(ev.StepUpdate.TextDelta)
+				}
+				continue
+			}
+			if ev.Event == "result" && ev.Result != nil {
+				if ev.Result.Status != "" && !strings.EqualFold(ev.Result.Status, "SUCCESS") {
+					msg := ev.Result.Error
+					if msg == "" {
+						msg = ev.Result.Status
+					}
+					return errors.New(msg)
+				}
+				if ev.Result.Response != "" && strings.TrimSpace(emitted.String()) == "" {
+					emitted.WriteString(ev.Result.Response)
+					onDelta(ev.Result.Response)
+				}
+				return nil
+			}
+		}
+	}
+}
+
+func (a *AgySession) Close() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return
+	}
+	a.closed = true
+	_ = a.stdin.Close()
+	a.mu.Unlock()
+
+	select {
+	case <-a.waitDone:
+	case <-time.After(350 * time.Millisecond):
+		if a.cmd != nil && a.cmd.Process != nil {
+			_ = a.cmd.Process.Kill()
+		}
+	}
+	if a.cleanupImages != nil {
+		a.cleanupImages()
+	}
+}
+
 func buildCLIInvocation(p ProviderInfo, req StreamRequest, fullPrompt string) (args []string, stdin string) {
 	model := strings.TrimSpace(req.Model)
 	switch p.ID {
@@ -994,15 +1419,16 @@ func buildCLIInvocation(p ProviderInfo, req StreamRequest, fullPrompt string) (a
 		args = []string{
 			"--disable-slash-commands",
 			"--sandbox",
-			"--mode", "plan",
 			"--output-format", "stream-json",
 		}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
-		if eff := strings.TrimSpace(req.Effort); eff != "" {
-			args = append(args, "--effort", eff)
+		eff := strings.TrimSpace(req.Effort)
+		if eff == "" {
+			eff = "low"
 		}
+		args = append(args, "--effort", eff)
 		args = append(args, "-p="+fullPrompt)
 		return args, ""
 

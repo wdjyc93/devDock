@@ -719,7 +719,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                     </label>
                     <input
                       value={settings.aiModel}
-                      onChange={(e) => updateSettings({ aiModel: e.target.value })}
+                      onChange={(e) => updateSettings({ aiModel: e.target.value, aiSpeedMode: 'custom' })}
                       placeholder="例如 gemini-4-hydrogen / sonnet"
                       className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
                     />
@@ -733,11 +733,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                       onChange={(e) =>
                         updateSettings({
                           aiEffort: e.target.value as '' | 'low' | 'medium' | 'high',
+                          aiSpeedMode: 'custom',
                         })
                       }
                       className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs leading-8 text-[var(--text-primary)] outline-none cursor-pointer"
                     >
-                      <option value="" className="bg-[var(--bg-panel)]">CLI 默认</option>
+                      <option value="" className="bg-[var(--bg-panel)]">自动（Low 极速）</option>
                       <option value="low" className="bg-[var(--bg-panel)]">Low（更快响应）</option>
                       <option value="medium" className="bg-[var(--bg-panel)]">Medium（均衡）</option>
                       <option value="high" className="bg-[var(--bg-panel)]">High（深度排查）</option>

@@ -82,6 +82,15 @@ func TestBuildPromptAndInvocation(t *testing.T) {
 	if len(winExts) != 3 || winExts[0] != ".exe" || winExts[1] != ".cmd" {
 		t.Fatalf("expected windows candidate extensions without extensionless shim, got %v", winExts)
 	}
+
+	fu := BuildFollowUpPrompt("### 第 1 轮只读查询结果\n返回 1 行", false)
+	if !strings.Contains(fu, "返回 1 行") || strings.Contains(fu, "当前工作区脱敏上下文") {
+		t.Fatalf("unexpected follow-up prompt: %s", fu)
+	}
+	fuFinal := BuildFollowUpPrompt("结果", true)
+	if !strings.Contains(fuFinal, "严禁再输出任何") {
+		t.Fatalf("expected final summary restriction in follow-up prompt: %s", fuFinal)
+	}
 }
 
 func TestResolveBinaryWindowsCustomPath(t *testing.T) {

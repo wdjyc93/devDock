@@ -38,6 +38,7 @@ export interface AIToolEvent {
   engine?: string;
   label: string;
   summary?: string;
+  duration_ms?: number;
 }
 
 export async function streamAIChat(
@@ -47,6 +48,7 @@ export async function streamAIChat(
     onTool?: (tool: AIToolEvent) => void;
     onDocEdit?: (edit: AIDocEditEvent) => void;
     onDelta: (text: string) => void;
+    onKBUpdate?: (info: { count: number; title?: string }) => void;
     onDone?: (durationMs: number) => void;
   },
   signal?: AbortSignal
@@ -104,6 +106,11 @@ export async function streamAIChat(
       if (text) callbacks.onDelta(text);
     } else if (eventName === 'error') {
       throw new Error(typeof parsed.message === 'string' ? parsed.message : 'AI CLI 执行异常');
+    } else if (eventName === 'kb_update' && callbacks.onKBUpdate) {
+      callbacks.onKBUpdate({
+        count: typeof parsed.count === 'number' ? parsed.count : 0,
+        title: typeof parsed.title === 'string' ? parsed.title : undefined,
+      });
     } else if (eventName === 'done' && callbacks.onDone) {
       callbacks.onDone(typeof parsed.duration_ms === 'number' ? parsed.duration_ms : 0);
     }

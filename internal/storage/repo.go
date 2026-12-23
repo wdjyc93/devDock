@@ -601,16 +601,18 @@ func (s *Store) ListAuditLogs(limit int) ([]AuditLog, error) {
 
 func (s *Store) GetSchemaMemory(connectionID string) (SchemaMemoryRecord, bool, error) {
 	var r SchemaMemoryRecord
+	var kbInit int
 	err := s.db.QueryRow(
-		`SELECT connection_id, source_type, snapshot_json, notes, db_count, table_count, field_count, updated_at FROM ai_schema_memory WHERE connection_id = ?`,
+		`SELECT connection_id, source_type, snapshot_json, notes, db_count, table_count, field_count, COALESCE(kb_initialized, 0), updated_at FROM ai_schema_memory WHERE connection_id = ?`,
 		connectionID,
-	).Scan(&r.ConnectionID, &r.SourceType, &r.SnapshotJSON, &r.Notes, &r.DBCount, &r.TableCount, &r.FieldCount, &r.UpdatedAt)
+	).Scan(&r.ConnectionID, &r.SourceType, &r.SnapshotJSON, &r.Notes, &r.DBCount, &r.TableCount, &r.FieldCount, &kbInit, &r.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return SchemaMemoryRecord{}, false, nil
 		}
 		return SchemaMemoryRecord{}, false, err
 	}
+	r.KBInitialized = kbInit != 0
 	return r, true, nil
 }
 
@@ -667,6 +669,286 @@ func (s *Store) UpdateSchemaMemoryNotes(connectionID, sourceType, notes string) 
 func (s *Store) DeleteSchemaMemory(connectionID string) error {
 	_, err := s.db.Exec(`DELETE FROM ai_schema_memory WHERE connection_id = ?`, connectionID)
 	return err
+}
+
+// --- AI Connection Knowledge Base ---
+
+func normalizeKBCategory(cat string) string {
+	switch strings.ToLower(strings.TrimSpace(cat)) {
+	case "relation", "dict", "sql_template", "rule", "doc":
+		return strings.ToLower(strings.TrimSpace(cat))
+	default:
+		return "rule"
+	}
+}
+
+func normalizeKBSource(src string) string {
+	switch strings.ToLower(strings.TrimSpace(src)) {
+	case "manual", "auto_remember", "auto_schema", "auto_learned", "import":
+		return strings.ToLower(strings.TrimSpace(src))
+	default:
+		return "manual"
+	}
+}
+
+func (s *Store) ListKBEntries(connectionID string) ([]KBEntry, error) {
+	rows, err := s.db.Query(
+		`SELECT id, connection_id, category, title, content, tags, source, updated_at
+		 FROM ai_kb_entries
+		 WHERE connection_id = ?
+		 ORDER BY updated_at DESC, rowid DESC`,
+		connectionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []KBEntry
+	for rows.Next() {
+		var e KBEntry
+		if err := rows.Scan(&e.ID, &e.ConnectionID, &e.Category, &e.Title, &e.Content, &e.Tags, &e.Source, &e.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	if out == nil {
+		out = []KBEntry{}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CountKBEntries(connectionID string) (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM ai_kb_entries WHERE connection_id = ?`, connectionID).Scan(&n)
+	return n, err
+}
+
+func (s *Store) CreateKBEntry(connectionID string, in KBEntryInput) (KBEntry, error) {
+	title := strings.TrimSpace(in.Title)
+	content := strings.TrimSpace(in.Content)
+	if title == "" {
+		return KBEntry{}, errors.New("知识标题不能为空")
+	}
+	entry := KBEntry{
+		ID:           newID("kb"),
+		ConnectionID: connectionID,
+		Category:     normalizeKBCategory(in.Category),
+		Title:        title,
+		Content:      content,
+		Tags:         strings.TrimSpace(in.Tags),
+		Source:       normalizeKBSource(in.Source),
+		UpdatedAt:    time.Now().UTC(),
+	}
+	_, err := s.db.Exec(
+		`INSERT INTO ai_kb_entries (id, connection_id, category, title, content, tags, source, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		entry.ID, entry.ConnectionID, entry.Category, entry.Title, entry.Content, entry.Tags, entry.Source, entry.UpdatedAt,
+	)
+	if err != nil {
+		return KBEntry{}, err
+	}
+	return entry, nil
+}
+
+func (s *Store) CreateKBEntriesBatch(connectionID string, items []KBEntryInput) ([]KBEntry, error) {
+	if len(items) == 0 {
+		return []KBEntry{}, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.Prepare(
+		`INSERT INTO ai_kb_entries (id, connection_id, category, title, content, tags, source, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer stmt.Close()
+
+	now := time.Now().UTC()
+	out := make([]KBEntry, 0, len(items))
+	for _, in := range items {
+		title := strings.TrimSpace(in.Title)
+		content := strings.TrimSpace(in.Content)
+		if title == "" || content == "" {
+			continue
+		}
+		entry := KBEntry{
+			ID:           newID("kb"),
+			ConnectionID: connectionID,
+			Category:     normalizeKBCategory(in.Category),
+			Title:        title,
+			Content:      content,
+			Tags:         strings.TrimSpace(in.Tags),
+			Source:       normalizeKBSource(in.Source),
+			UpdatedAt:    now,
+		}
+		if _, err := stmt.Exec(entry.ID, entry.ConnectionID, entry.Category, entry.Title, entry.Content, entry.Tags, entry.Source, entry.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, entry)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) UpdateKBEntry(connectionID, id string, in KBEntryInput) (KBEntry, error) {
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		return KBEntry{}, errors.New("知识标题不能为空")
+	}
+	now := time.Now().UTC()
+	cat := normalizeKBCategory(in.Category)
+	tags := strings.TrimSpace(in.Tags)
+	content := strings.TrimSpace(in.Content)
+	res, err := s.db.Exec(
+		`UPDATE ai_kb_entries SET category = ?, title = ?, content = ?, tags = ?, updated_at = ?
+		 WHERE id = ? AND connection_id = ?`,
+		cat, title, content, tags, now, id, connectionID,
+	)
+	if err != nil {
+		return KBEntry{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return KBEntry{}, sql.ErrNoRows
+	}
+	var out KBEntry
+	err = s.db.QueryRow(
+		`SELECT id, connection_id, category, title, content, tags, source, updated_at FROM ai_kb_entries WHERE id = ?`,
+		id,
+	).Scan(&out.ID, &out.ConnectionID, &out.Category, &out.Title, &out.Content, &out.Tags, &out.Source, &out.UpdatedAt)
+	return out, err
+}
+
+func (s *Store) DeleteKBEntry(connectionID, id string) error {
+	res, err := s.db.Exec(`DELETE FROM ai_kb_entries WHERE id = ? AND connection_id = ?`, id, connectionID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (s *Store) ClearKBEntries(connectionID string) error {
+	if _, err := s.db.Exec(`DELETE FROM ai_kb_entries WHERE connection_id = ?`, connectionID); err != nil {
+		return err
+	}
+	_, _ = s.db.Exec(`UPDATE ai_schema_memory SET kb_initialized = 1 WHERE connection_id = ?`, connectionID)
+	return nil
+}
+
+func (s *Store) ReplaceAutoSchemaKBEntries(connectionID string, items []KBEntryInput) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM ai_kb_entries WHERE connection_id = ? AND source = 'auto_schema'`, connectionID); err != nil {
+		return err
+	}
+
+	if len(items) > 0 {
+		stmt, err := tx.Prepare(
+			`INSERT INTO ai_kb_entries (id, connection_id, category, title, content, tags, source, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, 'auto_schema', ?)`,
+		)
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		for _, in := range items {
+			title := strings.TrimSpace(in.Title)
+			content := strings.TrimSpace(in.Content)
+			if title == "" || content == "" {
+				continue
+			}
+			if _, err := stmt.Exec(newID("kb"), connectionID, normalizeKBCategory(in.Category), title, content, strings.TrimSpace(in.Tags), now); err != nil {
+				_ = stmt.Close()
+				return err
+			}
+		}
+		_ = stmt.Close()
+	}
+
+	if _, err := tx.Exec(`UPDATE ai_schema_memory SET kb_initialized = 1 WHERE connection_id = ?`, connectionID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) UpsertAutoLearnedKBEntry(connectionID string, in KBEntryInput) (KBEntry, error) {
+	title := strings.TrimSpace(in.Title)
+	content := strings.TrimSpace(in.Content)
+	if title == "" || content == "" {
+		return KBEntry{}, errors.New("知识标题和内容不能为空")
+	}
+	now := time.Now().UTC()
+	cat := normalizeKBCategory(in.Category)
+	tags := strings.TrimSpace(in.Tags)
+
+	var existingID string
+	err := s.db.QueryRow(
+		`SELECT id FROM ai_kb_entries WHERE connection_id = ? AND source = 'auto_learned' AND title = ? LIMIT 1`,
+		connectionID, title,
+	).Scan(&existingID)
+	if err == nil && existingID != "" {
+		_, uerr := s.db.Exec(
+			`UPDATE ai_kb_entries SET category = ?, content = ?, tags = ?, updated_at = ? WHERE id = ?`,
+			cat, content, tags, now, existingID,
+		)
+		if uerr != nil {
+			return KBEntry{}, uerr
+		}
+		return KBEntry{
+			ID:           existingID,
+			ConnectionID: connectionID,
+			Category:     cat,
+			Title:        title,
+			Content:      content,
+			Tags:         tags,
+			Source:       "auto_learned",
+			UpdatedAt:    now,
+		}, nil
+	}
+
+	entry := KBEntry{
+		ID:           newID("kb"),
+		ConnectionID: connectionID,
+		Category:     cat,
+		Title:        title,
+		Content:      content,
+		Tags:         tags,
+		Source:       "auto_learned",
+		UpdatedAt:    now,
+	}
+	if _, err := s.db.Exec(
+		`INSERT INTO ai_kb_entries (id, connection_id, category, title, content, tags, source, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, 'auto_learned', ?)`,
+		entry.ID, entry.ConnectionID, entry.Category, entry.Title, entry.Content, entry.Tags, entry.UpdatedAt,
+	); err != nil {
+		return KBEntry{}, err
+	}
+	// Keep at most 80 auto_learned entries per connection
+	_, _ = s.db.Exec(
+		`DELETE FROM ai_kb_entries
+		 WHERE connection_id = ? AND source = 'auto_learned'
+		   AND id NOT IN (
+		     SELECT id FROM ai_kb_entries
+		     WHERE connection_id = ? AND source = 'auto_learned'
+		     ORDER BY updated_at DESC LIMIT 80
+		   )`,
+		connectionID, connectionID,
+	)
+	return entry, nil
 }
 
 // --- Integration Configs (JumpServer, etc.) ---

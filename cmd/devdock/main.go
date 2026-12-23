@@ -79,6 +79,7 @@ func main() {
 	defer esMgr.CloseAll()
 
 	aiSvc := ai.NewService(cfg.DataDir)
+	defer aiSvc.Close()
 
 	var uiFS fs.FS
 	if !cfg.DevMode {

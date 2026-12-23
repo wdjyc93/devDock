@@ -1,4 +1,6 @@
 import type {
+  AIKBEntry,
+  AIKBCategory,
   AIProviderId,
   AIProviderInfo,
   AISchemaMemorySummary,
@@ -372,6 +374,17 @@ export const api = {
     );
   },
 
+  aiPrewarm: (payload: {
+    provider?: string;
+    model?: string;
+    effort?: string;
+    custom_paths?: Record<string, string>;
+  }) =>
+    request<{ ok: boolean }>('/api/v1/ai/prewarm', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   aiMemoryGet: (connId: string) =>
     request<AISchemaMemorySummary>(`/api/v1/ai/memory/${encodeURIComponent(connId)}`),
 
@@ -388,6 +401,76 @@ export const api = {
 
   aiMemoryDelete: (connId: string) =>
     request<{ ok: boolean }>(`/api/v1/ai/memory/${encodeURIComponent(connId)}`, {
+      method: 'DELETE',
+    }),
+
+  // Per-connection AI Knowledge Base
+  aiKBList: (connId: string) =>
+    request<{ entries: AIKBEntry[]; count: number }>(`/api/v1/ai/kb/${encodeURIComponent(connId)}`),
+
+  aiKBRebuild: (connId: string) =>
+    request<{ entries: AIKBEntry[]; count: number }>(
+      `/api/v1/ai/kb/${encodeURIComponent(connId)}/rebuild`,
+      { method: 'POST' }
+    ),
+
+  aiKBCreate: (
+    connId: string,
+    payload: {
+      category: AIKBCategory;
+      title: string;
+      content: string;
+      tags?: string;
+      source?: 'manual' | 'auto_remember' | 'import';
+    }
+  ) =>
+    request<{ entry: AIKBEntry; count: number }>(`/api/v1/ai/kb/${encodeURIComponent(connId)}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  aiKBImport: (
+    connId: string,
+    payload: {
+      raw_text: string;
+      default_category?: AIKBCategory;
+      source_name?: string;
+    }
+  ) =>
+    request<{ imported: number; entries: AIKBEntry[]; count: number }>(
+      `/api/v1/ai/kb/${encodeURIComponent(connId)}/import`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  aiKBUpdate: (
+    connId: string,
+    entryId: string,
+    payload: {
+      category: AIKBCategory;
+      title: string;
+      content: string;
+      tags?: string;
+    }
+  ) =>
+    request<{ entry: AIKBEntry }>(
+      `/api/v1/ai/kb/${encodeURIComponent(connId)}/${encodeURIComponent(entryId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  aiKBDelete: (connId: string, entryId: string) =>
+    request<{ ok: boolean; count: number }>(
+      `/api/v1/ai/kb/${encodeURIComponent(connId)}/${encodeURIComponent(entryId)}`,
+      { method: 'DELETE' }
+    ),
+
+  aiKBClear: (connId: string) =>
+    request<{ ok: boolean; count: number }>(`/api/v1/ai/kb/${encodeURIComponent(connId)}`, {
       method: 'DELETE',
     }),
 

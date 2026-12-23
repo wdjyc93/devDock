@@ -473,6 +473,19 @@ export interface AIContextPayload {
   bucketKey?: string;
 }
 
+export type AIKBCategory = 'relation' | 'dict' | 'sql_template' | 'rule' | 'doc';
+
+export interface AIKBEntry {
+  id: string;
+  connection_id: string;
+  category: AIKBCategory;
+  title: string;
+  content: string;
+  tags: string;
+  source: 'manual' | 'auto_remember' | 'auto_schema' | 'auto_learned' | 'import';
+  updated_at: string;
+}
+
 export interface AISchemaMemorySummary {
   exists: boolean;
   connection_id?: string;
@@ -481,6 +494,7 @@ export interface AISchemaMemorySummary {
   db_count?: number;
   table_count?: number;
   field_count?: number;
+  kb_count?: number;
   updated_at?: string;
   items?: string[];
 }

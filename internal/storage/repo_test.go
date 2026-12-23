@@ -83,3 +83,63 @@ func TestUpdateConnectionPreservesJumpServerMetadata(t *testing.T) {
 		t.Fatalf("expected JumpServer metadata cleared when host/port changed, got %+v", repurposed.Config)
 	}
 }
+
+func TestConnectionKnowledgeBaseCRUD(t *testing.T) {
+	dir := t.TempDir()
+	cipher, err := vault.NewFromDir(dir)
+	if err != nil {
+		t.Fatalf("NewFromDir: %v", err)
+	}
+	store, err := Open(dir, cipher)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer store.Close()
+
+	conn, err := store.CreateConnection(ConnectionInput{
+		EnvID: "env_local",
+		Type:  "mysql",
+		Name:  "测试数仓",
+		Config: ConnectionConfig{
+			Host:     "127.0.0.1",
+			Port:     3306,
+			Username: "root",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateConnection: %v", err)
+	}
+
+	created, err := store.CreateKBEntry(conn.ID, KBEntryInput{
+		Category: "relation",
+		Title:    "员工与企微关联",
+		Content:  "sys_user.sys_user_id = wework_user.sys_user_id",
+		Tags:     "sys_user, wework_user",
+		Source:   "manual",
+	})
+	if err != nil {
+		t.Fatalf("CreateKBEntry: %v", err)
+	}
+
+	list, err := store.ListKBEntries(conn.ID)
+	if err != nil || len(list) != 1 || list[0].ID != created.ID {
+		t.Fatalf("ListKBEntries unexpected: %v %+v", err, list)
+	}
+
+	updated, err := store.UpdateKBEntry(conn.ID, created.ID, KBEntryInput{
+		Category: "sql_template",
+		Title:    "员工与企微关联SQL",
+		Content:  "SELECT * FROM wework_user",
+		Tags:     "wework_user",
+	})
+	if err != nil || updated.Category != "sql_template" {
+		t.Fatalf("UpdateKBEntry unexpected: %v %+v", err, updated)
+	}
+
+	if err := store.DeleteKBEntry(conn.ID, created.ID); err != nil {
+		t.Fatalf("DeleteKBEntry: %v", err)
+	}
+	if cnt, err := store.CountKBEntries(conn.ID); err != nil || cnt != 0 {
+		t.Fatalf("expected 0 KB entries after delete, got cnt=%d err=%v", cnt, err)
+	}
+}

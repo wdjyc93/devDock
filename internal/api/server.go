@@ -166,11 +166,19 @@ func (s *Server) Handler() http.Handler {
 
 	// AI CLI Assistant endpoints
 	apiMux.HandleFunc("GET /api/v1/ai/providers", s.handleAIProviders)
+	apiMux.HandleFunc("POST /api/v1/ai/prewarm", s.handleAIPrewarm)
 	apiMux.HandleFunc("POST /api/v1/ai/stream", s.handleAIStream)
 	apiMux.HandleFunc("GET /api/v1/ai/memory/{id}", s.handleAIMemoryGet)
 	apiMux.HandleFunc("POST /api/v1/ai/memory/{id}/sync", s.handleAIMemorySync)
 	apiMux.HandleFunc("PUT /api/v1/ai/memory/{id}/notes", s.handleAIMemoryUpdateNotes)
 	apiMux.HandleFunc("DELETE /api/v1/ai/memory/{id}", s.handleAIMemoryDelete)
+	apiMux.HandleFunc("GET /api/v1/ai/kb/{id}", s.handleAIKBList)
+	apiMux.HandleFunc("POST /api/v1/ai/kb/{id}/rebuild", s.handleAIKBRebuild)
+	apiMux.HandleFunc("POST /api/v1/ai/kb/{id}", s.handleAIKBCreate)
+	apiMux.HandleFunc("POST /api/v1/ai/kb/{id}/import", s.handleAIKBImport)
+	apiMux.HandleFunc("PUT /api/v1/ai/kb/{id}/{entryId}", s.handleAIKBUpdate)
+	apiMux.HandleFunc("DELETE /api/v1/ai/kb/{id}/{entryId}", s.handleAIKBDelete)
+	apiMux.HandleFunc("DELETE /api/v1/ai/kb/{id}", s.handleAIKBClear)
 
 	// HTTP / API Debugger (CORS-free proxy + saved requests + history)
 	apiMux.HandleFunc("POST /api/v1/http/execute", s.handleHTTPExecute)
