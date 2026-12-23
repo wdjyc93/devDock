@@ -350,7 +350,11 @@ export const api = {
 
   // Update & System Shortcuts
   checkUpdate: () => request<UpdateCheckResult>('/api/v1/update/check'),
-  applyUpdate: () => request<UpdateStatus>('/api/v1/update/apply', { method: 'POST' }),
+  applyUpdate: (stageOnly = false) =>
+    request<UpdateStatus>('/api/v1/update/apply', {
+      method: 'POST',
+      body: JSON.stringify({ stage_only: stageOnly }),
+    }),
   updateStatus: () => request<UpdateStatus>('/api/v1/update/status'),
   getShortcuts: () => request<ShortcutsStatus>('/api/v1/system/shortcuts'),
   createShortcuts: (payload: { desktop?: boolean; start_menu?: boolean }) =>

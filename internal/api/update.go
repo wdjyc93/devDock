@@ -35,7 +35,7 @@ type UpdateCheckResult struct {
 }
 
 type UpdateStatus struct {
-	State      string `json:"state"` // idle | downloading | installing | restarting | error
+	State      string `json:"state"` // idle | downloading | ready | installing | restarting | error
 	Version    string `json:"version,omitempty"`
 	AssetName  string `json:"asset_name,omitempty"`
 	Downloaded int64  `json:"downloaded"`
@@ -43,6 +43,13 @@ type UpdateStatus struct {
 	Percent    int    `json:"percent"`
 	Message    string `json:"message,omitempty"`
 	Error      string `json:"error,omitempty"`
+}
+
+type stagedUpdateAsset struct {
+	version     string
+	tmpDir      string
+	assetPath   string
+	autoInstall bool
 }
 
 type githubReleaseAsset struct {
@@ -62,6 +69,7 @@ type githubRelease struct {
 var (
 	updateMu     sync.Mutex
 	updateStatus = UpdateStatus{State: "idle"}
+	stagedUpdate *stagedUpdateAsset
 )
 
 func getUpdateStatus() UpdateStatus {
@@ -432,11 +440,52 @@ func (s *Server) handleUpdateStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleApplyUpdate(w http.ResponseWriter, r *http.Request) {
-	cur := getUpdateStatus()
-	if cur.State == "downloading" || cur.State == "installing" || cur.State == "restarting" {
+	var body struct {
+		StageOnly bool `json:"stage_only"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body)
+	}
+	stageOnly := body.StageOnly || r.URL.Query().Get("stage_only") == "1"
+
+	updateMu.Lock()
+	cur := updateStatus
+	staged := stagedUpdate
+	if cur.State == "downloading" {
+		if !stageOnly && staged != nil {
+			staged.autoInstall = true
+		}
+		updateMu.Unlock()
 		writeJSON(w, http.StatusOK, cur)
 		return
 	}
+	if cur.State == "installing" || cur.State == "restarting" {
+		updateMu.Unlock()
+		writeJSON(w, http.StatusOK, cur)
+		return
+	}
+	if cur.State == "ready" && staged != nil {
+		if _, statErr := os.Stat(staged.assetPath); statErr == nil {
+			if stageOnly {
+				updateMu.Unlock()
+				writeJSON(w, http.StatusOK, cur)
+				return
+			}
+			tmpDir := staged.tmpDir
+			assetPath := staged.assetPath
+			updateStatus.State = "installing"
+			updateStatus.Percent = 100
+			updateStatus.Message = "安装包已就绪，正在准备替换并重启..."
+			next := updateStatus
+			updateMu.Unlock()
+			go s.installPreparedUpdate(tmpDir, assetPath)
+			writeJSON(w, http.StatusAccepted, next)
+			return
+		}
+		stagedUpdate = nil
+		updateStatus = UpdateStatus{State: "idle"}
+	}
+	updateMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
@@ -489,11 +538,15 @@ func (s *Server) handleApplyUpdate(w http.ResponseWriter, r *http.Request) {
 			Version:   latest,
 			AssetName: assetName,
 			Total:     assetSize,
-			Message:   "正在下载安装包...",
+			Message:   fmt.Sprintf("正在后台下载 v%s 安装包...", latest),
+		}
+		stagedUpdate = &stagedUpdateAsset{
+			version:     latest,
+			autoInstall: !stageOnly,
 		}
 	})
 
-	go s.downloadAndInstallUpdate(latest, dlURL, assetName, assetSize)
+	go s.downloadAndInstallUpdate(latest, dlURL, assetName, assetSize, stageOnly)
 	writeJSON(w, http.StatusAccepted, getUpdateStatus())
 }
 
@@ -508,7 +561,7 @@ func ensureDirWritable(dir string) error {
 	return nil
 }
 
-func (s *Server) downloadAndInstallUpdate(version, dlURL, assetName string, expectedSize int64) {
+func (s *Server) downloadAndInstallUpdate(version, dlURL, assetName string, expectedSize int64, stageOnly bool) {
 	fail := func(msg string, err error) {
 		detail := msg
 		if err != nil {
@@ -518,6 +571,7 @@ func (s *Server) downloadAndInstallUpdate(version, dlURL, assetName string, expe
 			st.State = "error"
 			st.Error = detail
 			st.Message = detail
+			stagedUpdate = nil
 		})
 	}
 
@@ -605,13 +659,47 @@ func (s *Server) downloadAndInstallUpdate(version, dlURL, assetName string, expe
 		return
 	}
 
+	shouldInstallNow := !stageOnly
 	setUpdateStatus(func(st *UpdateStatus) {
-		st.State = "installing"
+		if stagedUpdate != nil && stagedUpdate.autoInstall {
+			shouldInstallNow = true
+		}
+		stagedUpdate = &stagedUpdateAsset{
+			version:     version,
+			tmpDir:      tmpDir,
+			assetPath:   assetPath,
+			autoInstall: shouldInstallNow,
+		}
 		st.Downloaded = downloaded
 		st.Total = downloaded
 		st.Percent = 100
-		st.Message = "下载完成，正在准备替换并重启..."
+		if shouldInstallNow {
+			st.State = "installing"
+			st.Message = "下载完成，正在准备替换并重启..."
+		} else {
+			st.State = "ready"
+			st.Message = fmt.Sprintf("v%s 安装包已下载就绪，即将重启安装...", version)
+		}
 	})
+
+	if !shouldInstallNow {
+		return
+	}
+	s.installPreparedUpdate(tmpDir, assetPath)
+}
+
+func (s *Server) installPreparedUpdate(tmpDir, assetPath string) {
+	fail := func(msg string, err error) {
+		detail := msg
+		if err != nil {
+			detail = msg + "：" + err.Error()
+		}
+		setUpdateStatus(func(st *UpdateStatus) {
+			st.State = "error"
+			st.Error = detail
+			st.Message = detail
+		})
+	}
 
 	logPath := filepath.Join(s.cfg.DataDir, "update.log")
 	switch runtime.GOOS {

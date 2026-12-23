@@ -304,7 +304,7 @@ export interface UpdateCheckResult {
 }
 
 export interface UpdateStatus {
-  state: 'idle' | 'downloading' | 'installing' | 'restarting' | 'error';
+  state: 'idle' | 'downloading' | 'ready' | 'installing' | 'restarting' | 'error';
   version?: string;
   asset_name?: string;
   downloaded: number;

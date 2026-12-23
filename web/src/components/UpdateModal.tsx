@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Download,
   Loader2,
+  Pause,
   RefreshCw,
   X,
 } from 'lucide-react';
@@ -161,6 +162,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   onRecheck,
   onApplyUpdate,
 }) => {
+  const isReady = updateStatus?.state === 'ready';
   const isRestarting = updateStatus?.state === 'restarting';
   const isUpdating =
     updateStatus?.state === 'downloading' ||
@@ -169,6 +171,42 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   const hasUpdate = Boolean(updateInfo?.has_update);
   const isForced = Boolean(hasUpdate && updateInfo?.force_update);
   const canDismiss = !isRestarting && !isForced;
+
+  const [countdown, setCountdown] = useState(5);
+  const [countdownPaused, setCountdownPaused] = useState(false);
+  const onApplyUpdateRef = useRef(onApplyUpdate);
+  const autoTriggeredRef = useRef(false);
+
+  useEffect(() => {
+    onApplyUpdateRef.current = onApplyUpdate;
+  }, [onApplyUpdate]);
+
+  useEffect(() => {
+    if (!open || !isReady) {
+      setCountdown(5);
+      setCountdownPaused(false);
+      autoTriggeredRef.current = false;
+      return;
+    }
+    setCountdown(5);
+    setCountdownPaused(false);
+    autoTriggeredRef.current = false;
+  }, [open, isReady]);
+
+  useEffect(() => {
+    if (!open || !isReady || countdownPaused || startingUpdate) return;
+    if (countdown <= 0) {
+      if (!autoTriggeredRef.current) {
+        autoTriggeredRef.current = true;
+        onApplyUpdateRef.current();
+      }
+      return;
+    }
+    const timer = setTimeout(() => {
+      setCountdown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [open, isReady, countdown, countdownPaused, startingUpdate]);
 
   useEffect(() => {
     if (!open) return;
@@ -210,13 +248,17 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                 isError
                   ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
-                  : hasUpdate
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'bg-[var(--success-soft)] text-[var(--success)]'
+                  : isReady
+                    ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                    : hasUpdate
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--success-soft)] text-[var(--success)]'
               }`}
             >
               {isUpdating ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
+              ) : isReady ? (
+                <CheckCircle2 className="h-4 w-4" />
               ) : isError ? (
                 <AlertCircle className="h-4 w-4" />
               ) : hasUpdate ? (
@@ -232,11 +274,13 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               >
                 {isUpdating
                   ? '正在更新 DevDock'
-                  : isForced
-                    ? '需要更新后继续使用'
-                    : hasUpdate
-                      ? '发现新版本'
-                      : '已是最新版本'}
+                  : isReady
+                    ? '新版本已下载就绪'
+                    : isForced
+                      ? '需要更新后继续使用'
+                      : hasUpdate
+                        ? '发现新版本'
+                        : '已是最新版本'}
               </h2>
               <p className="text-[11px] text-[var(--text-muted)] truncate">
                 {isForced
@@ -311,7 +355,11 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)] min-w-0 truncate">
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
+                  {isReady ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
+                  ) : (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
+                  )}
                   <span className="truncate">{updateStatus.message || '正在更新...'}</span>
                 </span>
                 <span className="shrink-0 font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
@@ -322,10 +370,19 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-canvas)]">
                 <div
-                  className="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
+                  className={`h-full rounded-full transition-all duration-150 ${
+                    isReady ? 'bg-[var(--success)]' : 'bg-[var(--accent)]'
+                  }`}
                   style={{ width: `${Math.min(100, Math.max(4, updateStatus.percent || 0))}%` }}
                 />
               </div>
+              {isReady && (
+                <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  {countdownPaused
+                    ? '已暂缓自动重启，可先保存当前操作；准备好后点击下方「立即重启安装」即可秒级完成更新。'
+                    : `安装包已就绪，点击「立即重启安装」或等待 ${countdown}s 后自动重启（可点「暂缓重启」保存当前操作）。`}
+                </p>
+              )}
               {isRestarting && (
                 <p className="text-[11px] text-[var(--text-muted)]">
                   客户端即将自动关闭并完成替换重启，请稍候几秒...
@@ -357,13 +414,20 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
         {/* Footer */}
         {(() => {
-          const showRecheck = !hasUpdate && !isUpdating;
+          const showRecheck = !hasUpdate && !isUpdating && !isReady;
           const showBgContinue = isUpdating && canDismiss;
+          const showPauseCountdown = isReady && !countdownPaused;
           const showManualDownload = Boolean(
             hasUpdate && updateInfo.download_url && (!updateInfo.can_self_update || isError)
           );
           const showApplyUpdate = Boolean(hasUpdate && updateInfo.can_self_update && !isUpdating);
-          if (!showRecheck && !showBgContinue && !showManualDownload && !showApplyUpdate) {
+          if (
+            !showRecheck &&
+            !showBgContinue &&
+            !showPauseCountdown &&
+            !showManualDownload &&
+            !showApplyUpdate
+          ) {
             return null;
           }
           return (
@@ -387,6 +451,17 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   className="h-8 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
                 >
                   后台继续
+                </button>
+              )}
+
+              {showPauseCountdown && (
+                <button
+                  type="button"
+                  onClick={() => setCountdownPaused(true)}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                >
+                  <Pause className="h-3.5 w-3.5" />
+                  <span>暂缓重启</span>
                 </button>
               )}
 
@@ -421,7 +496,15 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   ) : (
                     <ArrowUpCircle className="h-3.5 w-3.5" />
                   )}
-                  <span>{isError ? '重试更新' : '立即更新并重启'}</span>
+                  <span>
+                    {isError
+                      ? '重试更新'
+                      : isReady
+                        ? countdownPaused
+                          ? '立即重启安装'
+                          : `立即重启安装 (${countdown}s)`
+                        : '立即更新并重启'}
+                  </span>
                 </button>
               )}
             </div>

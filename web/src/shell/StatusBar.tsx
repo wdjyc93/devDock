@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
   Loader2,
@@ -26,6 +26,12 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   const [checking, setChecking] = useState(false);
   const [startingUpdate, setStartingUpdate] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const updateStateRef = useRef<UpdateStatus['state'] | undefined>(undefined);
+  const autoForcedVersionRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    updateStateRef.current = updateStatus?.state;
+  }, [updateStatus?.state]);
 
   const isUpdating =
     updateStatus?.state === 'downloading' ||
@@ -44,6 +50,15 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           if (res.has_update && res.force_update) {
             setUpdateInfo(res);
             setModalOpen(true);
+            const curState = updateStateRef.current;
+            const shouldAutoStage =
+              Boolean(res.can_self_update) &&
+              autoForcedVersionRef.current !== res.latest_version &&
+              (!curState || curState === 'idle');
+            if (shouldAutoStage) {
+              autoForcedVersionRef.current = res.latest_version;
+              void handleApplyUpdate(true);
+            }
             return;
           }
           if (settings.autoCheckUpdate) {
@@ -106,10 +121,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     }
   };
 
-  const handleApplyUpdate = async () => {
+  const handleApplyUpdate = async (stageOnly = false) => {
     setStartingUpdate(true);
     try {
-      const st = await api.applyUpdate();
+      const st = await api.applyUpdate(stageOnly);
       setUpdateStatus(st);
     } catch (e) {
       const msg = (e as Error).message;
@@ -157,7 +172,9 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                 ? `正在更新 ${updateStatus.percent}%`
                 : isUpdating
                   ? '正在重启...'
-                  : `新版本 v${updateInfo.latest_version}`}
+                  : updateStatus?.state === 'ready'
+                    ? '已就绪，待重启'
+                    : `新版本 v${updateInfo.latest_version}`}
             </button>
           ) : (
             <button
@@ -186,7 +203,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         startingUpdate={startingUpdate}
         onClose={() => setModalOpen(false)}
         onRecheck={() => void handleManualCheck(true)}
-        onApplyUpdate={() => void handleApplyUpdate()}
+        onApplyUpdate={() => void handleApplyUpdate(false)}
       />
     </>
   );

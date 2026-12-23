@@ -1,6 +1,9 @@
 package api
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -235,6 +238,119 @@ func TestShouldForceUpdate(t *testing.T) {
 	for _, tc := range cases {
 		if got := shouldForceUpdate(tc.hasUpdate, tc.canSelfUpdate, tc.devMode, tc.assetName, tc.notes); got != tc.want {
 			t.Fatalf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func resetUpdateGlobalsForTest(t *testing.T) {
+	t.Helper()
+	updateMu.Lock()
+	prevStatus := updateStatus
+	prevStaged := stagedUpdate
+	updateMu.Unlock()
+	t.Cleanup(func() {
+		updateMu.Lock()
+		updateStatus = prevStatus
+		stagedUpdate = prevStaged
+		updateMu.Unlock()
+	})
+}
+
+func TestHandleApplyUpdateDownloadingFlipsAutoInstall(t *testing.T) {
+	resetUpdateGlobalsForTest(t)
+
+	updateMu.Lock()
+	updateStatus = UpdateStatus{
+		State:   "downloading",
+		Version: "0.2.24",
+		Percent: 42,
+	}
+	stagedUpdate = &stagedUpdateAsset{
+		version:     "0.2.24",
+		autoInstall: false,
+	}
+	updateMu.Unlock()
+
+	srv := &Server{}
+
+	reqStage := httptest.NewRequest(http.MethodPost, "/api/v1/update/apply", strings.NewReader(`{"stage_only":true}`))
+	recStage := httptest.NewRecorder()
+	srv.handleApplyUpdate(recStage, reqStage)
+	if recStage.Code != http.StatusOK {
+		t.Fatalf("stage_only while downloading: expected 200, got %d", recStage.Code)
+	}
+	var gotStage UpdateStatus
+	if err := json.Unmarshal(recStage.Body.Bytes(), &gotStage); err != nil {
+		t.Fatalf("decode stage response: %v", err)
+	}
+	if gotStage.State != "downloading" || gotStage.Percent != 42 {
+		t.Fatalf("unexpected stage status: %+v", gotStage)
+	}
+
+	updateMu.Lock()
+	stillDeferred := stagedUpdate != nil && !stagedUpdate.autoInstall
+	updateMu.Unlock()
+	if !stillDeferred {
+		t.Fatalf("expected autoInstall to stay false during stage_only request")
+	}
+
+	reqNow := httptest.NewRequest(http.MethodPost, "/api/v1/update/apply", strings.NewReader(`{"stage_only":false}`))
+	recNow := httptest.NewRecorder()
+	srv.handleApplyUpdate(recNow, reqNow)
+	if recNow.Code != http.StatusOK {
+		t.Fatalf("apply while downloading: expected 200, got %d", recNow.Code)
+	}
+
+	updateMu.Lock()
+	promoted := stagedUpdate != nil && stagedUpdate.autoInstall
+	updateMu.Unlock()
+	if !promoted {
+		t.Fatalf("expected autoInstall to flip to true when stage_only=false")
+	}
+}
+
+func TestHandleApplyUpdateReadyStageOnlyReturnsReadyStatus(t *testing.T) {
+	resetUpdateGlobalsForTest(t)
+
+	tmpDir := t.TempDir()
+	assetPath := filepath.Join(tmpDir, "DevDock-macOS-arm64.dmg")
+	if err := os.WriteFile(assetPath, []byte("stub"), 0o600); err != nil {
+		t.Fatalf("write stub asset: %v", err)
+	}
+
+	updateMu.Lock()
+	updateStatus = UpdateStatus{
+		State:   "ready",
+		Version: "0.2.24",
+		Percent: 100,
+		Message: "安装包已就绪，等待重启安装",
+	}
+	stagedUpdate = &stagedUpdateAsset{
+		version:   "0.2.24",
+		tmpDir:    tmpDir,
+		assetPath: assetPath,
+	}
+	updateMu.Unlock()
+
+	srv := &Server{}
+
+	for _, url := range []string{"/api/v1/update/apply", "/api/v1/update/apply?stage_only=1"} {
+		body := `{"stage_only":true}`
+		if strings.Contains(url, "stage_only=1") {
+			body = ``
+		}
+		req := httptest.NewRequest(http.MethodPost, url, strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		srv.handleApplyUpdate(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", url, rec.Code)
+		}
+		var got UpdateStatus
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("%s: decode response: %v", url, err)
+		}
+		if got.State != "ready" || got.Percent != 100 {
+			t.Fatalf("%s: expected ready status at 100%%, got %+v", url, got)
 		}
 	}
 }
