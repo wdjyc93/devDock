@@ -447,13 +447,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const lastSelectTargetRef = useRef<'cell' | 'row'>('cell');
   const lastShortcutCopyAtRef = useRef(0);
 
-  // Double-click cell detail viewer modal
-  const [cellDetailModal, setCellDetailModal] = useState<{
-    rowIdx: number;
-    col: string;
-    value: string;
-    isNull: boolean;
-  } | null>(null);
+  // Bottom cell inspector inline expand state (non-blocking)
+  const [cellInspectorExpanded, setCellInspectorExpanded] = useState(false);
   const [cellViewMode, setCellViewMode] = useState<'pretty' | 'raw'>('pretty');
 
   // Result table filter & sort
@@ -590,15 +585,21 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     }
   }, [activeTableName, activeTableDB, tableSchema, resultTab, ensureActiveTableSchema]);
 
-  // Close cell detail modal on Escape
+  // Collapse inline cell inspector on Escape or when selection clears
   useEffect(() => {
-    if (!cellDetailModal) return;
+    if (!selectedCell && cellInspectorExpanded) {
+      setCellInspectorExpanded(false);
+    }
+  }, [selectedCell, cellInspectorExpanded]);
+
+  useEffect(() => {
+    if (!cellInspectorExpanded) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCellDetailModal(null);
+      if (e.key === 'Escape') setCellInspectorExpanded(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [cellDetailModal]);
+  }, [cellInspectorExpanded]);
 
   const getCachedTableColumns = useCallback(
     (tableName: string, dbName?: string): SQLColumnInfo[] | undefined => {
@@ -1815,7 +1816,6 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       if (
         resultTab !== 'data' ||
         !execResult?.is_query ||
-        cellDetailModal ||
         saveModalOpen ||
         pendingGuard
       ) {
@@ -1865,7 +1865,6 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     [
       resultTab,
       execResult,
-      cellDetailModal,
       saveModalOpen,
       pendingGuard,
       selectedRows.length,
@@ -1990,12 +1989,16 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     copyText(line, `已复制第 ${rowIdx + 1} 行 (TSV，可直接粘贴到表格)`);
   };
 
-  const openCellDetail = (rowIdx: number, col: string, rawVal: unknown) => {
+  const toggleCellInspectorExpand = (rawVal: unknown) => {
+    if (cellInspectorExpanded) {
+      setCellInspectorExpanded(false);
+      return;
+    }
     const isNull = rawVal === null || rawVal === undefined;
     const str = isNull ? 'NULL' : String(rawVal);
     const { isJSON } = tryFormatJSON(str);
     setCellViewMode(isJSON ? 'pretty' : 'raw');
-    setCellDetailModal({ rowIdx, col, value: str, isNull });
+    setCellInspectorExpanded(true);
   };
 
   const handleExportCSV = async () => {
@@ -3253,7 +3256,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                   value: display,
                                 })
                               }
-                              onDoubleClick={() => openCellDetail(originalIdx, col, val)}
+                              onDoubleClick={() => {
+                                const preview =
+                                  display.length > 24 ? `${display.slice(0, 24)}…` : display;
+                                copyText(display, `已复制单元格值：${preview}`);
+                              }}
                               className={`max-w-xs truncate border-r border-[var(--border-subtle)] px-2.5 py-1.5 cursor-pointer tabular-nums select-none ${
                                 isNum ? 'text-right' : 'text-left'
                               } ${
@@ -3265,7 +3272,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                     ? 'bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
                                     : 'text-[var(--text-primary)]'
                               }`}
-                              title={`单击选中 (${formatShortcut('C')} 复制值)，双击查看完整内容，右击复制 SQL`}
+                              title={`单击选中 (${formatShortcut('C')} 复制值)，双击直接复制值，右击复制 SQL`}
                             >
                               {display}
                             </td>
@@ -3281,93 +3288,147 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         </div>
         )}
 
-        {/* Cross-module Cell & Row Inspector Bar (grouped cleanly) */}
-        {selectedCell && execResult?.is_query && execResult.rows[selectedCell.rowIdx] && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-1.5 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                type="button"
-                title="点击复制字段名"
-                onClick={() => copyText(selectedCell.col, `已复制字段名：${selectedCell.col}`)}
-                className="rounded-md bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono-code text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)]/40 shrink-0 cursor-pointer"
-              >
-                {selectedCell.col}
-              </button>
-              {selectedRows.length > 1 && (
-                <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)] shrink-0 tabular-nums">
-                  已选 {selectedRows.length} 行
-                </span>
+        {/* Cross-module Cell & Row Inspector Bar (grouped cleanly, optional inline expansion) */}
+        {selectedCell && execResult?.is_query && execResult.rows[selectedCell.rowIdx] && (() => {
+          const rawVal = execResult.rows[selectedCell.rowIdx][selectedCell.col];
+          const fullStr = rawVal === null || rawVal === undefined ? 'NULL' : String(rawVal);
+          const { isJSON, formatted } = tryFormatJSON(fullStr);
+          const shownText = isJSON && cellViewMode === 'pretty' ? formatted : fullStr;
+          const showExpandToggle = fullStr.length > 48 || fullStr.includes('\n') || isJSON;
+          return (
+            <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] text-xs">
+              {cellInspectorExpanded && (
+                <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-2 text-[var(--text-muted)]">
+                      <span className="font-mono-code">
+                        第 {selectedCell.rowIdx + 1} 行 · {fullStr.length} 字符
+                      </span>
+                      {isJSON && (
+                        <div className="flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setCellViewMode('pretty')}
+                            className={`rounded px-1.5 py-0.5 cursor-pointer ${
+                              cellViewMode === 'pretty'
+                                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                                : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            美化 JSON
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCellViewMode('raw')}
+                            className={`rounded px-1.5 py-0.5 cursor-pointer ${
+                              cellViewMode === 'raw'
+                                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                                : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            原始文本
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCellInspectorExpanded(false)}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      收起
+                    </button>
+                  </div>
+                  <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all font-mono-code text-xs leading-relaxed text-[var(--text-primary)] select-text">
+                    {shownText}
+                  </pre>
+                </div>
               )}
-              <span className="truncate font-mono-code text-[11px] text-[var(--text-secondary)]">
-                {selectedCell.value}
-              </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    title="点击复制字段名"
+                    onClick={() => copyText(selectedCell.col, `已复制字段名：${selectedCell.col}`)}
+                    className="rounded-md bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono-code text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)]/40 shrink-0 cursor-pointer"
+                  >
+                    {selectedCell.col}
+                  </button>
+                  {selectedRows.length > 1 && (
+                    <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)] shrink-0 tabular-nums">
+                      已选 {selectedRows.length} 行
+                    </span>
+                  )}
+                  <span className="truncate font-mono-code text-[11px] text-[var(--text-secondary)]">
+                    {selectedCell.value}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1 shrink-0">
+                  {(showExpandToggle || cellInspectorExpanded) && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCellInspectorExpand(rawVal)}
+                      className="inline-flex h-6 items-center gap-1 rounded-md bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 cursor-pointer"
+                    >
+                      <Maximize2 className="h-3 w-3" />
+                      {cellInspectorExpanded ? '收起内容' : '完整内容'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    title={`复制单元格值 (${formatShortcut('C')})`}
+                    onClick={() =>
+                      copyText(cellInspectorExpanded ? shownText : selectedCell.value, '已复制单元格值')
+                    }
+                    className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <Copy className="h-3 w-3" />
+                    复制值
+                    <span className="ml-0.5 text-[11px] text-[var(--text-muted)]">
+                      {formatShortcut('C')}
+                    </span>
+                  </button>
+                  <span className="mx-0.5 h-3.5 w-px bg-[var(--border-strong)]" />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyRowAsJSON(execResult.rows[selectedCell.rowIdx], selectedCell.rowIdx)
+                    }
+                    className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    整行 JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyRowAsTSV(execResult.rows[selectedCell.rowIdx], selectedCell.rowIdx)
+                    }
+                    className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    整行 TSV
+                  </button>
+                  <span className="mx-0.5 h-3.5 w-px bg-[var(--border-strong)]" />
+                  <button
+                    type="button"
+                    onClick={() => sendToDevTool('json', selectedCell.value, false)}
+                    className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] cursor-pointer"
+                  >
+                    <Braces className="h-3 w-3" />
+                    JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => sendToDevTool('timestamp', selectedCell.value, false)}
+                    className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <Clock className="h-3 w-3" />
+                    时间戳
+                  </button>
+                </div>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  openCellDetail(
-                    selectedCell.rowIdx,
-                    selectedCell.col,
-                    execResult.rows[selectedCell.rowIdx][selectedCell.col]
-                  )
-                }
-                className="inline-flex h-6 items-center gap-1 rounded-md bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 cursor-pointer"
-              >
-                <Maximize2 className="h-3 w-3" />
-                完整内容
-              </button>
-              <button
-                type="button"
-                title={`复制单元格值 (${formatShortcut('C')})`}
-                onClick={() => copyText(selectedCell.value, '已复制单元格值')}
-                className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <Copy className="h-3 w-3" />
-                复制值
-                <span className="ml-0.5 text-[11px] text-[var(--text-muted)]">
-                  {formatShortcut('C')}
-                </span>
-              </button>
-              <span className="mx-0.5 h-3.5 w-px bg-[var(--border-strong)]" />
-              <button
-                type="button"
-                onClick={() =>
-                  copyRowAsJSON(execResult.rows[selectedCell.rowIdx], selectedCell.rowIdx)
-                }
-                className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                整行 JSON
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  copyRowAsTSV(execResult.rows[selectedCell.rowIdx], selectedCell.rowIdx)
-                }
-                className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                整行 TSV
-              </button>
-              <span className="mx-0.5 h-3.5 w-px bg-[var(--border-strong)]" />
-              <button
-                type="button"
-                onClick={() => sendToDevTool('json', selectedCell.value, false)}
-                className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] cursor-pointer"
-              >
-                <Braces className="h-3 w-3" />
-                JSON
-              </button>
-              <button
-                type="button"
-                onClick={() => sendToDevTool('timestamp', selectedCell.value, false)}
-                className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <Clock className="h-3 w-3" />
-                时间戳
-              </button>
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* SQL Execution History Slide-Over Drawer */}
@@ -3740,106 +3801,6 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           )}
         </div>
       )}
-
-      {/* Double-click Cell Full Content / JSON Preview Modal */}
-      {cellDetailModal &&
-        (() => {
-          const { isJSON, formatted } = tryFormatJSON(cellDetailModal.value);
-          const shownText = isJSON && cellViewMode === 'pretty' ? formatted : cellDetailModal.value;
-          return (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-              <div className="devdock-glass devdock-pop flex max-h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)]">
-                <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono-code text-xs font-medium text-[var(--accent)]">
-                      {cellDetailModal.col}
-                    </span>
-                    <span className="font-mono-code text-[11px] text-[var(--text-muted)]">
-                      第 {cellDetailModal.rowIdx + 1} 行 · {cellDetailModal.value.length} 字符
-                    </span>
-                    {isJSON && (
-                      <span className="rounded bg-[var(--success-soft)] px-1.5 py-0.5 font-mono-code text-[11px] text-[var(--success)]">
-                        JSON
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {isJSON && (
-                      <div className="flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-0.5 text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => setCellViewMode('pretty')}
-                          className={`rounded px-2 py-0.5 ${
-                            cellViewMode === 'pretty'
-                              ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                              : 'text-[var(--text-muted)]'
-                          }`}
-                        >
-                          美化 JSON
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setCellViewMode('raw')}
-                          className={`rounded px-2 py-0.5 ${
-                            cellViewMode === 'raw'
-                              ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                              : 'text-[var(--text-muted)]'
-                          }`}
-                        >
-                          原始文本
-                        </button>
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setCellDetailModal(null)}
-                      className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex-1 min-h-0 overflow-auto bg-[var(--bg-canvas)] p-4">
-                  <pre className="whitespace-pre-wrap break-all font-mono-code text-xs leading-relaxed text-[var(--text-primary)] select-text">
-                    {shownText}
-                  </pre>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      sendToDevTool('json', cellDetailModal.value, false);
-                      setCellDetailModal(null);
-                    }}
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 text-xs text-[var(--accent)] hover:bg-[var(--accent-soft)]"
-                  >
-                    <Braces className="h-3.5 w-3.5" />
-                    在 JSON 工具中打开
-                  </button>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => copyText(shownText, '已复制单元格完整内容')}
-                      className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                      复制内容
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCellDetailModal(null)}
-                      className="h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                    >
-                      关闭
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
 
       {/* Save Query Modal */}
       {saveModalOpen && (

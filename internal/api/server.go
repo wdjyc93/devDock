@@ -189,6 +189,18 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/v1/http/history", s.handleListHTTPHistory)
 	apiMux.HandleFunc("DELETE /api/v1/http/history", s.handleClearHTTPHistory)
 
+	// Local File Explorer endpoints (for Text Editor workspace)
+	apiMux.HandleFunc("GET /api/v1/fs/home", s.handleFSHome)
+	apiMux.HandleFunc("POST /api/v1/fs/pick-folder", s.handleFSPickFolder)
+	apiMux.HandleFunc("GET /api/v1/fs/list", s.handleFSList)
+	apiMux.HandleFunc("GET /api/v1/fs/file", s.handleFSReadFile)
+	apiMux.HandleFunc("GET /api/v1/fs/raw", s.handleFSRawFile)
+	apiMux.HandleFunc("PUT /api/v1/fs/file", s.handleFSWriteFile)
+	apiMux.HandleFunc("POST /api/v1/fs/create", s.handleFSCreate)
+	apiMux.HandleFunc("POST /api/v1/fs/rename", s.handleFSRename)
+	apiMux.HandleFunc("DELETE /api/v1/fs/entry", s.handleFSDelete)
+	apiMux.HandleFunc("POST /api/v1/fs/reveal", s.handleFSReveal)
+
 	mux.Handle("/api/", s.securityMiddleware(apiMux))
 
 	if s.uiFS != nil {

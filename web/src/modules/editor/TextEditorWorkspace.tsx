@@ -9,13 +9,13 @@ import {
   Download,
   Edit3,
   Eye,
-  FileCode2,
   FilePlus2,
-  FileText,
   FolderOpen,
   GitCompare,
   ListFilter,
+  PanelLeft,
   Plus,
+  Save,
   Search,
   Sparkles,
   WrapText,
@@ -24,6 +24,9 @@ import {
 import { api } from '@/lib/api';
 import { formatShortcut, IS_MAC } from '@/lib/platform';
 import { useWorkspaceStore } from '@/stores/workspace';
+import type { LocalFSEntry } from '@/types';
+import { FileExplorer } from './FileExplorer';
+import { FileTypeIcon } from './FileTypeIcon';
 
 interface EditorDocument {
   id: string;
@@ -31,9 +34,48 @@ interface EditorDocument {
   language: string;
   content: string;
   updatedAt: number;
+  filePath?: string;
+  savedContent?: string;
+  isImage?: boolean;
+  isBinary?: boolean;
+  fileSize?: number;
 }
 
 const STORAGE_KEY = 'devdock.editor.docs.v1';
+const MAX_LOCAL_TEXT_BYTES = 30 * 1024 * 1024;
+const MAX_LOCALSTORAGE_FILE_CHARS = 200_000;
+const EXPLORER_ROOT_KEY = 'devdock.editor.workspaceRoot.v1';
+const EXPLORER_OPEN_KEY = 'devdock.editor.explorerOpen.v1';
+const EXPLORER_WIDTH_KEY = 'devdock.editor.explorerWidth.v1';
+const DEFAULT_EXPLORER_WIDTH = 240;
+
+function readSavedExplorerOpen(): boolean {
+  try {
+    const raw = localStorage.getItem(EXPLORER_OPEN_KEY);
+    if (raw !== null) return raw !== 'false';
+  } catch {
+    // ignore
+  }
+  return true;
+}
+
+function readSavedExplorerWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(EXPLORER_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= 180 && raw <= 440) return raw;
+  } catch {
+    // ignore
+  }
+  return DEFAULT_EXPLORER_WIDTH;
+}
+
+function readSavedExplorerRoot(): string {
+  try {
+    return localStorage.getItem(EXPLORER_ROOT_KEY) || '';
+  } catch {
+    return '';
+  }
+}
 
 const LANGUAGES = [
   { id: 'plaintext', label: '纯文本', ext: 'txt' },
@@ -102,11 +144,16 @@ function loadSavedDocs(): { docs: EditorDocument[]; activeId: string } {
     if (raw) {
       const parsed = JSON.parse(raw) as { docs?: EditorDocument[]; activeId?: string };
       if (Array.isArray(parsed.docs) && parsed.docs.length > 0) {
+        const normalized = parsed.docs.map((d) =>
+          d.filePath && d.savedContent === undefined
+            ? { ...d, savedContent: d.content }
+            : d
+        );
         const activeId =
-          parsed.activeId && parsed.docs.some((d) => d.id === parsed.activeId)
+          parsed.activeId && normalized.some((d) => d.id === parsed.activeId)
             ? parsed.activeId
-            : parsed.docs[0].id;
-        return { docs: parsed.docs, activeId };
+            : normalized[0].id;
+        return { docs: normalized, activeId };
       }
     }
   } catch {
@@ -652,6 +699,14 @@ export const TextEditorWorkspace: React.FC = () => {
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [dragOver, setDragOver] = useState(false);
 
+  // Left File Explorer sidebar state
+  const [explorerOpen, setExplorerOpen] = useState<boolean>(() => readSavedExplorerOpen());
+  const [explorerWidth, setExplorerWidth] = useState<number>(() => readSavedExplorerWidth());
+  const [workspaceRoot, setWorkspaceRoot] = useState<string>(() => readSavedExplorerRoot());
+  const [explorerRefreshSignal, setExplorerRefreshSignal] = useState(0);
+  const [resizingExplorer, setResizingExplorer] = useState(false);
+  const [savingFile, setSavingFile] = useState(false);
+
   // Rename state
   const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -679,36 +734,102 @@ export const TextEditorWorkspace: React.FC = () => {
     [docs, activeDocId]
   );
 
+  const isDocDirty = useCallback((doc: EditorDocument) => {
+    if (!doc.filePath || doc.isImage || doc.isBinary) return false;
+    return doc.content !== (doc.savedContent ?? '');
+  }, []);
+
+  const dirtyFilePaths = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of docs) {
+      if (d.filePath && isDocDirty(d)) {
+        set.add(d.filePath);
+      }
+    }
+    return set;
+  }, [docs, isDocDirty]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXPLORER_OPEN_KEY, String(explorerOpen));
+    } catch {
+      // ignore
+    }
+  }, [explorerOpen]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXPLORER_WIDTH_KEY, String(explorerWidth));
+    } catch {
+      // ignore
+    }
+  }, [explorerWidth]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXPLORER_ROOT_KEY, workspaceRoot);
+    } catch {
+      // ignore
+    }
+  }, [workspaceRoot]);
+
+  const handleExplorerResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = explorerWidth;
+    setResizingExplorer(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.max(180, Math.min(440, startW + (ev.clientX - startX)));
+      setExplorerWidth(next);
+    };
+    const onUp = () => {
+      setResizingExplorer(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
   const latestDocsRef = useRef({ docs, activeId: activeDoc.id });
   latestDocsRef.current = { docs, activeId: activeDoc.id };
 
+  const persistDocs = useCallback(() => {
+    try {
+      const { docs: curDocs, activeId } = latestDocsRef.current;
+      // Avoid exceeding browser localStorage quota with large disk-backed files
+      const compactDocs = curDocs
+        .filter((d) => !d.filePath || d.content.length <= MAX_LOCALSTORAGE_FILE_CHARS)
+        .map((d) => {
+          if (!d.filePath) return d;
+          const { savedContent: _omit, ...rest } = d;
+          return { ...rest, savedContent: d.content === d.savedContent ? undefined : d.savedContent };
+        });
+      if (compactDocs.length === 0) return;
+      const nextActiveId = compactDocs.some((d) => d.id === activeId)
+        ? activeId
+        : compactDocs[0].id;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ docs: compactDocs, activeId: nextActiveId }));
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // Debounced auto-persist to localStorage to avoid synchronous JSON serialization on every keystroke
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(latestDocsRef.current));
-      } catch {
-        // ignore
-      }
-    }, 400);
+    const timer = window.setTimeout(persistDocs, 400);
     return () => window.clearTimeout(timer);
-  }, [docs, activeDoc.id]);
+  }, [docs, activeDoc.id, persistDocs]);
 
   // Flush pending draft edits on unmount or window unload
   useEffect(() => {
-    const flush = () => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(latestDocsRef.current));
-      } catch {
-        // ignore
-      }
-    };
-    window.addEventListener('beforeunload', flush);
+    window.addEventListener('beforeunload', persistDocs);
     return () => {
-      window.removeEventListener('beforeunload', flush);
-      flush();
+      window.removeEventListener('beforeunload', persistDocs);
+      persistDocs();
     };
-  }, []);
+  }, [persistDocs]);
 
   // Consume files opened from macOS Finder ("Open With DevDock")
   useEffect(() => {
@@ -907,10 +1028,14 @@ export const TextEditorWorkspace: React.FC = () => {
   const closeDoc = async (id: string) => {
     const target = docs.find((d) => d.id === id);
     if (!target) return;
-    if (target.content.trim().length > 0) {
+    const dirty = isDocDirty(target);
+    const hasUnsavedDraft = !target.filePath && target.content.trim().length > 0;
+    if (dirty || hasUnsavedDraft) {
       const ok = await confirmAction({
-        title: '关闭文本页签',
-        description: '该草稿中包含内容，关闭后内容将被清除，确认关闭吗？',
+        title: target.filePath ? '关闭未保存的文件' : '关闭文本页签',
+        description: target.filePath
+          ? '该文件有未保存的本地修改，关闭后将丢弃未保存内容，确认关闭吗？'
+          : '该草稿中包含内容，关闭后内容将被清除，确认关闭吗？',
         detail: target.title,
         confirmText: '确认关闭',
         danger: true,
@@ -932,11 +1057,13 @@ export const TextEditorWorkspace: React.FC = () => {
   };
 
   const closeOtherDocs = async (keepId: string) => {
-    const othersWithContent = docs.filter((d) => d.id !== keepId && d.content.trim().length > 0);
-    if (othersWithContent.length > 0) {
+    const othersUnsaved = docs.filter(
+      (d) => d.id !== keepId && (isDocDirty(d) || (!d.filePath && d.content.trim().length > 0))
+    );
+    if (othersUnsaved.length > 0) {
       const ok = await confirmAction({
         title: '关闭其他文本页签',
-        description: `还有 ${othersWithContent.length} 个非空草稿将被关闭清除，确认继续吗？`,
+        description: `还有 ${othersUnsaved.length} 个未保存的页签/草稿将被关闭，确认继续吗？`,
         confirmText: '关闭其他',
         danger: true,
       });
@@ -951,35 +1078,208 @@ export const TextEditorWorkspace: React.FC = () => {
     setRenameValue(doc.title);
   };
 
-  const commitRename = () => {
+  const commitRename = async () => {
     if (!renamingDocId) return;
+    const targetDoc = docs.find((d) => d.id === renamingDocId);
     const nextName = renameValue.trim();
-    if (nextName) {
-      const autoLang = detectLangFromFilename(nextName);
+    setRenamingDocId(null);
+    if (!targetDoc || !nextName || nextName === targetDoc.title) return;
+
+    if (targetDoc.filePath && workspaceRoot) {
+      try {
+        const res = await api.fsRename(workspaceRoot, targetDoc.filePath, nextName);
+        const autoLang = detectLangFromFilename(res.entry.name);
+        setDocs((prev) =>
+          prev.map((d) =>
+            d.id === targetDoc.id
+              ? {
+                  ...d,
+                  title: res.entry.name,
+                  filePath: res.entry.path,
+                  language: res.entry.name.includes('.') ? autoLang : d.language,
+                  updatedAt: Date.now(),
+                }
+              : d
+          )
+        );
+        setExplorerRefreshSignal((n) => n + 1);
+      } catch (e) {
+        pushToast({ kind: 'error', title: '重命名失败', detail: (e as Error).message });
+      }
+      return;
+    }
+
+    const autoLang = detectLangFromFilename(nextName);
+    setDocs((prev) =>
+      prev.map((d) =>
+        d.id === targetDoc.id
+          ? {
+              ...d,
+              title: nextName,
+              language: nextName.includes('.') ? autoLang : d.language,
+              updatedAt: Date.now(),
+            }
+          : d
+      )
+    );
+  };
+
+  const handleOpenExplorerFile = useCallback(
+    async (entry: LocalFSEntry) => {
+      if (entry.is_dir || !workspaceRoot) return;
+      const existing = docsRef.current.find((d) => d.filePath === entry.path);
+      if (existing) {
+        setActiveDocId(existing.id);
+        return;
+      }
+      try {
+        const res = await api.fsReadFile(workspaceRoot, entry.path);
+        const lang = detectLangFromFilename(res.name);
+        const newDoc: EditorDocument = {
+          id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          title: res.name,
+          language: lang,
+          content: res.content,
+          savedContent: res.content,
+          filePath: res.path,
+          isImage: res.is_image,
+          isBinary: res.is_binary,
+          fileSize: res.size,
+          updatedAt: Date.now(),
+        };
+        setDocs((prev) => {
+          if (
+            prev.length === 1 &&
+            !prev[0].filePath &&
+            !prev[0].content.trim() &&
+            prev[0].title.startsWith('草稿')
+          ) {
+            setActiveDocId(newDoc.id);
+            return [newDoc];
+          }
+          setActiveDocId(newDoc.id);
+          return [...prev, newDoc];
+        });
+        if (!res.is_image && !res.is_binary) {
+          setTimeout(() => editorRef.current?.focus(), 20);
+        }
+      } catch (e) {
+        pushToast({
+          kind: 'error',
+          title: `打开文件失败：${entry.name}`,
+          detail: (e as Error).message,
+        });
+      }
+    },
+    [workspaceRoot, pushToast]
+  );
+
+  const handleSaveActiveFile = useCallback(async () => {
+    const doc = docsRef.current.find((d) => d.id === activeDoc.id);
+    if (!doc?.filePath || !workspaceRoot || doc.isImage || doc.isBinary) return;
+    if (savingFile) return;
+    setSavingFile(true);
+    try {
+      const res = await api.fsWriteFile(workspaceRoot, doc.filePath, doc.content);
       setDocs((prev) =>
         prev.map((d) =>
-          d.id === renamingDocId
-            ? {
-                ...d,
-                title: nextName,
-                language: nextName.includes('.') ? autoLang : d.language,
-                updatedAt: Date.now(),
-              }
+          d.id === doc.id
+            ? { ...d, savedContent: doc.content, fileSize: res.size, updatedAt: Date.now() }
             : d
         )
       );
+      pushToast({ kind: 'success', title: `已保存：${doc.title}` });
+    } catch (e) {
+      pushToast({ kind: 'error', title: `保存失败：${doc.title}`, detail: (e as Error).message });
+    } finally {
+      setSavingFile(false);
     }
-    setRenamingDocId(null);
-  };
+  }, [activeDoc.id, workspaceRoot, savingFile, pushToast]);
+
+  const handleExplorerRenamed = useCallback((oldPath: string, entry: LocalFSEntry) => {
+    setDocs((prev) =>
+      prev.map((d) => {
+        if (!d.filePath) return d;
+        if (d.filePath === oldPath) {
+          return {
+            ...d,
+            title: entry.name,
+            filePath: entry.path,
+            language: entry.name.includes('.') ? detectLangFromFilename(entry.name) : d.language,
+            updatedAt: Date.now(),
+          };
+        }
+        const prefixSlash = oldPath.endsWith('/') || oldPath.endsWith('\\') ? oldPath : `${oldPath}/`;
+        const prefixBack = oldPath.endsWith('/') || oldPath.endsWith('\\') ? oldPath : `${oldPath}\\`;
+        if (d.filePath.startsWith(prefixSlash) || d.filePath.startsWith(prefixBack)) {
+          const rest = d.filePath.slice(oldPath.length);
+          return { ...d, filePath: `${entry.path}${rest}`, updatedAt: Date.now() };
+        }
+        return d;
+      })
+    );
+  }, []);
+
+  const handleExplorerDeleted = useCallback((deletedPath: string, isDir: boolean) => {
+    setDocs((prev) => {
+      const remaining = prev.filter((d) => {
+        if (!d.filePath) return true;
+        if (d.filePath === deletedPath) return false;
+        if (isDir) {
+          const normDel = deletedPath.replace(/[\\/]+$/, '');
+          if (d.filePath.startsWith(normDel + '/') || d.filePath.startsWith(normDel + '\\')) {
+            return false;
+          }
+        }
+        return true;
+      });
+      if (remaining.length === 0) {
+        const fresh = defaultDoc();
+        setActiveDocId(fresh.id);
+        return [fresh];
+      }
+      if (!remaining.some((d) => d.id === activeDoc.id)) {
+        setActiveDocId(remaining[remaining.length - 1].id);
+      }
+      return remaining;
+    });
+  }, [activeDoc.id]);
+
+  const handleCloseWorkspaceFolder = useCallback(async () => {
+    const dirtyFiles = docsRef.current.filter((d) => isDocDirty(d));
+    if (dirtyFiles.length > 0) {
+      const ok = await confirmAction({
+        title: '关闭当前文件夹',
+        description: `有 ${dirtyFiles.length} 个文件存在未保存修改，关闭文件夹后将清除这些未保存编辑，确认继续吗？`,
+        detail: dirtyFiles.map((d) => d.title).join('、'),
+        confirmText: '确认关闭',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setDocs((prev) => {
+      const draftsOnly = prev.filter((d) => !d.filePath);
+      if (draftsOnly.length === 0) {
+        const fresh = defaultDoc();
+        setActiveDocId(fresh.id);
+        return [fresh];
+      }
+      if (!draftsOnly.some((d) => d.id === activeDoc.id)) {
+        setActiveDocId(draftsOnly[draftsOnly.length - 1].id);
+      }
+      return draftsOnly;
+    });
+    setWorkspaceRoot('');
+  }, [activeDoc.id, confirmAction, isDocDirty]);
 
   const handleOpenLocalFiles = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
     for (const file of files) {
-      if (file.size > 5 * 1024 * 1024) {
+      if (file.size > MAX_LOCAL_TEXT_BYTES) {
         pushToast({
           kind: 'warning',
           title: `文件过大：${file.name}`,
-          detail: '本地文本编辑器建议打开 5 MB 以内的文本文件',
+          detail: '本地文本编辑器支持打开 30 MB 以内的文本文件',
         });
         continue;
       }
@@ -1048,8 +1348,30 @@ export const TextEditorWorkspace: React.FC = () => {
 
   const exportShortcutRef = useRef<() => void>(() => {});
   exportShortcutRef.current = () => {
-    void handleExportFile();
+    const cur = docsRef.current.find((d) => d.id === activeDoc.id);
+    if (cur?.filePath && !cur.isImage && !cur.isBinary) {
+      void handleSaveActiveFile();
+    } else {
+      void handleExportFile();
+    }
   };
+
+  useEffect(() => {
+    if (activeTabId !== 'tab-editor') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 's') {
+        e.preventDefault();
+        exportShortcutRef.current();
+      } else if (key === 'b') {
+        e.preventDefault();
+        setExplorerOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTabId]);
 
   const triggerFindReplace = () => {
     const ed = editorRef.current;
@@ -1185,6 +1507,8 @@ export const TextEditorWorkspace: React.FC = () => {
     };
   }, [activeDoc.id, activeDoc.content, isMarkdown, mdMode, wordWrap, settings.editorFontSize, syncEditorToPreview]);
 
+  const activeIsDirty = isDocDirty(activeDoc);
+
   return (
     <div
       onDragOver={(e) => {
@@ -1203,123 +1527,182 @@ export const TextEditorWorkspace: React.FC = () => {
           void handleOpenLocalFiles(e.dataTransfer.files);
         }
       }}
-      className={`relative flex h-full min-h-0 flex-col bg-[var(--bg-canvas)] ${
+      className={`relative flex h-full min-h-0 flex-row overflow-hidden bg-[var(--bg-canvas)] ${
         dragOver ? 'ring-2 ring-inset ring-[var(--accent)]' : ''
       }`}
     >
-      {/* Row 0: Document Tabs strip */}
-      <div
-        onContextMenu={(e) => e.preventDefault()}
-        className="flex h-8 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2 select-none"
-      >
-        <div className="flex flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
-          {docs.map((doc) => {
-            const isAct = doc.id === activeDoc.id;
-            const isRenaming = renamingDocId === doc.id;
-            return (
-              <div
-                key={doc.id}
-                onClick={() => setActiveDocId(doc.id)}
-                onDoubleClick={() => startRename(doc)}
-                onAuxClick={(e) => {
-                  if (e.button === 1) {
-                    e.preventDefault();
-                    void closeDoc(doc.id);
-                  }
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 168));
-                  const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 160));
-                  setTabCtxMenu({ docId: doc.id, x, y });
-                }}
-                title={`${doc.title}（双击重命名，右键更多选项）`}
-                className={`group flex h-6 max-w-48 shrink-0 items-center gap-1.5 rounded px-2 text-[11px] cursor-pointer transition-colors ${
-                  isAct
-                    ? 'bg-[var(--bg-panel)] font-medium text-[var(--text-primary)] ring-1 ring-[var(--border-subtle)]'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {doc.language === 'markdown' ? (
-                  <FileText className="h-3 w-3 shrink-0 text-[var(--accent)]" />
-                ) : (
-                  <FileCode2 className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-                )}
-                {isRenaming ? (
-                  <input
-                    autoFocus
-                    value={renameValue}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => setRenameValue(e.target.value)}
-                    onBlur={commitRename}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') commitRename();
-                      if (e.key === 'Escape') setRenamingDocId(null);
-                    }}
-                    className="w-28 rounded border border-[var(--accent)] bg-[var(--bg-canvas)] px-1 text-[11px] text-[var(--text-primary)] outline-none"
-                  />
-                ) : (
-                  <span className="truncate">{doc.title}</span>
-                )}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void closeDoc(doc.id);
-                  }}
-                  className="rounded p-0.5 opacity-60 hover:bg-[var(--bg-hover)] hover:opacity-100"
-                >
-                  <X className="h-2.5 w-2.5" />
-                </button>
-              </div>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => createNewDoc()}
-            title="新建空白草稿"
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)]/60 hover:bg-[var(--accent)]/20 cursor-pointer transition-colors"
-          >
-            <Plus className="h-3.5 w-3.5 stroke-[2.2]" />
-            <span>新建</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Row 1: Action Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-1.5 text-xs shrink-0">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files?.length) {
-                void handleOpenLocalFiles(e.target.files);
-                e.target.value = '';
-              }
-            }}
+      {/* Left Folder Explorer Sidebar */}
+      {explorerOpen && (
+        <aside
+          style={{ width: explorerWidth }}
+          className="relative flex h-full min-h-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]"
+        >
+          <FileExplorer
+            rootPath={workspaceRoot}
+            activeFilePath={activeDoc.filePath}
+            dirtyPaths={dirtyFilePaths}
+            refreshSignal={explorerRefreshSignal}
+            onChangeRoot={setWorkspaceRoot}
+            onCloseFolder={() => void handleCloseWorkspaceFolder()}
+            onOpenFile={(entry) => void handleOpenExplorerFile(entry)}
+            onFileRenamed={handleExplorerRenamed}
+            onEntryDeleted={handleExplorerDeleted}
+            onCollapseSidebar={() => setExplorerOpen(false)}
           />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            title="打开本地文本/代码文件（也支持直接拖入窗口）"
-            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-            <span>打开文件</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExportFile()}
-            title={`导出 / 另存为本地文件 (${formatShortcut('S')})`}
-            className="inline-flex h-7 items-center gap-1 rounded bg-[var(--accent)] px-2.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>导出保存</span>
-          </button>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            title="拖拽调整文件夹侧栏宽度（双击恢复默认）"
+            onPointerDown={handleExplorerResizeStart}
+            onDoubleClick={() => setExplorerWidth(DEFAULT_EXPLORER_WIDTH)}
+            className={`absolute top-0 right-0 z-20 h-full w-1 cursor-col-resize touch-none transition-colors ${
+              resizingExplorer ? 'bg-[var(--accent)]' : 'hover:bg-[var(--accent)]/60'
+            }`}
+          />
+        </aside>
+      )}
+
+      {/* Right Main Editor Column */}
+      <div className="flex flex-1 min-w-0 min-h-0 flex-col">
+        {/* Row 0: Document Tabs strip */}
+        <div
+          onContextMenu={(e) => e.preventDefault()}
+          className="flex h-8 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2 select-none"
+        >
+          <div className="flex flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
+            {!explorerOpen && (
+              <button
+                type="button"
+                onClick={() => setExplorerOpen(true)}
+                title="展开左侧文件夹资源管理器"
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer mr-0.5"
+              >
+                <PanelLeft className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {docs.map((doc) => {
+              const isAct = doc.id === activeDoc.id;
+              const isRenaming = renamingDocId === doc.id;
+              const isDirty = isDocDirty(doc);
+              return (
+                <div
+                  key={doc.id}
+                  onClick={() => setActiveDocId(doc.id)}
+                  onDoubleClick={() => startRename(doc)}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      void closeDoc(doc.id);
+                    }
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 168));
+                    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 160));
+                    setTabCtxMenu({ docId: doc.id, x, y });
+                  }}
+                  title={`${doc.filePath || doc.title}（双击重命名，右键更多选项）`}
+                  className={`group flex h-6 max-w-48 shrink-0 items-center gap-1.5 rounded px-2 text-[11px] cursor-pointer transition-colors ${
+                    isAct
+                      ? 'bg-[var(--bg-panel)] font-medium text-[var(--text-primary)] ring-1 ring-[var(--border-subtle)]'
+                      : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <FileTypeIcon name={doc.title} />
+                  {isRenaming ? (
+                    <input
+                      autoFocus
+                      value={renameValue}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      onBlur={() => void commitRename()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void commitRename();
+                        if (e.key === 'Escape') setRenamingDocId(null);
+                      }}
+                      className="w-28 rounded border border-[var(--accent)] bg-[var(--bg-canvas)] px-1 text-[11px] text-[var(--text-primary)] outline-none"
+                    />
+                  ) : (
+                    <span className="truncate">{doc.title}</span>
+                  )}
+                  {isDirty && !isRenaming && (
+                    <span
+                      title="有未保存修改"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void closeDoc(doc.id);
+                    }}
+                    className="rounded p-0.5 opacity-60 hover:bg-[var(--bg-hover)] hover:opacity-100"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => createNewDoc()}
+              title="新建空白草稿"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)]/60 hover:bg-[var(--accent)]/20 cursor-pointer transition-colors"
+            >
+              <Plus className="h-3.5 w-3.5 stroke-[2.2]" />
+              <span>新建</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Row 1: Action Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-1.5 text-xs shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files?.length) {
+                  void handleOpenLocalFiles(e.target.files);
+                  e.target.value = '';
+                }
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              title="打开本地文本/代码文件（也支持直接拖入窗口）"
+              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              <span>打开文件</span>
+            </button>
+            {activeDoc.filePath && !activeDoc.isImage && !activeDoc.isBinary ? (
+              <button
+                type="button"
+                disabled={savingFile || !activeIsDirty}
+                onClick={() => void handleSaveActiveFile()}
+                title={`保存本地文件 (${formatShortcut('S')})`}
+                className="inline-flex h-7 items-center gap-1 rounded bg-[var(--accent)] px-2.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-55 cursor-pointer"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>{savingFile ? '保存中...' : activeIsDirty ? '保存 *' : '已保存'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleExportFile()}
+                title={`导出 / 另存为本地文件 (${formatShortcut('S')})`}
+                className="inline-flex h-7 items-center gap-1 rounded bg-[var(--accent)] px-2.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>导出保存</span>
+              </button>
+            )}
 
           <select
             aria-label="语法高亮语言"
@@ -1455,76 +1838,123 @@ export const TextEditorWorkspace: React.FC = () => {
 
       {/* Main Editor + Optional Markdown Preview */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {(!isMarkdown || mdMode !== 'preview') && (
-          <div className="flex-1 min-w-0 h-full">
-            <Editor
-              height="100%"
-              path={`inmemory://devdock/editor/${activeDoc.id}.${activeDoc.language}`}
-              language={activeDoc.language}
-              theme={getDevDockMonacoTheme(theme)}
-              value={activeDoc.content}
-              onChange={(val) => updateActiveDoc({ content: val ?? '' })}
-              onMount={(editor, monaco) => {
-                editorRef.current = editor;
-                editor.onDidChangeCursorPosition((ev) => {
-                  setCursorPos({ line: ev.position.lineNumber, col: ev.position.column });
-                });
-                editor.onDidScrollChange((ev) => {
-                  if (ev.scrollTopChanged) {
-                    syncEditorToPreviewRef.current();
-                  }
-                });
-                editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-                  exportShortcutRef.current();
-                });
-                requestAnimationFrame(() => {
-                  syncEditorToPreviewRef.current();
-                });
-              }}
-              options={{
-                ...DEVDOCK_MONACO_BASE_OPTIONS,
-                fontSize: settings.editorFontSize,
-                fontFamily: settings.editorFontFamily,
-                lineNumbers: settings.sqlLineNumbers ? 'on' : 'off',
-                wordWrap: wordWrap ? 'on' : 'off',
-                padding: { top: 10, bottom: 10 },
-                renderWhitespace: 'selection',
-              }}
+        {activeDoc.isImage && activeDoc.filePath && workspaceRoot ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 overflow-auto p-6 bg-[var(--bg-canvas)]">
+            <img
+              src={api.fsRawUrl(workspaceRoot, activeDoc.filePath)}
+              alt={activeDoc.title}
+              className="max-h-[75vh] max-w-full rounded-lg border border-[var(--border-subtle)] object-contain shadow-sm"
             />
+            <div className="font-mono-code text-xs text-[var(--text-muted)]">
+              {activeDoc.title}
+              {typeof activeDoc.fileSize === 'number'
+                ? ` · ${(activeDoc.fileSize / 1024).toFixed(1)} KB`
+                : ''}
+            </div>
           </div>
-        )}
+        ) : activeDoc.isBinary ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+            <div className="text-sm font-medium text-[var(--text-primary)]">
+              暂不支持直接编辑二进制文件
+            </div>
+            <div className="font-mono-code text-xs text-[var(--text-muted)]">
+              {activeDoc.filePath || activeDoc.title}
+            </div>
+          </div>
+        ) : (
+          <>
+            {(!isMarkdown || mdMode !== 'preview') && (
+              <div className="flex-1 min-w-0 h-full">
+                <Editor
+                  height="100%"
+                  path={`inmemory://devdock/editor/${activeDoc.id}.${activeDoc.language}`}
+                  language={activeDoc.language}
+                  theme={getDevDockMonacoTheme(theme)}
+                  value={activeDoc.content}
+                  onChange={(val) => updateActiveDoc({ content: val ?? '' })}
+                  onMount={(editor, monaco) => {
+                    editorRef.current = editor;
+                    editor.onDidChangeCursorPosition((ev) => {
+                      setCursorPos({ line: ev.position.lineNumber, col: ev.position.column });
+                    });
+                    editor.onDidScrollChange((ev) => {
+                      if (ev.scrollTopChanged) {
+                        syncEditorToPreviewRef.current();
+                      }
+                    });
+                    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+                      exportShortcutRef.current();
+                    });
+                    requestAnimationFrame(() => {
+                      syncEditorToPreviewRef.current();
+                    });
+                  }}
+                  options={{
+                    ...DEVDOCK_MONACO_BASE_OPTIONS,
+                    fontSize: settings.editorFontSize,
+                    fontFamily: settings.editorFontFamily,
+                    lineNumbers: settings.sqlLineNumbers ? 'on' : 'off',
+                    wordWrap: wordWrap ? 'on' : 'off',
+                    padding: { top: 10, bottom: 10 },
+                    renderWhitespace: 'selection',
+                  }}
+                />
+              </div>
+            )}
 
-        {isMarkdown && mdMode !== 'edit' && (
-          <div
-            className={`h-full overflow-hidden bg-[var(--bg-canvas)] ${
-              mdMode === 'split'
-                ? 'w-1/2 border-l border-[var(--border-subtle)]'
-                : 'flex-1'
-            }`}
-          >
-            <MarkdownPreview
-              key={activeDoc.id}
-              content={activeDoc.content}
-              scrollRef={previewScrollRef}
-              onScroll={handlePreviewScroll}
-            />
-          </div>
+            {isMarkdown && mdMode !== 'edit' && (
+              <div
+                className={`h-full overflow-hidden bg-[var(--bg-canvas)] ${
+                  mdMode === 'split'
+                    ? 'w-1/2 border-l border-[var(--border-subtle)]'
+                    : 'flex-1'
+                }`}
+              >
+                <MarkdownPreview
+                  key={activeDoc.id}
+                  content={activeDoc.content}
+                  scrollRef={previewScrollRef}
+                  onScroll={handlePreviewScroll}
+                />
+              </div>
+            )}
+          </>
         )}
       </div>
 
       {/* Editor Status Footer */}
-      <div className="flex h-6 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 font-mono-code text-[11px] text-[var(--text-muted)] select-none">
-        <div className="flex items-center gap-3">
-          <span>
-            行 {cursorPos.line}, 列 {cursorPos.col}
-          </span>
-          <span>共 {lineCount} 行</span>
-          <span>{activeDoc.content.length} 字符</span>
+      <div className="flex h-6 shrink-0 items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 font-mono-code text-[11px] text-[var(--text-muted)] select-none">
+        <div className="flex items-center gap-3 min-w-0">
+          {!activeDoc.isImage && !activeDoc.isBinary && (
+            <>
+              <span className="shrink-0">
+                行 {cursorPos.line}, 列 {cursorPos.col}
+              </span>
+              <span className="shrink-0">共 {lineCount} 行</span>
+              <span className="shrink-0">{activeDoc.content.length} 字符</span>
+            </>
+          )}
+          {activeDoc.filePath && (
+            <span className="truncate text-[var(--text-secondary)]" title={activeDoc.filePath}>
+              {activeDoc.filePath}
+            </span>
+          )}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 shrink-0">
           <span>{LANGUAGES.find((l) => l.id === activeDoc.language)?.label || activeDoc.language}</span>
-          <span className="text-[var(--success)]">草稿已自动保存至本地</span>
+          {activeDoc.filePath ? (
+            activeDoc.isImage || activeDoc.isBinary ? (
+              <span>只读预览</span>
+            ) : activeIsDirty ? (
+              <span className="text-[var(--warning)]">有未保存修改 ({formatShortcut('S')})</span>
+            ) : (
+              <span className="text-[var(--success)]">已与本地文件同步</span>
+            )
+          ) : (
+            <span className="text-[var(--success)]">草稿已自动保存至本地</span>
+          )}
         </div>
+      </div>
       </div>
 
       {/* Drag file overlay */}

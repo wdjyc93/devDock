@@ -98,5 +98,9 @@ export const DEVDOCK_MONACO_BASE_OPTIONS: monaco.editor.IStandaloneEditorConstru
     useShadows: false,
   },
   scrollBeyondLastLine: false,
+  unicodeHighlight: {
+    ambiguousCharacters: false,
+    invisibleCharacters: false,
+  },
   automaticLayout: true,
 };

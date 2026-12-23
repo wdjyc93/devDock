@@ -20,6 +20,9 @@ import type {
   HTTPSavedRequest,
   JumpServerAsset,
   JumpServerConfigSummary,
+  LocalFSEntry,
+  LocalFSQuickDir,
+  LocalFSReadResult,
   ParsedConnectionPayload,
   Project,
   RedisInfoSummary,
@@ -662,5 +665,61 @@ export const api = {
   clearHTTPHistory: () =>
     request<{ ok: boolean }>('/api/v1/http/history', {
       method: 'DELETE',
+    }),
+
+  // Local File Explorer (Text Editor workspace)
+  fsHome: () =>
+    request<{ home_dir: string; quick_dirs: LocalFSQuickDir[] }>('/api/v1/fs/home'),
+
+  fsPickFolder: (initialDir = '') =>
+    request<{ path: string; root_name?: string; canceled?: boolean; unsupported?: boolean }>(
+      '/api/v1/fs/pick-folder',
+      {
+        method: 'POST',
+        body: JSON.stringify({ initial_dir: initialDir }),
+      }
+    ),
+
+  fsList: (root: string, path = '') =>
+    request<{ root: string; root_name: string; path: string; entries: LocalFSEntry[] }>(
+      `/api/v1/fs/list?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`
+    ),
+
+  fsReadFile: (root: string, path: string) =>
+    request<LocalFSReadResult>(
+      `/api/v1/fs/file?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`
+    ),
+
+  fsRawUrl: (root: string, path: string) =>
+    `/api/v1/fs/raw?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`,
+
+  fsWriteFile: (root: string, path: string, content: string) =>
+    request<{ ok: boolean; path: string; size: number; mod_time: string }>('/api/v1/fs/file', {
+      method: 'PUT',
+      body: JSON.stringify({ root, path, content }),
+    }),
+
+  fsCreate: (root: string, parentPath: string, name: string, isDir: boolean) =>
+    request<{ entry: LocalFSEntry }>('/api/v1/fs/create', {
+      method: 'POST',
+      body: JSON.stringify({ root, parent_path: parentPath, name, is_dir: isDir }),
+    }),
+
+  fsRename: (root: string, path: string, newName: string) =>
+    request<{ old_path: string; entry: LocalFSEntry }>('/api/v1/fs/rename', {
+      method: 'POST',
+      body: JSON.stringify({ root, path, new_name: newName }),
+    }),
+
+  fsDelete: (root: string, path: string) =>
+    request<{ ok: boolean }>(
+      `/api/v1/fs/entry?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`,
+      { method: 'DELETE' }
+    ),
+
+  fsReveal: (root: string, path: string) =>
+    request<{ ok: boolean }>('/api/v1/fs/reveal', {
+      method: 'POST',
+      body: JSON.stringify({ root, path }),
     }),
 };

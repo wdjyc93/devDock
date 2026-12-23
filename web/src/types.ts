@@ -549,3 +549,28 @@ export interface JumpServerAsset {
   accounts: JumpServerAssetAccount[];
   comment?: string;
 }
+
+export interface LocalFSEntry {
+  name: string;
+  path: string;
+  rel_path: string;
+  is_dir: boolean;
+  size: number;
+  mod_time: string;
+}
+
+export interface LocalFSQuickDir {
+  name: string;
+  path: string;
+}
+
+export interface LocalFSReadResult {
+  path: string;
+  name: string;
+  size: number;
+  mod_time: string;
+  is_image: boolean;
+  is_binary: boolean;
+  mime_type?: string;
+  content: string;
+}
