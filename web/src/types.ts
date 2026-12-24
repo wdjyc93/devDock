@@ -781,3 +781,59 @@ export interface RabbitMQPeekResult {
   remaining_count: number;
   duration_ms: number;
 }
+
+export interface DBXTunnelPreview {
+  source_id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  auth_type: string;
+  has_secret: boolean;
+  needs_key_input?: boolean;
+  existing_id?: string;
+}
+
+export interface DBXPreviewItem {
+  source_id: string;
+  source_type: string;
+  name: string;
+  mapped_type?: ConnectionType;
+  host: string;
+  port: number;
+  username?: string;
+  database?: string;
+  read_only?: boolean;
+  tls?: boolean;
+  has_password: boolean;
+  secret_locked?: boolean;
+  supported: boolean;
+  skip_reason?: string;
+  duplicate?: boolean;
+  existing_id?: string;
+  existing_name?: string;
+  warnings?: string[];
+  tunnel?: DBXTunnelPreview;
+}
+
+export interface DBXPreviewResult {
+  ok: boolean;
+  source: 'local' | 'json';
+  detected_path?: string;
+  found?: boolean;
+  encrypted?: boolean;
+  needs_passphrase?: boolean;
+  items: DBXPreviewItem[];
+  supported_count: number;
+  unsupported_count: number;
+  locked_secret_count?: number;
+}
+
+export interface DBXImportResult {
+  ok: boolean;
+  created: Connection[];
+  updated: Connection[];
+  skipped: string[];
+  tunnels_created: number;
+  without_password_count: number;
+}

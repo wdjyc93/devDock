@@ -127,6 +127,10 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/v1/integrations/jumpserver/import", s.handleJumpServerImport)
 	apiMux.HandleFunc("POST /api/v1/integrations/jumpserver/connections/{id}/refresh", s.handleJumpServerRefreshConnection)
 
+	// DBX import integration
+	apiMux.HandleFunc("POST /api/v1/integrations/dbx/preview", s.handleDBXPreview)
+	apiMux.HandleFunc("POST /api/v1/integrations/dbx/import", s.handleDBXImport)
+
 	// SQL Driver endpoints
 	apiMux.HandleFunc("GET /api/v1/sql/{id}/databases", s.handleSQLDatabases)
 	apiMux.HandleFunc("GET /api/v1/sql/{id}/tables", s.handleSQLTables)

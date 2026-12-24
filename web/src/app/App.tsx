@@ -432,6 +432,10 @@ export const App: React.FC = () => {
     <div
       onContextMenu={(e) => {
         const target = e.target as HTMLElement | null;
+        if (target?.closest('.monaco-editor')) {
+          e.preventDefault();
+          return;
+        }
         if (target?.closest('input, textarea, [contenteditable="true"]')) return;
         const sel = window.getSelection()?.toString();
         if (sel && sel.trim().length > 0) return;

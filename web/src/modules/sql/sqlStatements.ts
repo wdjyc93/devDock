@@ -526,3 +526,197 @@ export function extractSQLIdentifierAtOffset(
 
   return { from, to, parts, raw };
 }
+
+interface TopLevelWordToken {
+  word: string;
+  start: number;
+  end: number;
+}
+
+function scanTopLevelWordTokens(sql: string): TopLevelWordToken[] {
+  const tokens: TopLevelWordToken[] = [];
+  const n = sql.length;
+  let i = 0;
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  while (i < n) {
+    const ch = sql[i];
+    const next = i + 1 < n ? sql[i + 1] : '';
+
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      i++;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (inSingle) {
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === "'") {
+        if (next === "'") {
+          i += 2;
+          continue;
+        }
+        inSingle = false;
+      }
+      i++;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        if (next === '"') {
+          i += 2;
+          continue;
+        }
+        inDouble = false;
+      }
+      i++;
+      continue;
+    }
+    if (inBacktick) {
+      if (ch === '`' && next === '`') {
+        i += 2;
+        continue;
+      }
+      if (ch === '`') inBacktick = false;
+      i++;
+      continue;
+    }
+
+    if (ch === '-' && next === '-') {
+      inLineComment = true;
+      i += 2;
+      continue;
+    }
+    if (ch === '#') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 2;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      i++;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      i++;
+      continue;
+    }
+    if (ch === '`') {
+      inBacktick = true;
+      i++;
+      continue;
+    }
+
+    if (ch === '(') {
+      depth++;
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      if (depth > 0) depth--;
+      i++;
+      continue;
+    }
+
+    if (depth === 0 && /[A-Za-z_]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < n && /[A-Za-z0-9_]/.test(sql[i])) i++;
+      tokens.push({ word: sql.slice(start, i).toUpperCase(), start, end: i });
+      continue;
+    }
+    i++;
+  }
+  return tokens;
+}
+
+/**
+ * Build a `SELECT COUNT(*)` query for a single SELECT / WITH statement by removing
+ * any trailing outer LIMIT (and outer ORDER BY when safe) to obtain total matching rows.
+ */
+export function buildCountQuerySQL(
+  rawSQL: string
+): { countSQL: string; hasExplicitLimit: boolean } | null {
+  const ranges = splitSQLStatementRanges(rawSQL);
+  if (ranges.length !== 1) return null;
+
+  let body = ranges[0].sql.trim();
+  const tokens = scanTopLevelWordTokens(body);
+  if (tokens.length === 0) return null;
+
+  const first = tokens[0].word;
+  if (first !== 'SELECT' && first !== 'WITH') return null;
+  if (tokens.some((t) => t.word === 'INTO' || t.word === 'PROCEDURE')) return null;
+
+  let hasExplicitLimit = false;
+  let cutEnd = body.length;
+
+  for (let idx = tokens.length - 1; idx >= 0; idx--) {
+    if (tokens[idx].word === 'LIMIT') {
+      hasExplicitLimit = true;
+      cutEnd = tokens[idx].start;
+      break;
+    }
+  }
+
+  body = body.slice(0, cutEnd).trim();
+  const bodyTokens = scanTopLevelWordTokens(body);
+
+  // Drop trailing top-level ORDER BY to avoid sorting rows solely for COUNT(*).
+  for (let idx = bodyTokens.length - 2; idx >= 0; idx--) {
+    if (bodyTokens[idx].word === 'ORDER' && bodyTokens[idx + 1].word === 'BY') {
+      body = body.slice(0, bodyTokens[idx].start).trim();
+      break;
+    }
+  }
+
+  // Replace simple SELECT projection with `1` to prevent duplicate column names on JOINs
+  // and avoid materializing wide LOB columns when counting.
+  const finalTokens = scanTopLevelWordTokens(body);
+  const hasUnion = finalTokens.some(
+    (t) => t.word === 'UNION' || t.word === 'INTERSECT' || t.word === 'EXCEPT'
+  );
+  const hasDistinct = finalTokens.some((t) => t.word === 'DISTINCT');
+  const hasHaving = finalTokens.some((t) => t.word === 'HAVING');
+  if (first === 'SELECT' && !hasUnion && !hasDistinct && !hasHaving) {
+    const selectTok = finalTokens[0];
+    const fromTok = finalTokens.find((t) => t.word === 'FROM');
+    if (selectTok && fromTok && fromTok.start > selectTok.end) {
+      const projection = body.slice(selectTok.end, fromTok.start);
+      if (!projection.includes(':=')) {
+        body = `${body.slice(0, selectTok.end)} 1 ${body.slice(fromTok.start)}`;
+      }
+    }
+  }
+
+  return {
+    countSQL: `SELECT COUNT(*) AS __total_rows FROM (${body}) AS __devdock_cnt`,
+    hasExplicitLimit,
+  };
+}

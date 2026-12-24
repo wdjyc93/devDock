@@ -587,8 +587,16 @@ func (s *Server) handleJumpServerRefreshConnection(w http.ResponseWriter, r *htt
 }
 
 func (s *Server) evictAllDrivers(connID string) {
-	s.sqlMgr.Evict(connID)
-	s.redis.Evict(connID)
-	s.sshMgr.Evict(connID)
-	s.esMgr.Evict(connID)
+	if s.sqlMgr != nil {
+		s.sqlMgr.Evict(connID)
+	}
+	if s.redis != nil {
+		s.redis.Evict(connID)
+	}
+	if s.sshMgr != nil {
+		s.sshMgr.Evict(connID)
+	}
+	if s.esMgr != nil {
+		s.esMgr.Evict(connID)
+	}
 }

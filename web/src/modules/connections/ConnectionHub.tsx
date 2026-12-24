@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   Database,
+  Download,
   Inbox,
   KeyRound,
   LayoutGrid,
@@ -26,6 +27,7 @@ import type { Connection, Environment, SSHTunnel } from '@/types';
 import { api } from '@/lib/api';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { JumpServerModal } from './JumpServerModal';
+import { DBXImportModal } from './DBXImportModal';
 
 function formatTokenTTL(
   expiresAt: string | undefined,
@@ -90,6 +92,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
   const [testBadges, setTestBadges] = useState<Record<string, { ok: boolean; label: string }>>({});
   const [ctxMenu, setCtxMenu] = useState<{ conn: Connection; x: number; y: number } | null>(null);
   const [jmsModalOpen, setJmsModalOpen] = useState(false);
+  const [dbxModalOpen, setDbxModalOpen] = useState(false);
   const [jmsModalTab, setJmsModalTab] = useState<'assets' | 'paste'>('assets');
   const [jmsPasteTargetId, setJmsPasteTargetId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -273,6 +276,14 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDbxModalOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            >
+              <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
+              导入 DBX
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -910,6 +921,14 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
         connections={connections}
         activeEnvId={activeEnv?.id || environments[0]?.id || ''}
         onClose={() => setJmsModalOpen(false)}
+        onDone={onRefresh}
+      />
+
+      <DBXImportModal
+        open={dbxModalOpen}
+        environments={environments}
+        activeEnvId={activeEnv?.id || environments[0]?.id || ''}
+        onClose={() => setDbxModalOpen(false)}
         onDone={onRefresh}
       />
     </div>

@@ -467,7 +467,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
           onClick={() => openNewConnectionModal(null)}
           title="在此环境新建连接"
           aria-label="在此环境新建连接"
-          className="inline-flex h-6 items-center gap-1 rounded-lg bg-[var(--chrome-bg)] px-2 text-[11px] font-medium text-[var(--chrome-text)] hover:opacity-90 transition-opacity cursor-pointer"
+          className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)]/45 hover:bg-[var(--accent)]/20 transition-colors cursor-pointer"
         >
           <Plus className="h-3 w-3" strokeWidth={2.2} />
           <span>新建</span>

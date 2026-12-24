@@ -143,26 +143,20 @@ export interface MonacoContextMenuDetail {
 export const DEVDOCK_MONACO_CONTEXT_EVENT = 'devdock:monaco-contextmenu';
 
 const extraMenuProviders = new WeakMap<monaco.editor.ICodeEditor, () => MonacoExtraMenuItem[]>();
+const attachedContextMenuEditors = new WeakSet<monaco.editor.ICodeEditor>();
 
-export function registerMonacoContextMenu(
-  editor: monaco.editor.ICodeEditor,
-  provider: () => MonacoExtraMenuItem[]
-): void {
-  extraMenuProviders.set(editor, provider);
-}
-
-monaco.editor.onDidCreateEditor((editor) => {
+function attachMonacoContextMenu(editor: monaco.editor.ICodeEditor): void {
+  if (attachedContextMenuEditors.has(editor)) return;
   const dom = editor.getDomNode();
   if (!dom) return;
 
-  const onContextMenu = (e: MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+  attachedContextMenuEditors.add(editor);
 
+  const openCustomContextMenu = (x: number, y: number) => {
     const sel = editor.getSelection();
     const hasSelection = Boolean(sel && !sel.isEmpty());
     if (!hasSelection) {
-      const target = editor.getTargetAtClientPoint(e.clientX, e.clientY);
+      const target = editor.getTargetAtClientPoint(x, y);
       if (target?.position) {
         editor.setPosition(target.position);
       }
@@ -175,8 +169,8 @@ monaco.editor.onDidCreateEditor((editor) => {
     window.dispatchEvent(
       new CustomEvent<MonacoContextMenuDetail>(DEVDOCK_MONACO_CONTEXT_EVENT, {
         detail: {
-          x: e.clientX,
-          y: e.clientY,
+          x,
+          y,
           editor,
           readOnly,
           hasSelection,
@@ -186,11 +180,42 @@ monaco.editor.onDidCreateEditor((editor) => {
     );
   };
 
-  dom.addEventListener('contextmenu', onContextMenu);
+  const onContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openCustomContextMenu(e.clientX, e.clientY);
+  };
+
+  // Use capture phase so Monaco internal DOM nodes cannot stop propagation
+  // before we suppress the WKWebView native menu and open DevDock's menu.
+  dom.addEventListener('contextmenu', onContextMenu, true);
+
+  const contextDisposable = editor.onContextMenu((ev) => {
+    ev.event.preventDefault();
+    ev.event.stopPropagation();
+  });
+
   editor.onDidDispose(() => {
-    dom.removeEventListener('contextmenu', onContextMenu);
+    dom.removeEventListener('contextmenu', onContextMenu, true);
+    contextDisposable.dispose();
+    attachedContextMenuEditors.delete(editor);
     extraMenuProviders.delete(editor);
   });
+}
+
+export function registerMonacoContextMenu(
+  editor: monaco.editor.ICodeEditor,
+  provider: () => MonacoExtraMenuItem[]
+): void {
+  extraMenuProviders.set(editor, provider);
+  attachMonacoContextMenu(editor);
+}
+
+monaco.editor.onDidCreateEditor((editor) => {
+  attachMonacoContextMenu(editor);
+  if (!editor.getDomNode()) {
+    queueMicrotask(() => attachMonacoContextMenu(editor));
+  }
 });
 
 /** Shared clean Monaco options removing the right-edge overview ruler gutter and border. */

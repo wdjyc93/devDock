@@ -9,6 +9,8 @@ import type {
   Connection,
   ConnectionConfig,
   ConnectionType,
+  DBXImportResult,
+  DBXPreviewResult,
   ESClusterOverview,
   ESExecuteResult,
   ESMappingResult,
@@ -838,4 +840,31 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
+
+  // DBX Importer
+  dbxPreview: (payload: {
+    source: 'local' | 'json';
+    db_path?: string;
+    content?: string;
+    passphrase?: string;
+    env_id?: string;
+  }) =>
+    request<DBXPreviewResult>('/api/v1/integrations/dbx/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  dbxImport: (payload: {
+    source: 'local' | 'json';
+    db_path?: string;
+    content?: string;
+    passphrase?: string;
+    env_id: string;
+    selected_ids: string[];
+    duplicate_strategy: 'skip' | 'overwrite';
+  }) =>
+    request<DBXImportResult>('/api/v1/integrations/dbx/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

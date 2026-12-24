@@ -67,8 +67,14 @@ import {
   type SQLHoverCardTarget,
   type SQLTablePreviewData,
 } from './SQLHoverCard';
+import {
+  SQLHistoryDrawer,
+  renderHighlightedText,
+  type SQLHistoryEntry,
+} from './SQLHistoryDrawer';
 import { buildFallbackDDL, sanitizeHoverDDL } from './sqlHoverUtils';
 import {
+  buildCountQuerySQL,
   extractSQLIdentifierAtOffset,
   resolveStatementForRunCurrent,
   splitSQLStatementRanges,
@@ -130,19 +136,7 @@ interface SubTabExecState {
   error: string;
   lastLimit: number;
   executedSQL?: string;
-}
-
-interface SQLHistoryEntry {
-  id: string;
-  sql: string;
-  database: string;
-  executedAt: number;
-  durationMs: number;
-  rowCount?: number;
-  affectedRows?: number;
-  isQuery: boolean;
-  ok: boolean;
-  error?: string;
+  totalRows?: number | null;
 }
 
 function legacyDraftStorageKey(connId: string): string {
@@ -297,12 +291,6 @@ function tryFormatJSON(raw: string): { isJSON: boolean; formatted: string } {
     }
   }
   return { isJSON: false, formatted: raw };
-}
-
-function formatTimeShort(ts: number): string {
-  const d = new Date(ts);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 interface SQLWorkspaceProps {
@@ -481,13 +469,13 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     col: string;
     dir: 'asc' | 'desc';
   } | null>(null);
+  const [countingTotalTabId, setCountingTotalTabId] = useState<string | null>(null);
 
   // SQL execution history drawer
   const [historyList, setHistoryList] = useState<SQLHistoryEntry[]>(() =>
     loadSavedHistory(connection.id)
   );
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [historyFilter, setHistoryFilter] = useState('');
 
   // Guard confirm state
   const [pendingGuard, setPendingGuard] = useState<{
@@ -1222,12 +1210,16 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
   const appendHistory = useCallback(
     (entry: Omit<SQLHistoryEntry, 'id' | 'executedAt'>) => {
-      const item: SQLHistoryEntry = {
-        ...entry,
-        id: `h-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        executedAt: Date.now(),
-      };
       setHistoryList((prev) => {
+        const existingMatch = prev.find(
+          (x) => x.sql.trim() === entry.sql.trim() && x.database === entry.database
+        );
+        const item: SQLHistoryEntry = {
+          ...entry,
+          starred: Boolean(entry.starred || existingMatch?.starred),
+          id: `h-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          executedAt: Date.now(),
+        };
         const dedup = prev.filter(
           (x) => !(x.sql.trim() === item.sql.trim() && x.database === item.database)
         );
@@ -1243,13 +1235,36 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     [connection.id]
   );
 
+  const toggleHistoryStar = useCallback(
+    (id: string) => {
+      setHistoryList((prev) => {
+        const next = prev.map((x) => (x.id === id ? { ...x, starred: !x.starred } : x));
+        try {
+          localStorage.setItem(historyStorageKey(connection.id), JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    [connection.id]
+  );
+
   const clearHistory = () => {
-    setHistoryList([]);
-    try {
-      localStorage.removeItem(historyStorageKey(connection.id));
-    } catch {
-      // ignore
-    }
+    setHistoryList((prev) => {
+      const starredOnly = prev.filter((x) => x.starred);
+      const next = starredOnly.length > 0 && starredOnly.length < prev.length ? starredOnly : [];
+      try {
+        if (next.length === 0) {
+          localStorage.removeItem(historyStorageKey(connection.id));
+        } else {
+          localStorage.setItem(historyStorageKey(connection.id), JSON.stringify(next));
+        }
+      } catch {
+        // ignore
+      }
+      return next;
+    });
   };
 
   const handleSelectDB = async (db: string) => {
@@ -1505,6 +1520,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             error: '',
             lastLimit: maxRows,
             executedSQL: trimmed,
+            totalRows: null,
           },
         }));
         setResultTab('data');
@@ -2627,15 +2643,52 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     });
   };
 
-  const filteredHistory = useMemo(() => {
-    const q = historyFilter.trim().toLowerCase();
-    if (!q) return historyList;
-    return historyList.filter(
-      (h) =>
-        h.sql.toLowerCase().includes(q) ||
-        (h.database || '').toLowerCase().includes(q)
-    );
-  }, [historyList, historyFilter]);
+  const countInfo = useMemo(() => {
+    if (!execResult?.is_query) return null;
+    if (isTableMode && activeTableName) {
+      const qualified = activeTableDB
+        ? `\`${activeTableDB.replace(/`/g, '``')}\`.\`${activeTableName.replace(/`/g, '``')}\``
+        : `\`${activeTableName.replace(/`/g, '``')}\``;
+      return {
+        countSQL: `SELECT COUNT(*) AS __total_rows FROM ${qualified}`,
+        hasExplicitLimit: true,
+      };
+    }
+    if (!currentExec?.executedSQL) return null;
+    return buildCountQuerySQL(currentExec.executedSQL);
+  }, [execResult, isTableMode, activeTableName, activeTableDB, currentExec?.executedSQL]);
+
+  const handleCountTotalRows = useCallback(async () => {
+    if (!countInfo || countingTotalTabId) return;
+    const targetTabId = activeViewId;
+    const targetDB = isTableMode && activeTableDB ? activeTableDB : activeDB;
+    setCountingTotalTabId(targetTabId);
+    try {
+      const res = await api.sqlExecute(connection.id, {
+        database: targetDB,
+        sql: countInfo.countSQL,
+        confirmed: false,
+        limit: 1,
+      });
+      const rawVal = res.rows?.[0]?.__total_rows ?? Object.values(res.rows?.[0] || {})[0];
+      const total = Number(rawVal);
+      if (Number.isFinite(total)) {
+        setSubTabExecMap((prev) => {
+          const cur = prev[targetTabId];
+          if (!cur) return prev;
+          return { ...prev, [targetTabId]: { ...cur, totalRows: total } };
+        });
+      }
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: '统计总行数失败',
+        detail: (err as Error).message,
+      });
+    } finally {
+      setCountingTotalTabId((cur) => (cur === targetTabId ? null : cur));
+    }
+  }, [countInfo, countingTotalTabId, activeViewId, isTableMode, activeTableDB, activeDB, connection.id, pushToast]);
 
   const isReadOnly = Boolean(env?.read_only_default || connection.config.read_only);
 
@@ -3531,10 +3584,55 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 <span className="ml-1.5 font-mono-code text-[11px] font-normal text-[var(--text-muted)] tabular-nums">
                   {resultFilter.trim()
                     ? `${processedRows.length}/${execResult.rows.length}`
-                    : `${execResult.rows.length}`}
+                    : `${execResult.rows.length}${execResult.truncated ? '+' : ''}`}
                 </span>
               )}
             </button>
+            {execResult?.is_query && !resultCollapsed && resultTab === 'data' && (
+              <div className="flex items-center gap-1.5 self-center text-[11px]">
+                <span className="rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono-code text-[10.5px] text-[var(--text-muted)] tabular-nums">
+                  {execResult.columns.length} 列
+                </span>
+                {typeof currentExec?.totalRows === 'number' ? (
+                  <button
+                    type="button"
+                    disabled={countingTotalTabId === activeViewId}
+                    onClick={() => void handleCountTotalRows()}
+                    title="点击重新统计当前查询总行数"
+                    className="inline-flex h-5 items-center gap-1 rounded-md border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-2 font-mono-code text-[10.5px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 cursor-pointer transition-colors tabular-nums"
+                  >
+                    {countingTotalTabId === activeViewId ? (
+                      <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                    ) : null}
+                    <span>共 {currentExec.totalRows.toLocaleString()} 行</span>
+                  </button>
+                ) : countInfo &&
+                  (execResult.truncated ||
+                    (!isTableMode && countInfo.hasExplicitLimit) ||
+                    (isTableMode && execResult.rows.length >= 100)) ? (
+                  <button
+                    type="button"
+                    disabled={countingTotalTabId === activeViewId}
+                    onClick={() => void handleCountTotalRows()}
+                    title="去掉 LIMIT 上限，统计本次查询实际匹配的总行数"
+                    className="inline-flex h-5 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)]/45 hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-60 cursor-pointer transition-colors"
+                  >
+                    {countingTotalTabId === activeViewId ? (
+                      <>
+                        <Loader2 className="h-2.5 w-2.5 animate-spin text-[var(--accent)]" />
+                        <span>统计中...</span>
+                      </>
+                    ) : (
+                      <span>统计总行数</span>
+                    )}
+                  </button>
+                ) : (
+                  <span className="font-mono-code text-[10.5px] text-[var(--text-muted)] tabular-nums">
+                    共 {execResult.rows.length.toLocaleString()} 行
+                  </span>
+                )}
+              </div>
+            )}
             {activeTableName && (
               <button
                 type="button"
@@ -3797,7 +3895,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               （耗时 {execResult.duration_ms}ms）
             </div>
           ) : (
-            <table className="w-full border-collapse text-left font-mono-code text-xs">
+            <table
+              className={`${
+                processedRows.length === 0 ? 'w-full' : 'w-auto'
+              } border-collapse text-left font-mono-code text-xs`}
+            >
               <thead className="sticky top-0 z-10 bg-[var(--bg-sidebar)]">
                 <tr className="border-b border-[var(--border-strong)] text-[var(--text-muted)]">
                   <th
@@ -3825,7 +3927,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                         key={col + idx}
                         title={`点击字段名复制 · 点击空白处按 ${col} 排序`}
                         onClick={() => toggleColumnSort(col)}
-                        className="group border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-left align-top font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none"
+                        className="group min-w-[104px] border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-left align-top font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1 min-w-0">
@@ -3948,7 +4050,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                               }`}
                               title={`单击选中 (${formatShortcut('C')} 复制值)，双击直接复制值，右击复制 SQL`}
                             >
-                              {display}
+                              {renderHighlightedText(display, resultFilter)}
                             </td>
                           );
                         })}
@@ -4014,7 +4116,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                     </button>
                   </div>
                   <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all font-mono-code text-xs leading-relaxed text-[var(--text-primary)] select-text">
-                    {shownText}
+                    {renderHighlightedText(shownText, resultFilter)}
                   </pre>
                 </div>
               )}
@@ -4034,7 +4136,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                     </span>
                   )}
                   <span className="truncate font-mono-code text-[11px] text-[var(--text-secondary)]">
-                    {selectedCell.value}
+                    {renderHighlightedText(selectedCell.value, resultFilter)}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1 shrink-0">
@@ -4106,113 +4208,29 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       </div>
 
       {/* SQL Execution History Slide-Over Drawer */}
-      {historyOpen && (
-        <div className="absolute top-8 right-0 bottom-0 z-30 flex w-96 max-w-full flex-col border-l border-[var(--border-strong)] bg-[var(--bg-sidebar)] shadow-[var(--shadow-elevated)]">
-          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-              <History className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>最近执行记录 ({historyList.length})</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {historyList.length > 0 && (
-                <button
-                  type="button"
-                  onClick={clearHistory}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)]"
-                >
-                  清空
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setHistoryOpen(false)}
-                className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="border-b border-[var(--border-subtle)] p-2">
-            <div className="flex h-7 items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 focus-within:border-[var(--accent)]">
-              <Search className="h-3 w-3 text-[var(--text-muted)]" />
-              <input
-                type="text"
-                value={historyFilter}
-                onChange={(e) => setHistoryFilter(e.target.value)}
-                placeholder="搜索历史 SQL 或库名..."
-                className="w-full bg-transparent text-xs outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]">
-            {filteredHistory.length === 0 ? (
-              <div className="p-8 text-center text-xs text-[var(--text-muted)]">
-                暂无执行历史记录
-              </div>
-            ) : (
-              filteredHistory.map((item) => (
-                <div key={item.id} className="p-3 hover:bg-[var(--bg-hover)]/50 space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] font-mono-code">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          item.ok ? 'bg-[var(--success)]' : 'bg-[var(--danger)]'
-                        }`}
-                      />
-                      <span>{item.database || '默认库'}</span>
-                      <span>· {formatTimeShort(item.executedAt)}</span>
-                    </div>
-                    <span>
-                      {item.ok
-                        ? `${item.durationMs}ms${
-                            item.isQuery
-                              ? ` · ${item.rowCount ?? 0}行`
-                              : ` · 影响${item.affectedRows ?? 0}行`
-                          }`
-                        : '失败'}
-                    </span>
-                  </div>
-                  <pre className="max-h-20 overflow-hidden whitespace-pre-wrap break-all rounded bg-[var(--bg-canvas)] p-2 font-mono-code text-[11px] text-[var(--text-primary)]">
-                    {item.sql}
-                  </pre>
-                  <div className="flex items-center justify-end gap-1.5 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => copyText(item.sql, '已复制历史 SQL')}
-                      className="rounded border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)]"
-                    >
-                      复制
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSqlText(item.sql);
-                        setHistoryOpen(false);
-                        editorRef.current?.focus();
-                      }}
-                      className="rounded border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)]"
-                    >
-                      填入当前页
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        createNewQuerySubTab(item.sql);
-                        setHistoryOpen(false);
-                      }}
-                      className="rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/20"
-                    >
-                      新建页打开
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
+      <SQLHistoryDrawer
+        open={historyOpen}
+        items={historyList}
+        activeDB={activeDB}
+        onClose={() => setHistoryOpen(false)}
+        onCopy={(sql) => copyText(sql, '已复制历史 SQL')}
+        onFillCurrent={(sql) => {
+          setSqlText(sql);
+          setHistoryOpen(false);
+          editorRef.current?.focus();
+        }}
+        onOpenNewTab={(sql) => {
+          createNewQuerySubTab(sql);
+          setHistoryOpen(false);
+        }}
+        onRunItem={(item) => {
+          setSqlText(item.sql);
+          setHistoryOpen(false);
+          void runSQL(item.sql);
+        }}
+        onToggleStar={toggleHistoryStar}
+        onClear={clearHistory}
+      />
 
       {/* Left tree Table / View right-click context menu */}
       {tableCtxMenu && (
