@@ -447,13 +447,13 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                     const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 210));
                     setCtxMenu({ conn: c, x, y });
                   }}
-                  className="group relative flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/45 transition-colors cursor-pointer"
+                  className="group relative flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40 transition-colors cursor-pointer"
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         <div
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                             isRedis
                               ? 'bg-[var(--ds-redis-soft)] text-[var(--ds-redis)]'
                               : isES
@@ -481,14 +481,17 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                             <Database className="h-4 w-4" strokeWidth={1.85} />
                           )}
                         </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              title={c.name}
+                              className="text-[13px] font-semibold text-[var(--text-primary)] truncate"
+                            >
                               {c.name}
                             </span>
                           </div>
-                          <div className="mt-0.5 flex items-center gap-1.5">
-                            <span className="rounded bg-[var(--bg-shell)] px-1.5 py-px font-mono-code text-[11px] uppercase text-[var(--text-muted)]">
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span className="rounded bg-[var(--bg-shell)] px-1.5 py-px font-mono-code text-[10.5px] font-medium uppercase text-[var(--text-muted)]">
                               {c.type}
                             </span>
                             {env && !activeEnv && (
@@ -500,12 +503,24 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                                 {env.name}
                               </span>
                             )}
+                            {tun && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-[var(--success-soft)] px-1.5 py-px text-[10.5px] text-[var(--success)]">
+                                <Shield className="h-2.5 w-2.5" />
+                                {tun.name}
+                              </span>
+                            )}
+                            {c.config.jumpserver_asset_id && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-[var(--accent-soft)] px-1.5 py-px text-[10.5px] font-medium text-[var(--accent)]">
+                                <KeyRound className="h-2.5 w-2.5" />
+                                JMS
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
 
                       <div
-                        className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity shrink-0"
+                        className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button
@@ -535,72 +550,76 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                       </div>
                     </div>
 
-                    <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-                      <span className="rounded-md bg-[var(--bg-shell)] px-2 py-1 font-mono-code text-[11px] truncate max-w-full">
+                    <div className="mt-2.5 space-y-1.5">
+                      <div
+                        title={endpoint}
+                        className="truncate rounded-md bg-[var(--bg-shell)] px-2 py-1 font-mono-code text-[11px] text-[var(--text-secondary)]"
+                      >
                         {endpoint}
-                      </span>
-                      {tun && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--success-soft)] px-2 py-1 text-[11px] text-[var(--success)]">
-                          <Shield className="h-3 w-3" />
-                          {tun.name}
-                        </span>
-                      )}
-                      {c.config.jumpserver_asset_id && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--accent)]">
-                          <KeyRound className="h-3 w-3" />
-                          JumpServer
-                        </span>
-                      )}
-                      {c.config.jumpserver_asset_id &&
-                        (() => {
-                          const ttl = formatTokenTTL(
-                            c.config.jumpserver_token_expires_at,
-                            c.config.jumpserver_token_reusable,
-                            nowMs
-                          );
-                          if (!ttl) return null;
+                      </div>
+
+                      <div className="flex h-5 items-center gap-1.5 min-w-0">
+                        {c.config.jumpserver_asset_id &&
+                          (() => {
+                            const ttl = formatTokenTTL(
+                              c.config.jumpserver_token_expires_at,
+                              c.config.jumpserver_token_reusable,
+                              nowMs
+                            );
+                            if (!ttl) return null;
+                            return (
+                              <span
+                                title={
+                                  c.config.jumpserver_token_expires_at
+                                    ? `过期时间：${new Date(c.config.jumpserver_token_expires_at).toLocaleString()}`
+                                    : undefined
+                                }
+                                className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono-code text-[10.5px] tabular-nums ${
+                                  ttl.tone === 'expired'
+                                    ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                                    : ttl.tone === 'warn'
+                                      ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                                      : 'bg-[var(--success-soft)] text-[var(--success)]'
+                                }`}
+                              >
+                                <Clock className="h-2.5 w-2.5" />
+                                {ttl.label}
+                              </span>
+                            );
+                          })()}
+                        {badge && (
+                          <span
+                            className={`max-w-36 shrink-0 truncate rounded px-1.5 py-0.5 font-mono-code text-[10.5px] tabular-nums ${
+                              badge.ok
+                                ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                                : 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                            }`}
+                            title={badge.label}
+                          >
+                            {badge.label}
+                          </span>
+                        )}
+                        {(() => {
+                          const rawNotes = (c.config.notes || '').trim();
+                          const isRedundantJmsNote =
+                            Boolean(c.config.jumpserver_asset_id) &&
+                            rawNotes.startsWith('JumpServer:');
+                          if (!rawNotes || isRedundantJmsNote) return null;
                           return (
                             <span
-                              title={
-                                c.config.jumpserver_token_expires_at
-                                  ? `过期时间：${new Date(c.config.jumpserver_token_expires_at).toLocaleString()}`
-                                  : undefined
-                              }
-                              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono-code text-[11px] tabular-nums ${
-                                ttl.tone === 'expired'
-                                  ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
-                                  : ttl.tone === 'warn'
-                                    ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
-                                    : 'bg-[var(--success-soft)] text-[var(--success)]'
-                              }`}
+                              title={rawNotes}
+                              className="min-w-0 flex-1 truncate text-[11px] text-[var(--text-muted)]"
                             >
-                              <Clock className="h-3 w-3" />
-                              {ttl.label}
+                              {rawNotes}
                             </span>
                           );
                         })()}
-                      {badge && (
-                        <span
-                          className={`max-w-36 truncate rounded-md px-2 py-1 font-mono-code text-[11px] tabular-nums ${
-                            badge.ok
-                              ? 'bg-[var(--success-soft)] text-[var(--success)]'
-                              : 'bg-[var(--danger-soft)] text-[var(--danger)]'
-                          }`}
-                          title={badge.label}
-                        >
-                          {badge.label}
-                        </span>
-                      )}
+                      </div>
                     </div>
-                    {c.config.notes && (
-                      <p className="mt-2 text-[11px] text-[var(--text-muted)] line-clamp-1">
-                        {c.config.notes}
-                      </p>
-                    )}
                   </div>
 
                   <div
-                    className="mt-3.5 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)]/75 pt-2.5"
+                    className="mt-2.5 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)]/75 pt-2"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button
@@ -686,9 +705,9 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                     const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 210));
                     setCtxMenu({ conn: c, x, y });
                   }}
-                  className="group flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--bg-hover)]/65 transition-colors cursor-pointer"
+                  className="group flex items-center justify-between gap-4 px-4 py-2.5 hover:bg-[var(--bg-hover)]/55 transition-colors cursor-pointer"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex flex-1 items-center gap-3 min-w-0">
                     <div
                       className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                         isRedis
@@ -718,16 +737,16 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                         <Database className="h-4 w-4" strokeWidth={1.85} />
                       )}
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 min-w-0">
                         <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
                           {c.name}
                         </span>
-                        <span className="rounded bg-[var(--bg-shell)] px-1.5 py-px font-mono-code text-[11px] uppercase text-[var(--text-muted)]">
+                        <span className="shrink-0 rounded bg-[var(--bg-shell)] px-1.5 py-px font-mono-code text-[10.5px] font-medium uppercase text-[var(--text-muted)]">
                           {c.type}
                         </span>
                         {env && !activeEnv && (
-                          <span className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-1.5 py-px text-[11px] text-[var(--text-secondary)]">
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border-subtle)] px-1.5 py-px text-[11px] text-[var(--text-secondary)]">
                             <span
                               className="h-1.5 w-1.5 rounded-full"
                               style={{ backgroundColor: env.color }}
@@ -736,28 +755,44 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                           </span>
                         )}
                         {tun && (
-                          <span className="inline-flex items-center gap-1 rounded bg-[var(--success-soft)] px-1.5 py-px text-[11px] text-[var(--success)]">
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--success-soft)] px-1.5 py-px text-[11px] text-[var(--success)]">
                             <Shield className="h-3 w-3" />
                             {tun.name}
                           </span>
                         )}
+                        {c.config.jumpserver_asset_id && (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--accent-soft)] px-1.5 py-px text-[10.5px] font-medium text-[var(--accent)]">
+                            <KeyRound className="h-2.5 w-2.5" />
+                            JumpServer
+                          </span>
+                        )}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                        <span className="font-mono-code truncate max-w-md">{endpoint}</span>
+                      <div className="mt-0.5 flex items-center gap-2 min-w-0 text-xs text-[var(--text-muted)]">
+                        <span
+                          title={endpoint}
+                          className="shrink-0 max-w-[280px] font-mono-code text-[11.5px] text-[var(--text-secondary)] truncate"
+                        >
+                          {endpoint}
+                        </span>
                         {c.config.notes && (
-                          <span className="hidden md:inline truncate max-w-xl">{c.config.notes}</span>
+                          <span
+                            title={c.config.notes}
+                            className="hidden sm:inline min-w-0 flex-1 truncate text-[11.5px] text-[var(--text-muted)]"
+                          >
+                            · {c.config.notes}
+                          </span>
                         )}
                       </div>
                     </div>
                   </div>
 
                   <div
-                    className="flex items-center gap-1.5 shrink-0"
+                    className="flex items-center gap-1 shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
                     {badge && (
                       <span
-                        className={`max-w-44 truncate rounded-md px-2 py-0.5 font-mono-code text-[11px] ${
+                        className={`mr-1 max-w-44 truncate rounded-md px-2 py-0.5 font-mono-code text-[11px] ${
                           badge.ok
                             ? 'bg-[var(--success-soft)] text-[var(--success)]'
                             : 'bg-[var(--danger-soft)] text-[var(--danger)]'
@@ -775,20 +810,20 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                         void handleTest(c);
                       }}
                       title="测试连接与延迟"
-                      className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-60 cursor-pointer"
+                      className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-60 cursor-pointer transition-colors"
                     >
                       {testingId === c.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
                       ) : (
                         <Activity className="h-3.5 w-3.5" />
                       )}
-                      {testingId === c.id ? '测速中' : '测速'}
+                      <span>{testingId === c.id ? '测速中' : '测速'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => openCloneConnectionModal(c.id)}
                       title="复制连接（克隆）"
-                      className="flex h-7 w-7 items-center justify-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] opacity-65 group-hover:opacity-100 hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] cursor-pointer transition-all"
                     >
                       <Copy className="h-3.5 w-3.5" />
                     </button>
@@ -796,7 +831,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                       type="button"
                       onClick={() => openNewConnectionModal(c.id)}
                       title="编辑连接"
-                      className="flex h-7 w-7 items-center justify-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] opacity-65 group-hover:opacity-100 hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] cursor-pointer transition-all"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
@@ -804,7 +839,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                       type="button"
                       onClick={() => handleDelete(c)}
                       title="删除连接"
-                      className="flex h-7 w-7 items-center justify-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)]"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] opacity-65 group-hover:opacity-100 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer transition-all"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

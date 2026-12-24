@@ -14,6 +14,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   Braces,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -59,6 +60,7 @@ import {
   getCurrentStatement,
   parseTableReferences,
   setSQLCompletionSchema,
+  type TableRef,
 } from './sqlCompletion';
 import {
   SQLHoverCard,
@@ -93,7 +95,8 @@ import {
   extractSingleTableTargetFromSQL,
   extractTableTargetFromSQL,
   formatTableRef,
-  isNumericSQLType,
+  getSQLTypeTextClass,
+  resolveResultColumnMetas,
 } from './sqlResultUtils';
 
 const SYSTEM_DATABASES = new Set([
@@ -108,10 +111,6 @@ const SYSTEM_DATABASES = new Set([
 
 function isSystemDatabase(name: string): boolean {
   return SYSTEM_DATABASES.has(name.toLowerCase());
-}
-
-function isNumericColumnType(colType?: string): boolean {
-  return isNumericSQLType(colType);
 }
 
 const MAX_ROW_OPTIONS = [100, 500, 1000, 2000, 5000, 10000];
@@ -319,6 +318,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const [routines, setRoutines] = useState<SQLRoutineInfo[]>([]);
   const [savedQueries, setSavedQueries] = useState<SavedQuery[]>([]);
   const [columnsByTable, setColumnsByTable] = useState<Record<string, SQLColumnInfo[]>>({});
+  const [crossDbColsRev, setCrossDbColsRev] = useState(0);
   const [selectedTable, setSelectedTable] = useState<string>('');
   const [tableSchema, setTableSchema] = useState<SQLTableSchema | null>(null);
   const [loadingMeta, setLoadingMeta] = useState(false);
@@ -470,6 +470,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     dir: 'asc' | 'desc';
   } | null>(null);
   const [countingTotalTabId, setCountingTotalTabId] = useState<string | null>(null);
+  const [dbPickerOpen, setDbPickerOpen] = useState(false);
+  const [dbPickerFilter, setDbPickerFilter] = useState('');
+  const dbPickerRef = useRef<HTMLDivElement | null>(null);
 
   // SQL execution history drawer
   const [historyList, setHistoryList] = useState<SQLHistoryEntry[]>(() =>
@@ -688,6 +691,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             setColumnsByTable((prev) =>
               prev[tableName]?.length ? prev : { ...prev, [tableName]: cols }
             );
+          } else {
+            setCrossDbColsRev((v) => v + 1);
           }
           return cols;
         })
@@ -1533,10 +1538,19 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         setResultSort(null);
         setPendingGuard(null);
         if (res.is_query) {
-          const inferred = extractTableTargetFromSQL(trimmed);
-          const tblName = inferred?.table || (isTableMode ? previewTarget?.tableName : undefined);
-          if (tblName && (!inferred?.db || inferred.db === activeDB) && !columnsByTable[tblName]) {
-            fetchTableColumns(tblName).catch(() => {});
+          const dbMap = new Map(databases.map((d) => [d.toLowerCase(), d]));
+          const tblMap = new Map(tables.map((t) => [t.name.toLowerCase(), t.name]));
+          const parsedRefs = parseTableReferences(trimmed, tblMap, dbMap);
+          const targets = [...parsedRefs.referencedRefs];
+          if (targets.length === 0 && isTableMode && previewTarget?.tableName) {
+            targets.push({ table: previewTarget.tableName });
+          }
+          for (const ref of targets) {
+            const targetDb = ref.db || activeDB;
+            const cached = getCachedTableColumns(ref.table, targetDb);
+            if (!cached || cached.length === 0) {
+              fetchTableColumns(ref.table, targetDb).catch(() => {});
+            }
           }
         }
         appendHistory({
@@ -1622,7 +1636,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         setRunning(false);
       }
     },
-    [connection.id, activeDB, maxRows, activeViewId, isTableMode, previewTarget?.tableName, columnsByTable, fetchTableColumns, loadDBSchema, pushToast, appendHistory, refreshGutterDecorations]
+    [connection.id, activeDB, maxRows, activeViewId, isTableMode, previewTarget?.tableName, databases, tables, fetchTableColumns, getCachedTableColumns, loadDBSchema, pushToast, appendHistory, refreshGutterDecorations]
   );
 
   // Clicking a table switches to pure Table View mode (never creates a "预览:" tab or overwrites query drafts)
@@ -2244,20 +2258,65 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
   const selectedRowsSet = useMemo(() => new Set(selectedRows), [selectedRows]);
 
-  const resultColumnMetaMap = useMemo(() => {
-    const map = new Map<string, SQLColumnInfo>();
-    const sqlTarget =
-      extractSingleTableTargetFromSQL(currentExec?.executedSQL) ||
-      (isTableMode && previewTarget?.tableName ? { table: previewTarget.tableName } : null);
-    const tbl = sqlTarget?.table;
-    if (!tbl) return map;
-    const cols =
-      columnsByTable[tbl] ||
-      (tableSchema && tableSchema.table === tbl ? tableSchema.columns : undefined) ||
-      [];
-    cols.forEach((c) => map.set(c.name, c));
-    return map;
-  }, [currentExec?.executedSQL, isTableMode, previewTarget?.tableName, columnsByTable, tableSchema]);
+  const { resultColumnMetas, resultTableComment } = useMemo(() => {
+    const colsOut = execResult?.is_query ? execResult.columns : [];
+    if (colsOut.length === 0) {
+      return { resultColumnMetas: [] as Array<SQLColumnInfo | undefined>, resultTableComment: '' };
+    }
+    const dbMap = new Map(databases.map((d) => [d.toLowerCase(), d]));
+    const tblMap = new Map(tables.map((t) => [t.name.toLowerCase(), t.name]));
+    let parsedRefs = currentExec?.executedSQL
+      ? parseTableReferences(currentExec.executedSQL, tblMap, dbMap)
+      : null;
+
+    if ((!parsedRefs || parsedRefs.referencedRefs.length === 0) && isTableMode && previewTarget?.tableName) {
+      const tbl = previewTarget.tableName;
+      parsedRefs = {
+        aliasToRef: new Map(),
+        tableToAlias: new Map(),
+        tableToDb: new Map(),
+        referencedRefs: [{ table: tbl }],
+      };
+    }
+
+    const getColsForRef = (ref: TableRef): SQLColumnInfo[] => {
+      const targetDb = ref.db || activeDB;
+      if (!ref.db || ref.db === activeDB) {
+        const direct = columnsByTable[ref.table];
+        if (direct && direct.length > 0) return direct;
+        if (tableSchema && tableSchema.table.toLowerCase() === ref.table.toLowerCase()) {
+          return tableSchema.columns;
+        }
+      }
+      return getCachedTableColumns(ref.table, targetDb) || [];
+    };
+
+    const metas = resolveResultColumnMetas(currentExec?.executedSQL, colsOut, parsedRefs, getColsForRef);
+
+    let tblComment = '';
+    if (parsedRefs && parsedRefs.referencedRefs.length === 1) {
+      const only = parsedRefs.referencedRefs[0];
+      if (!only.db || only.db === activeDB) {
+        const tblMeta = tables.find(
+          (t) => t.name === only.table || t.name.toLowerCase() === only.table.toLowerCase()
+        );
+        tblComment = tblMeta?.comment?.trim() || '';
+      }
+    }
+    return { resultColumnMetas: metas, resultTableComment: tblComment };
+  }, [
+    execResult,
+    currentExec?.executedSQL,
+    databases,
+    tables,
+    activeDB,
+    isTableMode,
+    previewTarget?.tableName,
+    columnsByTable,
+    tableSchema,
+    getCachedTableColumns,
+    crossDbColsRev,
+  ]);
 
   const getOrderedSelectedRows = useCallback((): { row: Record<string, unknown>; originalIdx: number }[] => {
     if (!execResult?.is_query) return [];
@@ -2691,6 +2750,32 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   }, [countInfo, countingTotalTabId, activeViewId, isTableMode, activeTableDB, activeDB, connection.id, pushToast]);
 
   const isReadOnly = Boolean(env?.read_only_default || connection.config.read_only);
+
+  useEffect(() => {
+    if (!dbPickerOpen) return;
+    const onDown = (ev: MouseEvent) => {
+      if (dbPickerRef.current && !dbPickerRef.current.contains(ev.target as Node)) {
+        setDbPickerOpen(false);
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setDbPickerOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [dbPickerOpen]);
+
+  const dbPickerOptions = useMemo(() => {
+    const base =
+      sortedDatabases.length > 0 ? sortedDatabases : activeDB ? [activeDB] : [];
+    const q = dbPickerFilter.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((d) => d.toLowerCase().includes(q));
+  }, [sortedDatabases, activeDB, dbPickerFilter]);
 
   return (
     <div className="relative flex h-full min-h-0 bg-[var(--bg-canvas)]">
@@ -3168,29 +3253,101 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-1.5">
           {/* Primary execution controls */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 focus-within:border-[var(--accent)]">
-              <SqlDatabaseIcon active className="h-3.5 w-3.5 text-[var(--ds-ssh)]" />
-              <select
-                value={activeDB}
-                onChange={(e) => handleSelectDB(e.target.value)}
-                title="切换当前查询数据库"
-                className="min-w-28 max-w-48 h-7 bg-transparent font-mono-code text-xs leading-7 text-[var(--text-primary)] outline-none cursor-pointer"
+            <div ref={dbPickerRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setDbPickerFilter('');
+                  setDbPickerOpen((v) => !v);
+                }}
+                title={activeDB ? `当前数据库：${activeDB}（点击切换）` : '切换当前查询数据库'}
+                className={`inline-flex h-7 w-44 items-center justify-between gap-1.5 rounded-md border bg-[var(--bg-canvas)] px-2 text-xs transition-colors cursor-pointer ${
+                  dbPickerOpen
+                    ? 'border-[var(--accent)]'
+                    : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                }`}
               >
-                {(sortedDatabases.length > 0
-                  ? sortedDatabases
-                  : activeDB
-                    ? [activeDB]
-                    : ['未选择库']
-                ).map((d) => (
-                  <option
-                    key={d}
-                    value={d === '未选择库' ? '' : d}
-                    className="bg-[var(--bg-panel)]"
-                  >
-                    {d}
-                  </option>
-                ))}
-              </select>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <SqlDatabaseIcon active className="h-3.5 w-3.5 shrink-0 text-[var(--ds-ssh)]" />
+                  <span className="truncate font-mono-code text-[var(--text-primary)]">
+                    {activeDB || '未选择库'}
+                  </span>
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform ${
+                    dbPickerOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {dbPickerOpen && (
+                <div className="devdock-pop absolute top-full left-0 z-50 mt-1 flex w-60 flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-1 shadow-[var(--shadow-elevated)]">
+                  {(sortedDatabases.length > 6 || dbPickerFilter) && (
+                    <div className="p-1">
+                      <div className="flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 focus-within:border-[var(--accent)]">
+                        <Search className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                        <input
+                          type="text"
+                          autoFocus
+                          value={dbPickerFilter}
+                          onChange={(e) => setDbPickerFilter(e.target.value)}
+                          placeholder="筛选数据库..."
+                          className="w-full bg-transparent text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+                        />
+                      </div>
+                    </div>
+                  )}
+                  <div className="max-h-64 overflow-y-auto py-0.5">
+                    {dbPickerOptions.length === 0 ? (
+                      <div className="px-2.5 py-3 text-center text-[11px] text-[var(--text-muted)]">
+                        无匹配的数据库
+                      </div>
+                    ) : (
+                      dbPickerOptions.map((d) => {
+                        const isCur = d === activeDB;
+                        const isSys = isSystemDatabase(d);
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => {
+                              setDbPickerOpen(false);
+                              if (d !== activeDB) {
+                                void handleSelectDB(d);
+                              }
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs cursor-pointer transition-colors ${
+                              isCur
+                                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <SqlDatabaseIcon
+                                active={isCur}
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  isCur
+                                    ? 'text-[var(--accent)]'
+                                    : isSys
+                                      ? 'text-[var(--text-muted)]'
+                                      : 'text-[var(--ds-ssh)]'
+                                }`}
+                              />
+                              <span className="truncate font-mono-code">{d}</span>
+                              {isSys && (
+                                <span className="shrink-0 rounded bg-[var(--bg-sidebar)] px-1 py-0.2 font-sans text-[10px] text-[var(--text-muted)]">
+                                  sys
+                                </span>
+                              )}
+                            </span>
+                            {isCur && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="inline-flex h-7 items-center rounded-md border border-[var(--accent)]/40 bg-[var(--accent)] p-0.5 shadow-xs">
@@ -3259,7 +3416,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             </button>
 
             <label
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-muted)]"
+              className="relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-muted)]"
               title="单次查询最多返回行数上限（自动记忆）"
             >
               <span>上限</span>
@@ -3275,7 +3432,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                     // ignore
                   }
                 }}
-                className="h-7 bg-transparent font-mono-code text-xs leading-7 text-[var(--text-primary)] outline-none cursor-pointer"
+                className="w-[74px] appearance-none bg-transparent pr-4 font-mono-code text-xs leading-7 text-[var(--text-primary)] outline-none cursor-pointer"
               >
                 {MAX_ROW_OPTIONS.map((opt) => (
                   <option key={opt} value={opt} className="bg-[var(--bg-panel)]">
@@ -3283,6 +3440,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                   </option>
                 ))}
               </select>
+              <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--text-muted)]" />
             </label>
 
             {isReadOnly && (
@@ -3631,6 +3789,14 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                     共 {execResult.rows.length.toLocaleString()} 行
                   </span>
                 )}
+                {resultTableComment && (
+                  <span
+                    title={`表注释：${resultTableComment}`}
+                    className="hidden md:inline-block max-w-[200px] truncate rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                  >
+                    {resultTableComment}
+                  </span>
+                )}
               </div>
             )}
             {activeTableName && (
@@ -3901,70 +4067,117 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               } border-collapse text-left font-mono-code text-xs`}
             >
               <thead className="sticky top-0 z-10 bg-[var(--bg-sidebar)]">
-                <tr className="border-b border-[var(--border-strong)] text-[var(--text-muted)]">
-                  <th
-                    title="点击复制全部字段名（逗号分隔）"
-                    onClick={() =>
-                      copyText(
-                        execResult.columns.join(', '),
-                        `已复制全部字段名 (${execResult.columns.length}列)`
-                      )
-                    }
-                    className="w-11 border-r border-[var(--border-subtle)] px-2 py-2 text-center font-normal cursor-pointer hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] select-none"
-                  >
-                    #
-                  </th>
-                  {execResult.columns.map((col, idx) => {
-                    const sortDir = resultSort?.col === col ? resultSort.dir : null;
-                    const colMeta = resultColumnMetaMap.get(col);
-                    const colTypeLabel = (
-                      colMeta?.data_type ||
-                      execResult.column_types[idx] ||
-                      ''
-                    ).toUpperCase();
-                    return (
-                      <th
-                        key={col + idx}
-                        title={`点击字段名复制 · 点击空白处按 ${col} 排序`}
-                        onClick={() => toggleColumnSort(col)}
-                        className="group min-w-[104px] border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-left align-top font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none"
+                {(() => {
+                  const hasAnyColComment = resultColumnMetas.some((meta) =>
+                    Boolean(meta?.comment?.trim())
+                  );
+                  return (
+                    <>
+                      <tr
+                        className={`text-[var(--text-muted)] ${
+                          hasAnyColComment
+                            ? 'border-b border-[var(--border-subtle)]'
+                            : 'border-b border-[var(--border-strong)]'
+                        }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1 min-w-0">
-                            {colMeta?.primary_key && (
-                              <span title="主键列" className="inline-flex shrink-0">
-                                <KeyRound className="h-3 w-3 text-[var(--warning)]" />
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              title={`点击复制字段名：${col}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                copyText(col, `已复制字段名：${col}`);
-                              }}
-                              className="font-semibold leading-tight text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                        <th
+                          rowSpan={hasAnyColComment ? 2 : 1}
+                          title="点击复制全部字段名（逗号分隔）"
+                          onClick={() =>
+                            copyText(
+                              execResult.columns.join(', '),
+                              `已复制全部字段名 (${execResult.columns.length}列)`
+                            )
+                          }
+                          className={`w-11 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2 py-1.5 text-center align-middle font-normal cursor-pointer hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] select-none ${
+                            hasAnyColComment ? 'border-b border-[var(--border-strong)]' : ''
+                          }`}
+                        >
+                          #
+                        </th>
+                        {execResult.columns.map((col, idx) => {
+                          const sortDir = resultSort?.col === col ? resultSort.dir : null;
+                          const colMeta = resultColumnMetas[idx];
+                          const colTypeLabel = (
+                            colMeta?.data_type ||
+                            execResult.column_types[idx] ||
+                            ''
+                          ).toUpperCase();
+                          const colComment = colMeta?.comment?.trim() || '';
+                          return (
+                            <th
+                              key={`h-${col}-${idx}`}
+                              title={
+                                colComment
+                                  ? `${col} (${colTypeLabel || '字段'})：${colComment}\n点击字段名复制 · 点击空白处排序`
+                                  : `点击字段名复制 · 点击空白处按 ${col} 排序`
+                              }
+                              onClick={() => toggleColumnSort(col)}
+                              className="group min-w-[84px] max-w-[200px] border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2.5 py-1 text-left align-middle font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none"
                             >
-                              {col}
-                            </button>
-                          </span>
-                          {sortDir === 'asc' ? (
-                            <ArrowUp className="h-3 w-3 text-[var(--accent)] shrink-0" />
-                          ) : sortDir === 'desc' ? (
-                            <ArrowDown className="h-3 w-3 text-[var(--accent)] shrink-0" />
-                          ) : (
-                            <ArrowUpDown className="h-2.5 w-2.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-60 shrink-0" />
-                          )}
-                        </div>
-                        {colTypeLabel && (
-                          <div className="mt-0.5 font-normal text-[11px] leading-tight text-[var(--text-muted)]">
-                            {colTypeLabel}
-                          </div>
-                        )}
-                      </th>
-                    );
-                  })}
-                </tr>
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="inline-flex items-center gap-1 min-w-0">
+                                  {colMeta?.primary_key && (
+                                    <span title="主键列" className="inline-flex shrink-0">
+                                      <KeyRound className="h-3 w-3 text-[var(--warning)]" />
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    title={`点击复制字段名：${col}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      copyText(col, `已复制字段名：${col}`);
+                                    }}
+                                    className="font-semibold leading-tight text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                                  >
+                                    {col}
+                                  </button>
+                                </span>
+                                {sortDir === 'asc' ? (
+                                  <ArrowUp className="h-3 w-3 text-[var(--accent)] shrink-0" />
+                                ) : sortDir === 'desc' ? (
+                                  <ArrowDown className="h-3 w-3 text-[var(--accent)] shrink-0" />
+                                ) : (
+                                  <ArrowUpDown className="h-2.5 w-2.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-60 shrink-0" />
+                                )}
+                              </div>
+                              {colTypeLabel && (
+                                <div
+                                  className={`mt-0.5 font-mono-code text-[10.5px] font-normal leading-none ${getSQLTypeTextClass(
+                                    colTypeLabel
+                                  )}`}
+                                >
+                                  {colTypeLabel}
+                                </div>
+                              )}
+                            </th>
+                          );
+                        })}
+                      </tr>
+                      {hasAnyColComment && (
+                        <tr className="border-b border-[var(--border-strong)] bg-[var(--bg-canvas)]">
+                          {execResult.columns.map((col, idx) => {
+                            const colMeta = resultColumnMetas[idx];
+                            const colComment = colMeta?.comment?.trim() || '';
+                            return (
+                              <th
+                                key={`c-${col}-${idx}`}
+                                title={colComment || undefined}
+                                onClick={() => toggleColumnSort(col)}
+                                className="border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-left font-sans text-[11px] font-normal leading-snug text-[var(--text-muted)] cursor-pointer hover:bg-[var(--bg-hover)]/60 select-none"
+                              >
+                                <div className="max-w-[150px] truncate">
+                                  {colComment || '\u00A0'}
+                                </div>
+                              </th>
+                            );
+                          })}
+                        </tr>
+                      )}
+                    </>
+                  );
+                })()}
               </thead>
               <tbody>
                 {processedRows.length === 0 ? (
@@ -4010,11 +4223,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                         >
                           {displayIdx + 1}
                         </td>
-                        {execResult.columns.map((col, colIdx) => {
+                        {execResult.columns.map((col) => {
                           const val = row[col];
                           const isNull = val === null || val === undefined;
                           const display = isNull ? 'NULL' : String(val);
-                          const isNum = !isNull && isNumericColumnType(execResult.column_types[colIdx]);
                           const isSel =
                             selectedCell?.rowIdx === originalIdx && selectedCell?.col === col;
                           return (
@@ -4037,9 +4249,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                   display.length > 24 ? `${display.slice(0, 24)}…` : display;
                                 copyText(display, `已复制单元格值：${preview}`);
                               }}
-                              className={`max-w-xs truncate border-r border-[var(--border-subtle)] px-2.5 py-1.5 cursor-pointer tabular-nums select-none ${
-                                isNum ? 'text-right' : 'text-left'
-                              } ${
+                              className={`max-w-[200px] truncate border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-left cursor-pointer tabular-nums select-none ${
                                 isNull
                                   ? isSel
                                     ? 'italic bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
