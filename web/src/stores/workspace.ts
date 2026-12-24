@@ -82,7 +82,7 @@ function loadSavedSettings(): AppSettings {
       themePreset: resolvedPreset,
       accentPreset: resolvedAccent,
       uiFontSize:
-        typeof parsed.uiFontSize === 'number' && parsed.uiFontSize >= 12 && parsed.uiFontSize <= 16
+        typeof parsed.uiFontSize === 'number' && parsed.uiFontSize >= 11 && parsed.uiFontSize <= 20
           ? parsed.uiFontSize
           : DEFAULT_SETTINGS.uiFontSize,
       editorFontSize:

@@ -28,8 +28,53 @@ interface SettingsModalProps {
 
 type SettingsTab = 'appearance' | 'sql' | 'ai' | 'about';
 
-const UI_FONT_SIZES = [12, 13, 14, 15, 16];
 const SQL_LIMIT_OPTIONS = [100, 500, 1000, 2000, 5000, 10000];
+
+interface FontSizeSliderProps {
+  label: string;
+  description: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (next: number) => void;
+}
+
+const FontSizeSlider: React.FC<FontSizeSliderProps> = ({
+  label,
+  description,
+  value,
+  min,
+  max,
+  onChange,
+}) => (
+  <div>
+    <div className="mb-1 flex items-center justify-between">
+      <span className="text-xs font-medium text-[var(--text-primary)]">{label}</span>
+      <span className="font-mono-code text-[11px] font-medium text-[var(--accent)] tabular-nums">
+        {value}px
+      </span>
+    </div>
+    <div className="mb-2 text-[11px] text-[var(--text-muted)]">{description}</div>
+    <div className="flex items-center gap-3">
+      <span className="w-5 text-right font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
+        {min}
+      </span>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={1}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        aria-label={label}
+        className="flex-1 accent-[var(--accent)] cursor-pointer"
+      />
+      <span className="w-5 font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
+        {max}
+      </span>
+    </div>
+  </div>
+);
 const FONT_PRESETS = [
   {
     label: 'JetBrains Mono',
@@ -355,61 +400,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                 </div>
 
                 {/* UI Font Size */}
-                <div>
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="text-xs font-medium text-[var(--text-primary)]">界面字体大小</span>
-                    <span className="font-mono-code text-[11px] text-[var(--accent)]">
-                      {settings.uiFontSize}px
-                    </span>
-                  </div>
-                  <div className="mb-2.5 text-[11px] text-[var(--text-muted)]">
-                    调节基础界面字号（默认 {DEFAULT_SETTINGS.uiFontSize}px）。
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {UI_FONT_SIZES.map((sz) => (
-                      <button
-                        key={sz}
-                        type="button"
-                        onClick={() => updateSettings({ uiFontSize: sz })}
-                        className={`flex-1 rounded-md border py-1.5 font-mono-code text-xs transition-colors cursor-pointer ${
-                          settings.uiFontSize === sz
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                        }`}
-                      >
-                        {sz}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <FontSizeSlider
+                  label="界面字体大小"
+                  description={`调节基础界面字号（11px ~ 20px，默认 ${DEFAULT_SETTINGS.uiFontSize}px）。`}
+                  value={settings.uiFontSize}
+                  min={11}
+                  max={20}
+                  onChange={(uiFontSize) => updateSettings({ uiFontSize })}
+                />
 
                 {/* Editor Font Size */}
-                <div>
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="text-xs font-medium text-[var(--text-primary)]">
-                      代码编辑器字体大小
-                    </span>
-                    <span className="font-mono-code text-[11px] text-[var(--accent)]">
-                      {settings.editorFontSize}px
-                    </span>
-                  </div>
-                  <div className="mb-2 text-[11px] text-[var(--text-muted)]">
-                    独立作用于 SQL 编辑器（11px ~ 22px）。
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono-code text-[11px] text-[var(--text-muted)]">11</span>
-                    <input
-                      type="range"
-                      min={11}
-                      max={22}
-                      step={1}
-                      value={settings.editorFontSize}
-                      onChange={(e) => updateSettings({ editorFontSize: Number(e.target.value) })}
-                      className="flex-1 accent-[var(--accent)] cursor-pointer"
-                    />
-                    <span className="font-mono-code text-[11px] text-[var(--text-muted)]">22</span>
-                  </div>
-                </div>
+                <FontSizeSlider
+                  label="代码编辑器字体大小"
+                  description={`独立作用于 SQL 编辑器（11px ~ 22px，默认 ${DEFAULT_SETTINGS.editorFontSize}px）。`}
+                  value={settings.editorFontSize}
+                  min={11}
+                  max={22}
+                  onChange={(editorFontSize) => updateSettings({ editorFontSize })}
+                />
 
                 {/* Editor Font Family */}
                 <div>
