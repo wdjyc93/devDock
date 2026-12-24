@@ -914,16 +914,37 @@ export const TextEditorWorkspace: React.FC = () => {
     [activeDoc.id]
   );
 
+  const buildEditorContextText = useCallback(
+    (doc: EditorDocument, content: string, heading: string, maxChars: number) => {
+      const lineCount = content ? content.split('\n').length : 0;
+      const body = content.length > maxChars ? content.slice(0, maxChars) : content;
+      let relLine = '';
+      if (doc.filePath && workspaceRoot) {
+        const normRoot = workspaceRoot.replace(/[\\/]+$/, '');
+        const normPath = doc.filePath;
+        if (normPath.startsWith(normRoot + '/') || normPath.startsWith(normRoot + '\\')) {
+          relLine = `工作区相对路径: ${normPath.slice(normRoot.length + 1).replace(/\\/g, '/')}\n`;
+        }
+      }
+      return `${doc.filePath ? `本地文件路径: ${doc.filePath}\n` : ''}${relLine}文档标题: ${doc.title}\n语言格式: ${doc.language}\n文档规模: ${lineCount} 行 · ${content.length} 字符\n${heading}:\n${body}`;
+    },
+    [workspaceRoot]
+  );
+
   const editorAIContext = useMemo(
     () => ({
       source: 'editor' as const,
       bucketKey: `editor:${activeDoc.id}`,
       label: `编辑器 · ${activeDoc.title} (${activeDoc.language})`,
-      text: `${activeDoc.filePath ? `本地文件路径: ${activeDoc.filePath}\n` : ''}文档标题: ${activeDoc.title}\n语言格式: ${activeDoc.language}\n内容:\n${activeDoc.content.slice(0, 12000)}`,
+      text: buildEditorContextText(activeDoc, activeDoc.content, '内容', 12000),
+      resolveFullText: () => {
+        const live = docsRef.current.find((d) => d.id === activeDoc.id) ?? activeDoc;
+        return buildEditorContextText(live, live.content, '内容', 4 * 1024 * 1024);
+      },
       applyLabel: '插入文档',
       workspaceRoot: workspaceRoot || undefined,
     }),
-    [activeDoc.id, activeDoc.filePath, activeDoc.title, activeDoc.language, activeDoc.content, workspaceRoot]
+    [activeDoc, workspaceRoot, buildEditorContextText]
   );
 
   const applyTextFromAI = useCallback(
@@ -993,7 +1014,12 @@ export const TextEditorWorkspace: React.FC = () => {
         source: 'editor',
         bucketKey: `editor:${activeDoc.id}`,
         label: `编辑器 · ${activeDoc.title}${selectedText ? ' (选中片段)' : ''}`,
-        text: `${activeDoc.filePath ? `本地文件路径: ${activeDoc.filePath}\n` : ''}文档标题: ${activeDoc.title}\n语言: ${activeDoc.language}\n待分析文本:\n${targetText.slice(0, 12000)}`,
+        text: buildEditorContextText(
+          activeDoc,
+          targetText,
+          '待分析文本',
+          4 * 1024 * 1024
+        ),
         applyLabel: '插入文档',
         workspaceRoot: workspaceRoot || undefined,
       },

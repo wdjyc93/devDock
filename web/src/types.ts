@@ -471,6 +471,7 @@ export interface AIContextPayload {
   source: 'sql' | 'es' | 'redis' | 'ssh' | 'editor' | 'general';
   label: string;
   text: string;
+  resolveFullText?: () => string;
   applyLabel?: string;
   connectionId?: string;
   activeTarget?: string;

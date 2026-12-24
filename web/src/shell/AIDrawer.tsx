@@ -954,7 +954,9 @@ export const AIDrawer: React.FC = () => {
       overrideContextText !== undefined
         ? overrideContextText
         : includeContext && requestContext
-          ? requestContext.text
+          ? requestContext.resolveFullText
+            ? requestContext.resolveFullText()
+            : requestContext.text
           : '';
 
     const activeScope: 'current' | 'connection' | 'none' = !includeContext

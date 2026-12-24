@@ -682,7 +682,7 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 
 		roundLimit := aiTotalRoundBytes
 		if req.CanReadWorkspaceFS {
-			roundLimit = 36 * 1024
+			roundLimit = 96 * 1024
 		}
 		req.QueryRoundResults = truncateUTF8BytesLocal(roundResults.String(), roundLimit)
 		if hasVisibleText {

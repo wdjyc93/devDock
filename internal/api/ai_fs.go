@@ -19,11 +19,11 @@ import (
 const (
 	aiFSOverviewMaxItems = 120
 	aiFSListMaxItems     = 150
-	aiFSReadMaxBytes     = 8000
-	aiFSDefaultLines     = 250
+	aiFSReadMaxBytes     = 24 * 1024
+	aiFSDefaultLines     = 500
 	aiFSSearchMaxFiles   = 400
 	aiFSSearchMaxMatches = 40
-	aiFSSearchMaxBytes   = 6000
+	aiFSSearchMaxBytes   = 12 * 1024
 )
 
 var aiFSSkipDirs = map[string]bool{

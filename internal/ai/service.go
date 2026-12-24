@@ -732,12 +732,18 @@ func BuildPrompt(req StreamRequest) string {
 
 	if ctxText := strings.TrimSpace(req.Context); ctxText != "" {
 		b.WriteString("\n--- 当前工作区脱敏上下文 ---\n")
-		b.WriteString(truncateUTF8Bytes(ctxText, maxInlineContextBytes))
 		if req.ContextFilePath != "" && len(ctxText) > maxInlineContextBytes {
+			head := truncateUTF8Bytes(ctxText, 18*1024)
+			tail := truncateUTF8Tail(ctxText, 4*1024)
+			lineCount := strings.Count(ctxText, "\n") + 1
+			b.WriteString(head)
 			b.WriteString(fmt.Sprintf(
-				"\n...(上下文超过 24KB，完整未截断内容共 %d 字节已保存至沙箱文件 `%s`，如需查看其余部分可使用只读文件查看工具读取)",
-				len(ctxText), req.ContextFilePath,
+				"\n\n...(中间部分已折叠：上下文共 %d 字节 / %d 行，完整未截断原文已保存至当前沙箱工作目录文件 `%s`，请优先使用只读文件查看/搜索工具读取完整内容后再给出全局结论)...\n\n",
+				len(ctxText), lineCount, req.ContextFilePath,
 			))
+			b.WriteString(tail)
+		} else {
+			b.WriteString(truncateUTF8Bytes(ctxText, maxInlineContextBytes))
 		}
 		b.WriteString("\n--- 上下文结束 ---\n")
 	}
@@ -783,6 +789,7 @@ func BuildFollowUpPromptForRequest(req StreamRequest, roundResults string) strin
 
 func appendWorkspaceFSQueryInstructions(b *strings.Builder) {
 	b.WriteString("   - 【只读工作区文件访问】：用户当前已在编辑器中打开本地文件夹，你可以按需【只读】列举目录、搜索关键词或读取该文件夹内的本地文本文件（仅限当前打开的文件夹内部，无法越权读取外部目录）。\n")
+	b.WriteString("   - 若目标文件较长（超过几百行），请优先使用 `fs_action:\"search\"` 搜索标题/关键词定位行号，再对关键区间调用 `read`，避免逐段顺序翻阅全文件。\n")
 	b.WriteString("   - 需要读取工作区文件时，请在回复中输出 ```devdock_query 代码块（支持单轮并发输出 1~5 条，发出后等待回传结果，绝对不要声称自己无法读取当前工作区文件夹中的文件）：\n")
 	b.WriteString("     ```devdock_query\n")
 	b.WriteString("     {\"fs_action\":\"list\",\"path\":\"可选相对子目录，留空表示根目录\"}\n")
