@@ -51,7 +51,6 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
     openTab,
     setActiveTab,
     tabs,
-    pushToast,
     openSettingsModal,
   } = useWorkspaceStore();
 
@@ -90,14 +89,7 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
           kind: mqKind,
           connectionId: mqConn.id,
         });
-        return;
       }
-      pushToast({
-        kind: 'info',
-        title: '当前环境暂无 Kafka / RabbitMQ 连接',
-        detail: '可在连接中心新建或切换顶栏环境',
-      });
-      openTab({ id: 'tab-hub', title: '连接中心', kind: 'hub' });
       return;
     }
     const targetType =
@@ -116,22 +108,7 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
         kind: item.id,
         connectionId: firstConn.id,
       });
-      return;
     }
-    const typeLabel =
-      item.id === 'sql'
-        ? 'MySQL'
-        : item.id === 'redis'
-          ? 'Redis'
-          : item.id === 'es'
-            ? 'Elasticsearch / OpenSearch'
-            : 'SSH 服务器';
-    pushToast({
-      kind: 'info',
-      title: `当前环境暂无 ${typeLabel} 连接`,
-      detail: '可在连接中心新建或切换顶栏环境',
-    });
-    openTab({ id: 'tab-hub', title: '连接中心', kind: 'hub' });
   };
 
   const renderBtn = (item: NavItem) => {

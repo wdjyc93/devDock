@@ -8,6 +8,7 @@ import {
   Inbox,
   LayoutGrid,
   MessageSquare,
+  Plus,
   SearchCode,
   Shield,
   Terminal,
@@ -28,6 +29,7 @@ import { StatusBar } from '@/shell/StatusBar';
 import { ToastHost } from '@/shell/ToastHost';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { JumpServerMFADialog } from '@/components/JumpServerMFADialog';
+import { MonacoContextMenuHost } from '@/components/MonacoContextMenuHost';
 import { SettingsModal } from '@/components/SettingsModal';
 import { ConnectionHub } from '@/modules/connections/ConnectionHub';
 import { ConnectionModal } from '@/modules/connections/ConnectionModal';
@@ -118,6 +120,7 @@ export const App: React.FC = () => {
   const {
     activeProjectId,
     activeEnvId,
+    activeSection,
     sidebarOpen,
     tabs,
     activeTabId,
@@ -130,6 +133,7 @@ export const App: React.FC = () => {
     closeAllTabs,
     pushToast,
     openTab,
+    openNewConnectionModal,
     enqueueEditorFiles,
   } = useWorkspaceStore();
 
@@ -407,9 +411,16 @@ export const App: React.FC = () => {
   }
 
   const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0];
+  const isEmptySectionView =
+    (activeSection === 'sql' && activeTab.kind !== 'sql') ||
+    (activeSection === 'redis' && activeTab.kind !== 'redis') ||
+    (activeSection === 'es' && activeTab.kind !== 'es') ||
+    (activeSection === 'mq' && activeTab.kind !== 'kafka' && activeTab.kind !== 'rabbitmq') ||
+    (activeSection === 'ssh' && activeTab.kind !== 'ssh');
   const showResourceSidebar =
     sidebarOpen &&
-    (activeTab.kind === 'hub' ||
+    (isEmptySectionView ||
+      activeTab.kind === 'hub' ||
       activeTab.kind === 'sql' ||
       activeTab.kind === 'redis' ||
       activeTab.kind === 'es' ||
@@ -418,7 +429,16 @@ export const App: React.FC = () => {
       activeTab.kind === 'ssh');
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div
+      onContextMenu={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+        const sel = window.getSelection()?.toString();
+        if (sel && sel.trim().length > 0) return;
+        e.preventDefault();
+      }}
+      className="flex h-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+    >
       <EnvTopBar
         projects={data.projects}
         environments={data.environments}
@@ -449,7 +469,7 @@ export const App: React.FC = () => {
           >
             <div className="flex flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
               {tabs.map((tab) => {
-                const isMain = tab.id === activeTab.id;
+                const isMain = !isEmptySectionView && tab.id === activeTab.id;
                 const canCloseThisTab = tabs.length > 1 || tab.id !== 'tab-hub';
                 const tabConn = tab.connectionId
                   ? data.connections.find((c) => c.id === tab.connectionId)
@@ -527,7 +547,7 @@ export const App: React.FC = () => {
           {/* Panes — keep opened tabs mounted so switching preserves SQL drafts, results, and scroll state */}
           <div className="flex flex-1 min-h-0 overflow-hidden">
             {tabs.map((tab) => {
-              const isMain = tab.id === activeTab.id;
+              const isMain = !isEmptySectionView && tab.id === activeTab.id;
               return (
                 <div key={tab.id} className={isMain ? 'flex-1 min-w-0 h-full overflow-hidden' : 'hidden'}>
                   <WorkspaceErrorBoundary tabTitle={tab.title}>
@@ -544,6 +564,50 @@ export const App: React.FC = () => {
                 </div>
               );
             })}
+
+            {isEmptySectionView && (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] p-6 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-muted)] shadow-xs">
+                  {activeSection === 'sql' ? (
+                    <Database className="h-5 w-5 text-[var(--ds-mysql)]" />
+                  ) : activeSection === 'redis' ? (
+                    <Zap className="h-5 w-5 text-[var(--ds-redis)]" />
+                  ) : activeSection === 'es' ? (
+                    <SearchCode className="h-5 w-5 text-[var(--ds-es)]" />
+                  ) : activeSection === 'mq' ? (
+                    <MessageSquare className="h-5 w-5 text-[var(--ds-kafka)]" />
+                  ) : (
+                    <Terminal className="h-5 w-5 text-[var(--ds-ssh)]" />
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <div className="text-sm font-medium text-[var(--text-primary)]">
+                    当前环境暂无{' '}
+                    {activeSection === 'sql'
+                      ? 'MySQL 数据库'
+                      : activeSection === 'redis'
+                        ? 'Redis 缓存'
+                        : activeSection === 'es'
+                          ? 'ES / OpenSearch'
+                          : activeSection === 'mq'
+                            ? 'Kafka / RabbitMQ'
+                            : 'SSH 服务器'}{' '}
+                    连接
+                  </div>
+                  <div className="text-xs text-[var(--text-muted)]">
+                    可在当前「{activeEnv?.name || '当前环境'}」新建连接，或从顶部切换其他环境
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openNewConnectionModal(null)}
+                  className="mt-1 inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] transition-colors cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  新建连接
+                </button>
+              </div>
+            )}
           </div>
         </main>
 
@@ -585,6 +649,7 @@ export const App: React.FC = () => {
 
       <ToastHost />
       <ConfirmDialog />
+      <MonacoContextMenuHost />
       <JumpServerMFADialog onRefreshed={() => void refetch()} />
       <SettingsModal dataDir={data.data_dir} version={data.version} />
 

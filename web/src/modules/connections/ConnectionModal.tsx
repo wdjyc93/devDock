@@ -31,6 +31,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     editingConnectionId,
     cloningConnectionId,
     activeEnvId,
+    activeSection,
     closeNewConnectionModal,
     pushToast,
   } = useWorkspaceStore();
@@ -109,12 +110,22 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       setReadOnly(Boolean(existing.config.read_only));
       setNotes(existing.config.notes || '');
     } else {
-      setType('mysql');
+      const defaultType: ConnectionType =
+        activeSection === 'redis'
+          ? 'redis'
+          : activeSection === 'es'
+            ? 'es'
+            : activeSection === 'mq'
+              ? 'kafka'
+              : activeSection === 'ssh'
+                ? 'ssh'
+                : 'mysql';
+      setType(defaultType);
       setEnvId(activeEnvId || environments[0]?.id || '');
       setName('');
       setHost('127.0.0.1');
-      setPort('3306');
-      setUsername('root');
+      setPort(String(DEFAULT_PORTS[defaultType] || 3306));
+      setUsername(defaultType === 'mysql' || defaultType === 'ssh' ? 'root' : '');
       setPassword('');
       setAuthType('password');
       setPrivateKey('');

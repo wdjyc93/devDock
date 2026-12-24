@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
-import { DEVDOCK_MONACO_BASE_OPTIONS, getDevDockMonacoTheme } from '@/lib/monaco';
+import {
+  DEVDOCK_MONACO_BASE_OPTIONS,
+  getDevDockMonacoTheme,
+  registerMonacoContextMenu,
+  type MonacoExtraMenuItem,
+} from '@/lib/monaco';
 import { formatShortcut, IS_MAC } from '@/lib/platform';
 import {
   AlertTriangle,
@@ -1709,6 +1714,48 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     runSQL('EXPLAIN ' + q);
   };
 
+  const sqlMenuActionsRef = useRef<() => MonacoExtraMenuItem[]>(() => []);
+  sqlMenuActionsRef.current = () => {
+    const activeQ = getActiveQuery().trim();
+    return [
+      {
+        id: 'sql-run',
+        label: hasSelection ? '运行选中 SQL' : '运行 SQL',
+        shortcut: formatShortcut('Enter'),
+        icon: 'play',
+        disabled: running || !activeQ,
+        run: () => runActiveQueryRef.current(),
+      },
+      {
+        id: 'sql-explain',
+        label: 'EXPLAIN 执行计划',
+        icon: 'explain',
+        disabled: running || !activeQ,
+        run: () => handleExplain(),
+      },
+      {
+        id: 'sql-format',
+        label: '美化 SQL',
+        icon: 'format',
+        disabled: !sqlText.trim(),
+        run: () => handleBeautifySQL(),
+      },
+      {
+        id: 'sql-ai-explain',
+        label: 'AI 解释 / 优化 SQL',
+        icon: 'ai',
+        disabled: !activeQ,
+        run: () =>
+          openAIDrawer({
+            task: 'sql_explain',
+            context: sqlAIContext,
+            prompt: `请解释以下 SQL 的逻辑，并结合表结构检查是否存在性能瓶颈或优化空间：\n\n\`\`\`sql\n${activeQ}\n\`\`\``,
+            autoSend: true,
+          }),
+      },
+    ];
+  };
+
   const copyText = (text: string, title: string) => {
     navigator.clipboard
       .writeText(text)
@@ -2788,6 +2835,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI, () => {
                 useWorkspaceStore.getState().toggleAIDrawer();
               });
+              registerMonacoContextMenu(editor, () => sqlMenuActionsRef.current());
             }}
             options={{
               ...DEVDOCK_MONACO_BASE_OPTIONS,
