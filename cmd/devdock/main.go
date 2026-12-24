@@ -17,6 +17,8 @@ import (
 	"devdock/internal/api"
 	"devdock/internal/config"
 	esdriver "devdock/internal/drivers/es"
+	kafkadriver "devdock/internal/drivers/kafka"
+	rabbitmqdriver "devdock/internal/drivers/rabbitmq"
 	redisdriver "devdock/internal/drivers/redis"
 	sshdriver "devdock/internal/drivers/ssh"
 	sqldriver "devdock/internal/drivers/sql"
@@ -78,6 +80,12 @@ func main() {
 	esMgr := esdriver.NewManager(tunnelPool)
 	defer esMgr.CloseAll()
 
+	kafkaMgr := kafkadriver.NewManager(tunnelPool)
+	defer kafkaMgr.CloseAll()
+
+	rabbitMgr := rabbitmqdriver.NewManager(tunnelPool)
+	defer rabbitMgr.CloseAll()
+
 	aiSvc := ai.NewService(cfg.DataDir)
 	defer aiSvc.Close()
 
@@ -88,7 +96,7 @@ func main() {
 		}
 	}
 
-	srv := api.NewServer(cfg, store, tunnelPool, sqlMgr, redisMgr, sshMgr, esMgr, aiSvc, uiFS)
+	srv := api.NewServer(cfg, store, tunnelPool, sqlMgr, redisMgr, sshMgr, esMgr, kafkaMgr, rabbitMgr, aiSvc, uiFS)
 	ln, actualAddr, err := listenLocal(cfg.Host, cfg.Port, portExplicit)
 	if err != nil {
 		showFatalStartupError("绑定本地端口失败: %v", err)

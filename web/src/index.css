@@ -43,6 +43,19 @@
   --ds-ssh-soft: rgba(22, 163, 74, 0.1);
   --ds-http: #6d28d9;
   --ds-http-soft: rgba(124, 58, 237, 0.09);
+  --ds-kafka: #b45309;
+  --ds-kafka-soft: rgba(217, 119, 6, 0.1);
+  --ds-rabbitmq: #ea580c;
+  --ds-rabbitmq-soft: rgba(234, 88, 12, 0.1);
+
+  /* Plan B: High-contrast dark chrome dock around bright workspace */
+  --chrome-bg: #0f172a;
+  --chrome-border: rgba(255, 255, 255, 0.1);
+  --chrome-text: #f8fafc;
+  --chrome-text-muted: #94a3b8;
+  --chrome-hover: rgba(255, 255, 255, 0.1);
+  --chrome-pill-bg: rgba(255, 255, 255, 0.08);
+  --chrome-pill-border: rgba(255, 255, 255, 0.14);
 
   --shadow-elevated: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
   --radius-control: 7px;
@@ -113,6 +126,18 @@
   --ds-ssh-soft: rgba(72, 201, 143, 0.13);
   --ds-http: #a17ef0;
   --ds-http-soft: rgba(161, 126, 240, 0.14);
+  --ds-kafka: #f5b449;
+  --ds-kafka-soft: rgba(245, 180, 73, 0.14);
+  --ds-rabbitmq: #fb923c;
+  --ds-rabbitmq-soft: rgba(251, 146, 60, 0.14);
+
+  --chrome-bg: #080b10;
+  --chrome-border: rgba(255, 255, 255, 0.08);
+  --chrome-text: #f1f5f9;
+  --chrome-text-muted: #8490a3;
+  --chrome-hover: rgba(255, 255, 255, 0.09);
+  --chrome-pill-bg: rgba(255, 255, 255, 0.06);
+  --chrome-pill-border: rgba(255, 255, 255, 0.12);
 
   --shadow-elevated: 0 18px 42px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.28);
 }
@@ -151,6 +176,18 @@
   --ds-ssh-soft: rgba(93, 201, 147, 0.15);
   --ds-http: #ab8ee6;
   --ds-http-soft: rgba(171, 142, 230, 0.16);
+  --ds-kafka: #eab354;
+  --ds-kafka-soft: rgba(234, 179, 84, 0.16);
+  --ds-rabbitmq: #f08f54;
+  --ds-rabbitmq-soft: rgba(240, 143, 84, 0.16);
+
+  --chrome-bg: #14171c;
+  --chrome-border: rgba(255, 255, 255, 0.09);
+  --chrome-text: #eceff4;
+  --chrome-text-muted: #8c95a4;
+  --chrome-hover: rgba(255, 255, 255, 0.08);
+  --chrome-pill-bg: rgba(255, 255, 255, 0.07);
+  --chrome-pill-border: rgba(255, 255, 255, 0.13);
 
   --shadow-elevated: 0 16px 38px rgba(0, 0, 0, 0.4), 0 2px 6px rgba(0, 0, 0, 0.22);
 }
@@ -189,6 +226,18 @@
   --ds-ssh-soft: rgba(76, 208, 149, 0.14);
   --ds-http: #a78bfa;
   --ds-http-soft: rgba(167, 139, 250, 0.14);
+  --ds-kafka: #fbbf24;
+  --ds-kafka-soft: rgba(251, 191, 36, 0.14);
+  --ds-rabbitmq: #fb923c;
+  --ds-rabbitmq-soft: rgba(251, 146, 60, 0.14);
+
+  --chrome-bg: #050a14;
+  --chrome-border: rgba(148, 184, 235, 0.12);
+  --chrome-text: #eaf1fb;
+  --chrome-text-muted: #768ead;
+  --chrome-hover: rgba(255, 255, 255, 0.09);
+  --chrome-pill-bg: rgba(255, 255, 255, 0.07);
+  --chrome-pill-border: rgba(148, 184, 235, 0.16);
 
   --shadow-elevated: 0 18px 42px rgba(2, 8, 20, 0.56), 0 2px 8px rgba(2, 8, 20, 0.3);
 }

@@ -123,7 +123,7 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
       <header
         onMouseDown={handleHeaderMouseDown}
         onDoubleClick={handleHeaderDoubleClick}
-        className={`relative flex h-11 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-shell)] ${
+        className={`relative flex h-11 items-center justify-between gap-3 border-b border-[var(--chrome-border)] bg-[var(--chrome-bg)] text-[var(--chrome-text)] ${
           isMacNative ? 'macos-titlebar-inset pr-3' : 'px-3'
         }`}
       >
@@ -134,21 +134,21 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
             onClick={toggleSidebar}
             title="折叠/展开资源侧边栏"
             aria-label="折叠或展开资源侧边栏"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--chrome-text-muted)] hover:bg-[var(--chrome-hover)] hover:text-[var(--chrome-text)] transition-colors cursor-pointer"
           >
             <PanelLeft className="h-4 w-4" strokeWidth={1.75} />
           </button>
 
           <div className="flex items-center gap-2 pr-0.5 shrink-0">
-            <div className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--accent)] text-white">
+            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[var(--accent)] text-white shadow-sm">
               <Layers className="h-3.5 w-3.5" strokeWidth={2.1} />
             </div>
-            <span className="text-[13px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+            <span className="text-[13px] font-bold tracking-[-0.025em] text-[var(--chrome-text)]">
               DevDock
             </span>
           </div>
 
-          <div className="hidden sm:block h-4 w-px bg-[var(--border-strong)] mx-0.5 shrink-0" />
+          <div className="hidden sm:block h-4 w-px bg-[var(--chrome-border)] mx-0.5 shrink-0" />
 
           {/* Custom Environment Dropdown (replaces native OS <select>) */}
           <div className="relative" ref={envMenuRef} data-no-drag>
@@ -158,14 +158,17 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
               aria-expanded={envMenuOpen}
               aria-label="切换工作环境"
               onClick={() => setEnvMenuOpen((v) => !v)}
-              className="flex h-7 items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+              className="flex h-7 items-center gap-2 rounded-lg border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] px-2.5 text-xs font-medium text-[var(--chrome-text)] hover:bg-[var(--chrome-hover)] transition-colors cursor-pointer"
             >
               <span
                 className="h-2 w-2 rounded-full shrink-0"
-                style={{ backgroundColor: activeEnv?.color || 'var(--text-muted)' }}
+                style={{
+                  backgroundColor: activeEnv?.color || 'var(--chrome-text-muted)',
+                  boxShadow: `0 0 0 2.5px ${activeEnv?.color ? `${activeEnv.color}38` : 'rgba(148,163,184,0.25)'}`,
+                }}
               />
               <span className="max-w-[140px] truncate">{activeEnv?.name || '选择环境'}</span>
-              <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
+              <ChevronDown className="h-3.5 w-3.5 text-[var(--chrome-text-muted)] shrink-0" strokeWidth={1.75} />
             </button>
 
             {envMenuOpen && (
@@ -254,10 +257,10 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
               }
               className={`flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 ${
                 activeEnv.read_only_default
-                  ? 'border-[var(--danger)]/30 bg-[var(--danger-soft)] text-[var(--danger)] hover:bg-[var(--danger)]/20'
+                  ? 'border-red-400/35 bg-red-500/20 text-red-200 hover:bg-red-500/30'
                   : isProd
-                    ? 'border-[var(--warning)]/35 bg-[var(--warning-soft)] text-[var(--warning)] hover:bg-[var(--warning)]/20'
-                    : 'border-[var(--border-subtle)] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                    ? 'border-amber-400/40 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                    : 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
               }`}
             >
               {activeEnv.read_only_default ? (
@@ -279,13 +282,13 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          className="hidden md:flex h-7 w-72 lg:w-96 items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 text-xs text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer"
+          className="hidden md:flex h-7 w-72 lg:w-96 items-center justify-between rounded-lg border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] px-2.5 text-xs text-[var(--chrome-text-muted)] hover:bg-[var(--chrome-hover)] hover:text-[var(--chrome-text)] transition-colors cursor-pointer"
         >
           <span className="flex items-center gap-2 truncate">
             <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
             <span className="truncate">搜索连接、工具或切换环境</span>
           </span>
-          <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-shell)] px-1.5 py-px font-mono-code text-[11px] text-[var(--text-muted)]">
+          <kbd className="rounded border border-[var(--chrome-pill-border)] bg-black/20 px-1.5 py-px font-mono-code text-[11px] text-[var(--chrome-text-muted)]">
             {formatShortcut('K')}
           </kbd>
         </button>
@@ -298,11 +301,11 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
             title={`打开/收起本机 CLI AI 助手 (${formatShortcut('J')})`}
             className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
               aiDrawerOpen
-                ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-xs'
+                : 'border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] text-[var(--chrome-text)] hover:bg-[var(--chrome-hover)]'
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.8} />
+            <Sparkles className={`h-3.5 w-3.5 ${aiDrawerOpen ? 'text-white' : 'text-sky-400'}`} strokeWidth={1.8} />
             <span>AI 助手</span>
           </button>
         </div>

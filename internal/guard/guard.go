@@ -355,3 +355,40 @@ func CheckHTTP(envLevel string, readOnly bool, method string) Decision {
 
 	return Decision{Action: ActionAllow, Risk: "write", ReadOnly: false}
 }
+
+// CheckMQ evaluates Kafka / RabbitMQ operations against environment read-only lock and level.
+func CheckMQ(envLevel string, readOnly bool, actionLabel string, dangerous bool) Decision {
+	risk := "write"
+	if dangerous {
+		risk = "dangerous"
+	}
+	if readOnly {
+		reason := "当前环境已开启只读保护锁，已拦截 MQ 写操作（" + actionLabel + "）"
+		if dangerous {
+			reason = "检测到高危 MQ 操作（" + actionLabel + "）（当前环境处于只读保护模式，已拦截）"
+		}
+		return Decision{
+			Action:   ActionBlock,
+			Risk:     risk,
+			Reason:   reason,
+			ReadOnly: false,
+		}
+	}
+	if dangerous {
+		return Decision{
+			Action:   ActionRequireConfirm,
+			Risk:     "dangerous",
+			Reason:   "检测到高危 MQ 操作（" + actionLabel + "），将永久删除 Topic 或清空队列消息，请确认",
+			ReadOnly: false,
+		}
+	}
+	if strings.EqualFold(envLevel, "prod") {
+		return Decision{
+			Action:   ActionRequireConfirm,
+			Risk:     "write",
+			Reason:   "当前为生产环境（PROD），执行 MQ 写操作（" + actionLabel + "）前需要二次确认",
+			ReadOnly: false,
+		}
+	}
+	return Decision{Action: ActionAllow, Risk: "write", ReadOnly: false}
+}

@@ -19,10 +19,16 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jchv/go-winloader v0.0.0-20210711035445-715c2860da7e // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
+	github.com/pierrec/lz4/v4 v4.1.34 // indirect
+	github.com/rabbitmq/amqp091-go v1.17.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/twmb/franz-go v1.22.5 // indirect
+	github.com/twmb/franz-go/pkg/kadm v1.20.1 // indirect
+	github.com/twmb/franz-go/pkg/kmsg v1.15.3 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	golang.org/x/tools v0.53.0 // indirect
 	modernc.org/libc v1.80.1 // indirect

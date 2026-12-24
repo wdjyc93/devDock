@@ -3,6 +3,8 @@ import {
   Activity,
   Copy,
   Database,
+  Inbox,
+  MessageSquare,
   Pencil,
   Plus,
   Search,
@@ -133,21 +135,28 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
   const sqlConns = filtered.filter((c) => c.type === 'mysql');
   const redisConns = filtered.filter((c) => c.type === 'redis');
   const esConns = filtered.filter((c) => c.type === 'es');
+  const mqConns = filtered.filter((c) => c.type === 'kafka' || c.type === 'rabbitmq');
   const sshConns = filtered.filter((c) => c.type === 'ssh');
-  const otherConns = filtered.filter((c) => !['mysql', 'redis', 'es', 'ssh'].includes(c.type));
-  const showSQL = activeSection !== 'redis' && activeSection !== 'ssh' && activeSection !== 'es';
-  const showRedis = activeSection !== 'sql' && activeSection !== 'ssh' && activeSection !== 'es';
-  const showES = activeSection !== 'sql' && activeSection !== 'redis' && activeSection !== 'ssh';
-  const showSSH = activeSection !== 'sql' && activeSection !== 'redis' && activeSection !== 'es';
-  const showOther =
-    activeSection !== 'sql' &&
-    activeSection !== 'redis' &&
-    activeSection !== 'es' &&
-    activeSection !== 'ssh';
+  const otherConns = filtered.filter(
+    (c) => !['mysql', 'redis', 'es', 'kafka', 'rabbitmq', 'ssh'].includes(c.type)
+  );
+  const scoped =
+    activeSection === 'sql' ||
+    activeSection === 'redis' ||
+    activeSection === 'es' ||
+    activeSection === 'mq' ||
+    activeSection === 'ssh';
+  const showSQL = !scoped || activeSection === 'sql';
+  const showRedis = !scoped || activeSection === 'redis';
+  const showES = !scoped || activeSection === 'es';
+  const showMQ = !scoped || activeSection === 'mq';
+  const showSSH = !scoped || activeSection === 'ssh';
+  const showOther = !scoped;
   const visibleCount =
     (showSQL ? sqlConns.length : 0) +
     (showRedis ? redisConns.length : 0) +
     (showES ? esConns.length : 0) +
+    (showMQ ? mqConns.length : 0) +
     (showSSH ? sshConns.length : 0) +
     (showOther ? otherConns.length : 0);
 
@@ -188,6 +197,30 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
       );
       return;
     }
+    if (conn.type === 'kafka') {
+      openTab(
+        {
+          id: `kafka-${conn.id}`,
+          title: conn.name,
+          kind: 'kafka',
+          connectionId: conn.id,
+        },
+        split
+      );
+      return;
+    }
+    if (conn.type === 'rabbitmq') {
+      openTab(
+        {
+          id: `rabbitmq-${conn.id}`,
+          title: conn.name,
+          kind: 'rabbitmq',
+          connectionId: conn.id,
+        },
+        split
+      );
+      return;
+    }
     if (conn.type === 'ssh') {
       openTab(
         {
@@ -200,7 +233,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
       );
       return;
     }
-    openTab({ id: 'tab-roadmap', title: '扩展模块路线', kind: 'roadmap' }, split);
+    openTab({ id: 'tab-hub', title: '连接中心', kind: 'hub' }, split);
   };
 
   const handleTestConn = async (c: Connection) => {
@@ -241,34 +274,56 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
   const renderGroup = (
     title: string,
     items: Connection[],
-    iconType: 'sql' | 'redis' | 'es' | 'ssh' | 'other'
+    iconType: 'sql' | 'redis' | 'es' | 'mq' | 'ssh' | 'other'
   ) => {
     if (items.length === 0) return null;
     return (
-      <div className="mb-3.5">
-        <div className="mb-1 flex items-center justify-between px-2 text-[11px] font-medium text-[var(--text-muted)]">
-          <span>{title}</span>
-          <span className="tabular-nums">{items.length}</span>
+      <div className="mb-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-1.5 shadow-2xs">
+        <div className="px-2 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-[var(--text-muted)]">
+          {title}
         </div>
-        <div className="space-y-0.5">
+        <div className="space-y-1">
           {items.map((conn) => {
             const tabId =
               iconType === 'redis'
                 ? `redis-${conn.id}`
                 : iconType === 'es'
                   ? `es-${conn.id}`
-                  : iconType === 'ssh'
-                    ? `ssh-${conn.id}`
-                    : `sql-${conn.id}`;
+                  : iconType === 'mq'
+                    ? `${conn.type}-${conn.id}`
+                    : iconType === 'ssh'
+                      ? `ssh-${conn.id}`
+                      : `sql-${conn.id}`;
             const isActive = activeTabId === tabId;
             const tun = conn.tunnel_id ? tunnelMap.get(conn.tunnel_id) : undefined;
+            const isJumpServer = Boolean(conn.config.jumpserver_asset_id);
+            const rawHost = conn.config.host || conn.type.toUpperCase();
+            const endpoint =
+              conn.config.port && !rawHost.includes(':') && !rawHost.includes(',')
+                ? `${rawHost}:${conn.config.port}`
+                : rawHost;
+
+            const iconBadgeClass = isActive
+              ? 'bg-white/20 text-white'
+              : iconType === 'redis'
+                ? 'bg-gradient-to-br from-orange-500 to-red-500 text-white shadow-2xs'
+                : iconType === 'es'
+                  ? 'bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-2xs'
+                  : iconType === 'mq'
+                    ? conn.type === 'rabbitmq'
+                      ? 'bg-gradient-to-br from-orange-500 to-rose-500 text-white shadow-2xs'
+                      : 'bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-2xs'
+                    : iconType === 'ssh'
+                      ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-2xs'
+                      : 'bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-2xs';
+
             return (
               <div
                 key={conn.id}
-                className={`group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition-colors cursor-pointer ${
+                className={`group flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-all cursor-pointer ${
                   isActive
-                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[var(--accent)] text-white shadow-xs font-medium'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/75 hover:text-[var(--text-primary)]'
                 }`}
                 onClick={() => openConnection(conn, false)}
                 onContextMenu={(e) => {
@@ -279,22 +334,73 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                   setCtxMenu({ conn, x, y });
                 }}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  {iconType === 'redis' ? (
-                    <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--ds-redis)]" strokeWidth={1.85} />
-                  ) : iconType === 'es' ? (
-                    <SearchCode className="h-3.5 w-3.5 shrink-0 text-[var(--ds-es)]" strokeWidth={1.85} />
-                  ) : iconType === 'ssh' ? (
-                    <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ds-ssh)]" strokeWidth={1.85} />
-                  ) : (
-                    <Database className="h-3.5 w-3.5 shrink-0 text-[var(--ds-mysql)]" strokeWidth={1.85} />
-                  )}
-                  <div className="min-w-0">
-                    <div className="truncate text-[12.5px] leading-tight">{conn.name}</div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-tight text-[var(--text-muted)] font-mono-code truncate">
-                      <span>{conn.config.host || conn.type.toUpperCase()}</span>
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${iconBadgeClass}`}
+                  >
+                    {iconType === 'redis' ? (
+                      <Zap className="h-3.5 w-3.5" strokeWidth={2} />
+                    ) : iconType === 'es' ? (
+                      <SearchCode className="h-3.5 w-3.5" strokeWidth={2} />
+                    ) : iconType === 'mq' ? (
+                      conn.type === 'rabbitmq' ? (
+                        <Inbox className="h-3.5 w-3.5" strokeWidth={2} />
+                      ) : (
+                        <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} />
+                      )
+                    ) : iconType === 'ssh' ? (
+                      <Terminal className="h-3.5 w-3.5" strokeWidth={2} />
+                    ) : (
+                      <Database className="h-3.5 w-3.5" strokeWidth={2} />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span
+                        className={`truncate text-[12.5px] leading-tight ${
+                          isActive ? 'text-white font-semibold' : 'text-[var(--text-primary)] font-medium'
+                        }`}
+                      >
+                        {conn.name}
+                      </span>
+                      {iconType === 'mq' && (
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-px text-[10px] font-medium ${
+                            isActive
+                              ? 'bg-white/20 text-white'
+                              : conn.type === 'rabbitmq'
+                                ? 'bg-[var(--ds-rabbitmq-soft)] text-[var(--ds-rabbitmq)]'
+                                : 'bg-[var(--ds-kafka-soft)] text-[var(--ds-kafka)]'
+                          }`}
+                        >
+                          {conn.type === 'rabbitmq' ? 'RMQ' : 'Kafka'}
+                        </span>
+                      )}
+                      {isJumpServer && iconType !== 'mq' && (
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-px text-[10px] font-medium ${
+                            isActive
+                              ? 'bg-white/20 text-white'
+                              : 'bg-[var(--success-soft)] text-[var(--success)]'
+                          }`}
+                        >
+                          堡垒机
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`mt-0.5 flex items-center gap-1.5 text-[11px] leading-tight font-mono-code truncate ${
+                        isActive ? 'text-white/80' : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      <span className="truncate">{endpoint}</span>
                       {tun && (
-                        <span className="inline-flex items-center gap-0.5 text-[var(--success)]" title={`经由隧道 ${tun.name}`}>
+                        <span
+                          className={`inline-flex items-center gap-0.5 shrink-0 ${
+                            isActive ? 'text-white/90' : 'text-[var(--success)]'
+                          }`}
+                          title={`经由隧道 ${tun.name}`}
+                        >
                           <Shield className="h-3 w-3 shrink-0" />
                         </span>
                       )}
@@ -302,7 +408,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-0.5 shrink-0">
+                <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
                   <button
                     type="button"
                     title="复制连接"
@@ -311,7 +417,11 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                       e.stopPropagation();
                       openCloneConnectionModal(conn.id);
                     }}
-                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] transition-opacity cursor-pointer"
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md cursor-pointer ${
+                      isActive
+                        ? 'text-white/85 hover:bg-white/20 hover:text-white'
+                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)]'
+                    }`}
                   >
                     <Copy className="h-3 w-3" strokeWidth={1.75} />
                   </button>
@@ -323,7 +433,11 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                       e.stopPropagation();
                       openNewConnectionModal(conn.id);
                     }}
-                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] transition-opacity cursor-pointer"
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md cursor-pointer ${
+                      isActive
+                        ? 'text-white/85 hover:bg-white/20 hover:text-white'
+                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)]'
+                    }`}
                   >
                     <Pencil className="h-3 w-3" strokeWidth={1.75} />
                   </button>
@@ -342,9 +456,9 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
       className="relative flex shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none"
     >
       {/* Header (deduplicated: active env already shown in EnvTopBar) */}
-      <div className="flex h-10 shrink-0 items-center justify-between px-3">
+      <div className="flex h-11 shrink-0 items-center justify-between px-3">
         <div className="min-w-0">
-          <div className="text-xs font-semibold text-[var(--text-primary)] truncate" title={`当前环境：${activeEnvName}`}>
+          <div className="text-xs font-bold text-[var(--text-primary)] truncate" title={`当前环境：${activeEnvName}`}>
             连接资源
           </div>
         </div>
@@ -353,28 +467,29 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
           onClick={() => openNewConnectionModal(null)}
           title="在此环境新建连接"
           aria-label="在此环境新建连接"
-          className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          className="inline-flex h-6 items-center gap-1 rounded-lg bg-[var(--chrome-bg)] px-2 text-[11px] font-medium text-[var(--chrome-text)] hover:opacity-90 transition-opacity cursor-pointer"
         >
-          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+          <Plus className="h-3 w-3" strokeWidth={2.2} />
+          <span>新建</span>
         </button>
       </div>
 
       {/* Filter input */}
       <div className="px-2.5 pb-2.5">
-        <div className="flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-shell)] px-2 focus-within:border-[var(--accent)] transition-colors">
+        <div className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 focus-within:border-[var(--accent)] transition-colors">
           <Search className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
           <input
             type="text"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="过滤连接..."
+            placeholder="过滤连接、IP..."
             className="w-full bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
         </div>
       </div>
 
       {/* Connection tree */}
-      <div className="flex-1 overflow-y-auto px-2 pb-2">
+      <div className="flex-1 overflow-y-auto px-2.5 pb-3">
         {visibleCount === 0 ? (
           <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-3.5 text-center">
             <p className="text-xs text-[var(--text-secondary)]">
@@ -385,9 +500,11 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                     ? ' Redis '
                     : activeSection === 'es'
                       ? ' ES / OpenSearch '
-                      : activeSection === 'ssh'
-                        ? ' SSH 服务器 '
-                        : ''}
+                      : activeSection === 'mq'
+                        ? ' Kafka / RabbitMQ '
+                        : activeSection === 'ssh'
+                          ? ' SSH 服务器 '
+                          : ''}
                 连接
               </p>
               <button
@@ -402,9 +519,11 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                     ? ' Redis 缓存'
                     : activeSection === 'es'
                       ? ' ES / OpenSearch'
-                      : activeSection === 'ssh'
-                        ? ' SSH 服务器'
-                        : '数据源连接'}
+                      : activeSection === 'mq'
+                        ? ' Kafka / RabbitMQ'
+                        : activeSection === 'ssh'
+                          ? ' SSH 服务器'
+                          : '数据源连接'}
               </button>
             </div>
           ) : (
@@ -412,6 +531,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
               {showSQL && renderGroup('MySQL 数据库', sqlConns, 'sql')}
               {showRedis && renderGroup('Redis 缓存', redisConns, 'redis')}
               {showES && renderGroup('ES / OpenSearch', esConns, 'es')}
+              {showMQ && renderGroup('Kafka / RabbitMQ', mqConns, 'mq')}
               {showSSH && renderGroup('SSH 服务器 / SFTP', sshConns, 'ssh')}
               {showOther && renderGroup('其他连接', otherConns, 'other')}
             </>

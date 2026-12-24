@@ -919,10 +919,11 @@ export const TextEditorWorkspace: React.FC = () => {
       source: 'editor' as const,
       bucketKey: `editor:${activeDoc.id}`,
       label: `编辑器 · ${activeDoc.title} (${activeDoc.language})`,
-      text: `文档标题: ${activeDoc.title}\n语言格式: ${activeDoc.language}\n内容:\n${activeDoc.content.slice(0, 12000)}`,
+      text: `${activeDoc.filePath ? `本地文件路径: ${activeDoc.filePath}\n` : ''}文档标题: ${activeDoc.title}\n语言格式: ${activeDoc.language}\n内容:\n${activeDoc.content.slice(0, 12000)}`,
       applyLabel: '插入文档',
+      workspaceRoot: workspaceRoot || undefined,
     }),
-    [activeDoc.id, activeDoc.title, activeDoc.language, activeDoc.content]
+    [activeDoc.id, activeDoc.filePath, activeDoc.title, activeDoc.language, activeDoc.content, workspaceRoot]
   );
 
   const applyTextFromAI = useCallback(
@@ -992,8 +993,9 @@ export const TextEditorWorkspace: React.FC = () => {
         source: 'editor',
         bucketKey: `editor:${activeDoc.id}`,
         label: `编辑器 · ${activeDoc.title}${selectedText ? ' (选中片段)' : ''}`,
-        text: `文档标题: ${activeDoc.title}\n语言: ${activeDoc.language}\n待分析文本:\n${targetText.slice(0, 12000)}`,
+        text: `${activeDoc.filePath ? `本地文件路径: ${activeDoc.filePath}\n` : ''}文档标题: ${activeDoc.title}\n语言: ${activeDoc.language}\n待分析文本:\n${targetText.slice(0, 12000)}`,
         applyLabel: '插入文档',
+        workspaceRoot: workspaceRoot || undefined,
       },
       prompt: '请分析以上文本/日志/配置的核心问题、关键异常点，并给出排查或改写建议。',
       autoSend: true,

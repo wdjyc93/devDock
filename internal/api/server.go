@@ -14,6 +14,8 @@ import (
 	"devdock/internal/ai"
 	"devdock/internal/config"
 	esdriver "devdock/internal/drivers/es"
+	kafkadriver "devdock/internal/drivers/kafka"
+	rabbitmqdriver "devdock/internal/drivers/rabbitmq"
 	redisdriver "devdock/internal/drivers/redis"
 	sshdriver "devdock/internal/drivers/ssh"
 	sqldriver "devdock/internal/drivers/sql"
@@ -31,6 +33,8 @@ type Server struct {
 	redis        *redisdriver.Manager
 	sshMgr       *sshdriver.Manager
 	esMgr        *esdriver.Manager
+	kafkaMgr     *kafkadriver.Manager
+	rabbitMgr    *rabbitmqdriver.Manager
 	aiSvc        *ai.Service
 	uiFS         fs.FS
 	jmsMu           sync.Mutex
@@ -45,17 +49,19 @@ func (s *Server) SetShutdownFunc(fn func()) {
 	s.onShutdown = fn
 }
 
-func NewServer(cfg config.Config, store *storage.Store, tunnels *tunnel.Pool, sqlMgr *sqldriver.Manager, redisMgr *redisdriver.Manager, sshMgr *sshdriver.Manager, esMgr *esdriver.Manager, aiSvc *ai.Service, uiFS fs.FS) *Server {
+func NewServer(cfg config.Config, store *storage.Store, tunnels *tunnel.Pool, sqlMgr *sqldriver.Manager, redisMgr *redisdriver.Manager, sshMgr *sshdriver.Manager, esMgr *esdriver.Manager, kafkaMgr *kafkadriver.Manager, rabbitMgr *rabbitmqdriver.Manager, aiSvc *ai.Service, uiFS fs.FS) *Server {
 	return &Server{
-		cfg:     cfg,
-		store:   store,
-		tunnels: tunnels,
-		sqlMgr:  sqlMgr,
-		redis:   redisMgr,
-		sshMgr:  sshMgr,
-		esMgr:   esMgr,
-		aiSvc:   aiSvc,
-		uiFS:    uiFS,
+		cfg:       cfg,
+		store:     store,
+		tunnels:   tunnels,
+		sqlMgr:    sqlMgr,
+		redis:     redisMgr,
+		sshMgr:    sshMgr,
+		esMgr:     esMgr,
+		kafkaMgr:  kafkaMgr,
+		rabbitMgr: rabbitMgr,
+		aiSvc:     aiSvc,
+		uiFS:      uiFS,
 	}
 }
 
@@ -145,6 +151,20 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/v1/es/{id}/cluster", s.handleESCluster)
 	apiMux.HandleFunc("GET /api/v1/es/{id}/mapping", s.handleESMapping)
 	apiMux.HandleFunc("POST /api/v1/es/{id}/execute", s.handleESExecute)
+
+	// Kafka & RabbitMQ Message Queue Driver endpoints
+	apiMux.HandleFunc("GET /api/v1/kafka/{id}/overview", s.handleKafkaOverview)
+	apiMux.HandleFunc("GET /api/v1/kafka/{id}/topic", s.handleKafkaTopicDetail)
+	apiMux.HandleFunc("GET /api/v1/kafka/{id}/group", s.handleKafkaGroupDetail)
+	apiMux.HandleFunc("POST /api/v1/kafka/{id}/peek", s.handleKafkaPeek)
+	apiMux.HandleFunc("POST /api/v1/kafka/{id}/produce", s.handleKafkaProduce)
+	apiMux.HandleFunc("POST /api/v1/kafka/{id}/topics", s.handleKafkaCreateTopic)
+	apiMux.HandleFunc("DELETE /api/v1/kafka/{id}/topics", s.handleKafkaDeleteTopic)
+
+	apiMux.HandleFunc("GET /api/v1/rabbitmq/{id}/overview", s.handleRabbitMQOverview)
+	apiMux.HandleFunc("POST /api/v1/rabbitmq/{id}/peek", s.handleRabbitMQPeek)
+	apiMux.HandleFunc("POST /api/v1/rabbitmq/{id}/publish", s.handleRabbitMQPublish)
+	apiMux.HandleFunc("POST /api/v1/rabbitmq/{id}/purge", s.handleRabbitMQPurge)
 
 	// SSH Terminal (WebSocket PTY) & SFTP File Manager endpoints
 	apiMux.HandleFunc("GET /api/v1/ssh/{id}/terminal", s.handleSSHTerminal)
@@ -431,6 +451,9 @@ func (s *Server) handleDeleteEnv(w http.ResponseWriter, r *http.Request) {
 			s.sqlMgr.Evict(c.ID)
 			s.redis.Evict(c.ID)
 			s.sshMgr.Evict(c.ID)
+			s.esMgr.Evict(c.ID)
+			s.kafkaMgr.Evict(c.ID)
+			s.rabbitMgr.Evict(c.ID)
 		}
 	}
 	if err := s.store.DeleteEnvironment(id); err != nil {
@@ -579,8 +602,8 @@ func (s *Server) handleCreateConnection(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "env_id, type and name are required")
 		return
 	}
-	if in.Type != "mysql" && in.Type != "redis" && in.Type != "ssh" && in.Type != "es" {
-		writeError(w, http.StatusBadRequest, "only mysql, redis, ssh and es connections are supported")
+	if in.Type != "mysql" && in.Type != "redis" && in.Type != "ssh" && in.Type != "es" && in.Type != "kafka" && in.Type != "rabbitmq" {
+		writeError(w, http.StatusBadRequest, "only mysql, redis, ssh, es, kafka and rabbitmq connections are supported")
 		return
 	}
 	if in.Password == "" && in.Token == "" && in.PrivateKey == "" && in.Passphrase == "" && in.SourceConnectionID != "" {
@@ -606,8 +629,8 @@ func (s *Server) handleUpdateConnection(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid payload")
 		return
 	}
-	if in.Type != "" && in.Type != "mysql" && in.Type != "redis" && in.Type != "ssh" && in.Type != "es" {
-		writeError(w, http.StatusBadRequest, "only mysql, redis, ssh and es connections are supported")
+	if in.Type != "" && in.Type != "mysql" && in.Type != "redis" && in.Type != "ssh" && in.Type != "es" && in.Type != "kafka" && in.Type != "rabbitmq" {
+		writeError(w, http.StatusBadRequest, "only mysql, redis, ssh, es, kafka and rabbitmq connections are supported")
 		return
 	}
 	c, err := s.store.UpdateConnection(id, in)
@@ -619,6 +642,8 @@ func (s *Server) handleUpdateConnection(w http.ResponseWriter, r *http.Request) 
 	s.redis.Evict(id)
 	s.sshMgr.Evict(id)
 	s.esMgr.Evict(id)
+	s.kafkaMgr.Evict(id)
+	s.rabbitMgr.Evict(id)
 	writeJSON(w, http.StatusOK, c)
 }
 
@@ -628,6 +653,8 @@ func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request) 
 	s.redis.Evict(id)
 	s.sshMgr.Evict(id)
 	s.esMgr.Evict(id)
+	s.kafkaMgr.Evict(id)
+	s.rabbitMgr.Evict(id)
 	if err := s.store.DeleteConnection(id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -687,8 +714,14 @@ func (s *Server) execDriverTest(ctx context.Context, conn storage.Connection, se
 	case "es":
 		res := s.esMgr.Test(tctx, conn, sec)
 		return res, res.OK, res.Message
+	case "kafka":
+		res := s.kafkaMgr.Test(tctx, conn, sec)
+		return res, res.OK, res.Message
+	case "rabbitmq":
+		res := s.rabbitMgr.Test(tctx, conn, sec)
+		return res, res.OK, res.Message
 	default:
-		msg := "当前仅支持 MySQL、Redis、SSH 与 ES/OpenSearch 连接，不支持类型：" + conn.Type
+		msg := "当前仅支持 MySQL、Redis、SSH、ES/OpenSearch、Kafka 与 RabbitMQ 连接，不支持类型：" + conn.Type
 		return map[string]any{"ok": false, "message": msg}, false, msg
 	}
 }

@@ -6,10 +6,12 @@ import {
   Clock,
   Copy,
   Database,
+  Inbox,
   KeyRound,
   LayoutGrid,
   List,
   Loader2,
+  MessageSquare,
   Pencil,
   Plus,
   RefreshCw,
@@ -72,8 +74,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
   activeEnv,
   onRefresh,
 }) => {
-  const [typeFilter, setTypeFilter] = useState<'all' | 'sql' | 'redis' | 'es' | 'ssh'>('all');
-  const [scopeAllEnvs, setScopeAllEnvs] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<'all' | 'sql' | 'redis' | 'es' | 'mq' | 'ssh'>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
     try {
       const saved = localStorage.getItem('devdock.hub.viewMode');
@@ -150,10 +151,11 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
 
   const filtered = useMemo(() => {
     return connections.filter((c) => {
-      if (!scopeAllEnvs && activeEnv && c.env_id !== activeEnv.id) return false;
+      if (activeEnv && c.env_id !== activeEnv.id) return false;
       if (typeFilter === 'sql' && c.type !== 'mysql') return false;
       if (typeFilter === 'redis' && c.type !== 'redis') return false;
       if (typeFilter === 'es' && c.type !== 'es') return false;
+      if (typeFilter === 'mq' && c.type !== 'kafka' && c.type !== 'rabbitmq') return false;
       if (typeFilter === 'ssh' && c.type !== 'ssh') return false;
       if (query.trim()) {
         const q = query.trim().toLowerCase();
@@ -165,7 +167,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
       }
       return true;
     });
-  }, [connections, scopeAllEnvs, activeEnv, typeFilter, query]);
+  }, [connections, activeEnv, typeFilter, query]);
 
   const handleOpen = (c: Connection, split = false) => {
     if (c.type === 'redis') {
@@ -180,11 +182,19 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
       openTab({ id: `es-${c.id}`, title: c.name, kind: 'es', connectionId: c.id }, split);
       return;
     }
+    if (c.type === 'kafka') {
+      openTab({ id: `kafka-${c.id}`, title: c.name, kind: 'kafka', connectionId: c.id }, split);
+      return;
+    }
+    if (c.type === 'rabbitmq') {
+      openTab({ id: `rabbitmq-${c.id}`, title: c.name, kind: 'rabbitmq', connectionId: c.id }, split);
+      return;
+    }
     if (c.type === 'ssh') {
       openTab({ id: `ssh-${c.id}`, title: c.name, kind: 'ssh', connectionId: c.id }, split);
       return;
     }
-    openTab({ id: 'tab-roadmap', title: '扩展模块路线', kind: 'roadmap' }, split);
+    openTab({ id: 'tab-hub', title: '连接中心', kind: 'hub' }, split);
   };
 
   const handleTest = async (c: Connection) => {
@@ -295,6 +305,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                 ['sql', 'MySQL'],
                 ['redis', 'Redis'],
                 ['es', 'ES / OpenSearch'],
+                ['mq', 'Kafka / RabbitMQ'],
                 ['ssh', 'SSH / SFTP'],
               ] as const
             ).map(([k, label]) => (
@@ -311,16 +322,6 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                 {label}
               </button>
             ))}
-
-            <label className="ml-2 flex items-center gap-1.5 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={scopeAllEnvs}
-                onChange={(e) => setScopeAllEnvs(e.target.checked)}
-                className="rounded accent-[var(--accent)]"
-              />
-              显示全部环境
-            </label>
           </div>
 
           <div className="flex items-center gap-2">
@@ -385,7 +386,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
               当前环境下还没有匹配的数据源连接
             </p>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              点击下方按钮快速新建 MySQL / Redis / ES / SSH 连接，或查看全部环境的连接。
+              点击下方按钮快速新建 MySQL / Redis / ES / SSH 连接。
             </p>
             <div className="mt-4 flex items-center justify-center gap-2">
               <button
@@ -395,13 +396,6 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
               >
                 <Plus className="h-3.5 w-3.5" />
                 新建连接
-              </button>
-              <button
-                type="button"
-                onClick={() => setScopeAllEnvs(true)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                查看全部环境连接
               </button>
             </div>
           </div>
@@ -413,8 +407,20 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
               const badge = testBadges[c.id];
               const isRedis = c.type === 'redis';
               const isES = c.type === 'es';
+              const isKafka = c.type === 'kafka';
+              const isRabbitMQ = c.type === 'rabbitmq';
               const isSSH = c.type === 'ssh';
-              const defaultPort = isRedis ? 6379 : isES ? 9200 : isSSH ? 22 : 3306;
+              const defaultPort = isRedis
+                ? 6379
+                : isES
+                  ? 9200
+                  : isKafka
+                    ? 9092
+                    : isRabbitMQ
+                      ? 5672
+                      : isSSH
+                        ? 22
+                        : 3306;
               const endpoint = isSSH
                 ? `${c.config.username || 'root'}@${c.config.host || '127.0.0.1'}:${c.config.port || defaultPort}`
                 : `${c.config.host || '127.0.0.1'}:${c.config.port || defaultPort}`;
@@ -441,15 +447,23 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                               ? 'bg-[var(--ds-redis-soft)] text-[var(--ds-redis)]'
                               : isES
                                 ? 'bg-[var(--ds-es-soft)] text-[var(--ds-es)]'
-                                : isSSH
-                                  ? 'bg-[var(--ds-ssh-soft)] text-[var(--ds-ssh)]'
-                                  : 'bg-[var(--ds-mysql-soft)] text-[var(--ds-mysql)]'
+                                : isKafka
+                                  ? 'bg-[var(--ds-kafka-soft)] text-[var(--ds-kafka)]'
+                                  : isRabbitMQ
+                                    ? 'bg-[var(--ds-rabbitmq-soft)] text-[var(--ds-rabbitmq)]'
+                                    : isSSH
+                                      ? 'bg-[var(--ds-ssh-soft)] text-[var(--ds-ssh)]'
+                                      : 'bg-[var(--ds-mysql-soft)] text-[var(--ds-mysql)]'
                           }`}
                         >
                           {isRedis ? (
                             <Zap className="h-4 w-4" strokeWidth={1.85} />
                           ) : isES ? (
                             <SearchCode className="h-4 w-4" strokeWidth={1.85} />
+                          ) : isKafka ? (
+                            <MessageSquare className="h-4 w-4" strokeWidth={1.85} />
+                          ) : isRabbitMQ ? (
+                            <Inbox className="h-4 w-4" strokeWidth={1.85} />
                           ) : isSSH ? (
                             <Terminal className="h-4 w-4" strokeWidth={1.85} />
                           ) : (
@@ -466,7 +480,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                             <span className="rounded bg-[var(--bg-shell)] px-1.5 py-px font-mono-code text-[11px] uppercase text-[var(--text-muted)]">
                               {c.type}
                             </span>
-                            {env && scopeAllEnvs && (
+                            {env && !activeEnv && (
                               <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
                                 <span
                                   className="h-1.5 w-1.5 rounded-full"
@@ -632,8 +646,20 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
               const badge = testBadges[c.id];
               const isRedis = c.type === 'redis';
               const isES = c.type === 'es';
+              const isKafka = c.type === 'kafka';
+              const isRabbitMQ = c.type === 'rabbitmq';
               const isSSH = c.type === 'ssh';
-              const defaultPort = isRedis ? 6379 : isES ? 9200 : isSSH ? 22 : 3306;
+              const defaultPort = isRedis
+                ? 6379
+                : isES
+                  ? 9200
+                  : isKafka
+                    ? 9092
+                    : isRabbitMQ
+                      ? 5672
+                      : isSSH
+                        ? 22
+                        : 3306;
               const endpoint = isSSH
                 ? `${c.config.username || 'root'}@${c.config.host || '127.0.0.1'}:${c.config.port || defaultPort}`
                 : `${c.config.host || '127.0.0.1'}:${c.config.port || defaultPort}`;
@@ -658,15 +684,23 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                           ? 'bg-[var(--ds-redis-soft)] text-[var(--ds-redis)]'
                           : isES
                             ? 'bg-[var(--ds-es-soft)] text-[var(--ds-es)]'
-                            : isSSH
-                              ? 'bg-[var(--ds-ssh-soft)] text-[var(--ds-ssh)]'
-                              : 'bg-[var(--ds-mysql-soft)] text-[var(--ds-mysql)]'
+                            : isKafka
+                              ? 'bg-[var(--ds-kafka-soft)] text-[var(--ds-kafka)]'
+                              : isRabbitMQ
+                                ? 'bg-[var(--ds-rabbitmq-soft)] text-[var(--ds-rabbitmq)]'
+                                : isSSH
+                                  ? 'bg-[var(--ds-ssh-soft)] text-[var(--ds-ssh)]'
+                                  : 'bg-[var(--ds-mysql-soft)] text-[var(--ds-mysql)]'
                       }`}
                     >
                       {isRedis ? (
                         <Zap className="h-4 w-4" strokeWidth={1.85} />
                       ) : isES ? (
                         <SearchCode className="h-4 w-4" strokeWidth={1.85} />
+                      ) : isKafka ? (
+                        <MessageSquare className="h-4 w-4" strokeWidth={1.85} />
+                      ) : isRabbitMQ ? (
+                        <Inbox className="h-4 w-4" strokeWidth={1.85} />
                       ) : isSSH ? (
                         <Terminal className="h-4 w-4" strokeWidth={1.85} />
                       ) : (
@@ -681,7 +715,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                         <span className="rounded bg-[var(--bg-shell)] px-1.5 py-px font-mono-code text-[11px] uppercase text-[var(--text-muted)]">
                           {c.type}
                         </span>
-                        {env && scopeAllEnvs && (
+                        {env && !activeEnv && (
                           <span className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-1.5 py-px text-[11px] text-[var(--text-secondary)]">
                             <span
                               className="h-1.5 w-1.5 rounded-full"

@@ -55,3 +55,18 @@ func TestCheckES(t *testing.T) {
 		t.Fatalf("expected dev write allow, got %+v", d)
 	}
 }
+
+func TestCheckMQ(t *testing.T) {
+	if d := CheckMQ("prod", true, "生产消息", false); d.Action != ActionBlock {
+		t.Fatalf("expected MQ write blocked on readonly, got %+v", d)
+	}
+	if d := CheckMQ("dev", false, "清空队列 orders", true); d.Action != ActionRequireConfirm || d.Risk != "dangerous" {
+		t.Fatalf("expected dangerous MQ op require_confirm, got %+v", d)
+	}
+	if d := CheckMQ("prod", false, "发送消息", false); d.Action != ActionRequireConfirm || d.Risk != "write" {
+		t.Fatalf("expected prod MQ write require_confirm, got %+v", d)
+	}
+	if d := CheckMQ("dev", false, "发送消息", false); d.Action != ActionAllow {
+		t.Fatalf("expected dev MQ write allow, got %+v", d)
+	}
+}

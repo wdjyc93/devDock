@@ -69,6 +69,9 @@ func validateAIReadOnlyES(envLevel, method, path string) (string, string, error)
 }
 
 func queryDisplayLabel(engine string, spec ai.DevDockQuerySpec) string {
+	if engine == "fs" || spec.FSAction != "" {
+		return fsQueryDisplayLabel(spec)
+	}
 	if engine == "es" {
 		m := strings.ToUpper(strings.TrimSpace(spec.Method))
 		if m == "" {

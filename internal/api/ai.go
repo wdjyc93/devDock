@@ -365,6 +365,23 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 	// Enrich prompt with persistent cross-DB / cross-index schema memory when connected
 	memMeta := s.enrichRequestWithMemory(ctx, &req)
 
+	// Enable read-only local workspace folder browsing when Text Editor has an open folder
+	if req.Scope != "none" && strings.TrimSpace(req.WorkspaceRoot) != "" {
+		if resolvedRoot, fsErr := resolveRootDir(req.WorkspaceRoot); fsErr == nil {
+			req.WorkspaceRoot = resolvedRoot
+			req.CanReadWorkspaceFS = true
+			if req.QueryEngine == "" {
+				req.QueryEngine = "fs"
+			}
+			overview := buildWorkspaceFSOverview(resolvedRoot)
+			if strings.TrimSpace(req.Context) != "" {
+				req.Context = strings.TrimSpace(req.Context) + "\n\n--- 当前打开的本地工作区文件夹 ---\n" + overview
+			} else {
+				req.Context = "--- 当前打开的本地工作区文件夹 ---\n" + overview
+			}
+		}
+	}
+
 	start := time.Now()
 	var usedProvider string
 	var metaSent bool
@@ -434,7 +451,7 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 				"version":            p.Version,
 				"path":               p.BinaryPath,
 				"memory":             memMeta,
-				"can_query_readonly": req.CanQueryReadOnly,
+				"can_query_readonly": req.CanQueryReadOnly || req.CanReadWorkspaceFS,
 				"query_engine":       req.QueryEngine,
 			})
 		}
@@ -455,6 +472,7 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 		if round == aiMaxQueryRounds {
 			// Final synthesis round: disable additional devdock_query blocks so AI always delivers a complete answer.
 			req.CanQueryReadOnly = false
+			req.CanReadWorkspaceFS = false
 			req.FinalSummaryOnly = true
 		}
 
@@ -532,7 +550,7 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 				effReq.ContextFilePath = agySess.ContextFilePath()
 				roundPrompt = ai.BuildPrompt(effReq)
 			} else {
-				roundPrompt = ai.BuildFollowUpPrompt(roundResults.String(), req.FinalSummaryOnly)
+				roundPrompt = ai.BuildFollowUpPromptForRequest(req, roundResults.String())
 			}
 			err = agySess.SendRound(ctx, roundPrompt, onChunk)
 		} else {
@@ -564,7 +582,7 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 		}
 
 		specs := ai.ExtractDevDockQueries(roundRaw.String())
-		if len(specs) == 0 || !req.CanQueryReadOnly {
+		if len(specs) == 0 || (!req.CanQueryReadOnly && !req.CanReadWorkspaceFS) {
 			break
 		}
 
@@ -603,7 +621,19 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 				qID := fmt.Sprintf("r%d-q%d", round, i)
 				label := queryDisplayLabel(req.QueryEngine, sp)
 				qStart := time.Now()
-				formatted, pillSummary, qErr := s.executeAIReadOnlyQuery(ctx, req.ConnectionID, req.ActiveTarget, sp)
+				var formatted, pillSummary string
+				var qErr error
+				if sp.FSAction != "" {
+					if !req.CanReadWorkspaceFS {
+						qErr = errors.New("当前会话未开启工作区本地文件只读权限")
+					} else {
+						formatted, pillSummary, qErr = s.executeAIWorkspaceFSQuery(ctx, req.WorkspaceRoot, sp)
+					}
+				} else if !req.CanQueryReadOnly {
+					qErr = errors.New("当前会话未绑定数据库连接，无法执行数据库查询")
+				} else {
+					formatted, pillSummary, qErr = s.executeAIReadOnlyQuery(ctx, req.ConnectionID, req.ActiveTarget, sp)
+				}
 				wallMs := time.Since(qStart).Milliseconds()
 				if qErr != nil {
 					errMsg := truncateString(qErr.Error(), 110)
@@ -650,7 +680,11 @@ func (s *Server) handleAIStream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		req.QueryRoundResults = truncateUTF8BytesLocal(roundResults.String(), aiTotalRoundBytes)
+		roundLimit := aiTotalRoundBytes
+		if req.CanReadWorkspaceFS {
+			roundLimit = 36 * 1024
+		}
+		req.QueryRoundResults = truncateUTF8BytesLocal(roundResults.String(), roundLimit)
 		if hasVisibleText {
 			needSepBeforeNextText = true
 		}

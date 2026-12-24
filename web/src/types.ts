@@ -62,6 +62,9 @@ export interface ConnectionConfig {
   skip_tls_verify?: boolean;
   sentinel?: boolean;
   master_name?: string;
+  sasl_mechanism?: string;
+  mgmt_port?: number;
+  mgmt_tls?: boolean;
   read_only?: boolean;
   notes?: string;
   jumpserver_asset_id?: string;
@@ -223,12 +226,12 @@ export type PrimarySection =
   | 'redis'
   | 'es'
   | 'ssh'
+  | 'mq'
   | 'http'
   | 'editor'
   | 'devtools'
   | 'tunnels'
-  | 'audit'
-  | 'roadmap';
+  | 'audit';
 
 export interface ESIndexInfo {
   index: string;
@@ -331,7 +334,7 @@ export interface ShortcutsStatus {
 export interface WorkspaceTab {
   id: string;
   title: string;
-  kind: 'hub' | 'sql' | 'redis' | 'es' | 'ssh' | 'http' | 'editor' | 'devtools' | 'tunnels' | 'audit' | 'roadmap';
+  kind: 'hub' | 'sql' | 'redis' | 'es' | 'ssh' | 'kafka' | 'rabbitmq' | 'http' | 'editor' | 'devtools' | 'tunnels' | 'audit';
   connectionId?: string;
   tunnelId?: string;
   toolId?: string;
@@ -470,6 +473,7 @@ export interface AIContextPayload {
   applyLabel?: string;
   connectionId?: string;
   activeTarget?: string;
+  workspaceRoot?: string;
   bucketKey?: string;
 }
 
@@ -573,4 +577,206 @@ export interface LocalFSReadResult {
   is_binary: boolean;
   mime_type?: string;
   content: string;
+}
+
+export interface KafkaBrokerInfo {
+  node_id: number;
+  host: string;
+  port: number;
+  rack?: string;
+}
+
+export interface KafkaTopicSummary {
+  name: string;
+  partitions: number;
+  internal: boolean;
+  total_messages: number;
+}
+
+export interface KafkaConsumerGroupSummary {
+  group: string;
+  state: string;
+  protocol_type?: string;
+  coordinator: number;
+}
+
+export interface KafkaOverview {
+  cluster_id: string;
+  controller_id: number;
+  brokers: KafkaBrokerInfo[];
+  topics: KafkaTopicSummary[];
+  consumer_groups: KafkaConsumerGroupSummary[];
+}
+
+export interface KafkaPartitionDetail {
+  partition: number;
+  leader: number;
+  replicas: number[];
+  isr: number[];
+  start_offset: number;
+  end_offset: number;
+  message_count: number;
+}
+
+export interface KafkaGroupPartitionLag {
+  group: string;
+  state: string;
+  partition: number;
+  committed_offset: number;
+  end_offset: number;
+  lag: number;
+}
+
+export interface KafkaTopicConfigItem {
+  key: string;
+  value: string;
+  source?: string;
+}
+
+export interface KafkaTopicDetail {
+  topic: string;
+  internal: boolean;
+  partitions: KafkaPartitionDetail[];
+  group_lags: KafkaGroupPartitionLag[];
+  total_lag: number;
+  total_messages: number;
+  configs?: KafkaTopicConfigItem[];
+}
+
+export interface KafkaGroupTopicLag {
+  topic: string;
+  partition: number;
+  committed_offset: number;
+  end_offset: number;
+  lag: number;
+}
+
+export interface KafkaGroupMemberInfo {
+  member_id: string;
+  client_id: string;
+  client_host: string;
+}
+
+export interface KafkaConsumerGroupDetail {
+  group: string;
+  state: string;
+  protocol_type?: string;
+  protocol?: string;
+  coordinator: number;
+  members: KafkaGroupMemberInfo[];
+  offsets: KafkaGroupTopicLag[];
+  total_lag: number;
+}
+
+export interface KafkaRecordHeader {
+  key: string;
+  value: string;
+}
+
+export interface KafkaMessageRecord {
+  topic: string;
+  partition: number;
+  offset: number;
+  timestamp: string;
+  key: string;
+  value: string;
+  is_binary?: boolean;
+  headers?: KafkaRecordHeader[];
+  size_bytes: number;
+}
+
+export interface KafkaPeekResult {
+  topic: string;
+  messages: KafkaMessageRecord[];
+  scanned: number;
+  duration_ms: number;
+}
+
+export interface KafkaProduceResult {
+  topic: string;
+  partition: number;
+  offset: number;
+  timestamp: string;
+}
+
+export interface RabbitMQExchangeInfo {
+  name: string;
+  vhost: string;
+  type: string;
+  durable: boolean;
+  auto_delete: boolean;
+  internal: boolean;
+  arguments?: Record<string, unknown>;
+}
+
+export interface RabbitMQQueueInfo {
+  name: string;
+  vhost: string;
+  state: string;
+  durable: boolean;
+  auto_delete: boolean;
+  exclusive: boolean;
+  messages: number;
+  messages_ready: number;
+  messages_unacknowledged: number;
+  consumers: number;
+  memory: number;
+  publish_rate: number;
+  deliver_rate: number;
+}
+
+export interface RabbitMQBindingInfo {
+  source: string;
+  vhost: string;
+  destination: string;
+  destination_type: string;
+  routing_key: string;
+  arguments?: Record<string, unknown>;
+}
+
+export interface RabbitMQOverview {
+  cluster_name: string;
+  version: string;
+  erlang_version?: string;
+  mgmt_available: boolean;
+  mgmt_note?: string;
+  vhosts: string[];
+  active_vhost: string;
+  totals: {
+    messages: number;
+    messages_ready: number;
+    messages_unacknowledged: number;
+    queues: number;
+    exchanges: number;
+    consumers: number;
+    connections: number;
+  };
+  exchanges: RabbitMQExchangeInfo[];
+  queues: RabbitMQQueueInfo[];
+  bindings: RabbitMQBindingInfo[];
+}
+
+export interface RabbitMQPeekMessage {
+  index: number;
+  exchange: string;
+  routing_key: string;
+  redelivered: boolean;
+  delivery_mode: number;
+  content_type?: string;
+  correlation_id?: string;
+  message_id?: string;
+  reply_to?: string;
+  timestamp?: string;
+  headers?: Record<string, unknown>;
+  payload: string;
+  is_binary?: boolean;
+  size_bytes: number;
+}
+
+export interface RabbitMQPeekResult {
+  queue: string;
+  vhost: string;
+  messages: RabbitMQPeekMessage[];
+  remaining_count: number;
+  duration_ms: number;
 }

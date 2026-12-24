@@ -141,3 +141,30 @@ func TestDevDockDocEditStreamFilterAndParser(t *testing.T) {
 		t.Fatalf("expected doc edit instructions in BuildPrompt when CanEditDoc=true, got:\n%s", p)
 	}
 }
+
+func TestExtractDevDockFSQueriesAndPrompt(t *testing.T) {
+	raw := "先读取文件：\n```devdock_query\n{\"fs_action\":\"list\",\"path\":\"\"}\n```\n```devdock_query\n{\"fs_action\":\"read\",\"path\":\"notes/day1.md\",\"start_line\":1,\"end_line\":50}\n```\n```devdock_query\n{\"fs_action\":\"search\",\"keyword\":\"周报\"}\n```"
+	specs := ExtractDevDockQueries(raw)
+	if len(specs) != 3 {
+		t.Fatalf("expected 3 fs specs, got %d: %+v", len(specs), specs)
+	}
+	if specs[0].FSAction != "list" || specs[0].Path != "" {
+		t.Fatalf("unexpected list spec: %+v", specs[0])
+	}
+	if specs[1].FSAction != "read" || specs[1].Path != "notes/day1.md" || specs[1].EndLine != 50 {
+		t.Fatalf("unexpected read spec: %+v", specs[1])
+	}
+	if specs[2].FSAction != "search" || specs[2].Keyword != "周报" {
+		t.Fatalf("unexpected search spec: %+v", specs[2])
+	}
+
+	p := BuildPrompt(StreamRequest{
+		CanEditDoc:         true,
+		CanReadWorkspaceFS: true,
+		Prompt:             "总结昨天的工作",
+		Context:            "已打开本地工作区目录：/tmp/work",
+	})
+	if !strings.Contains(p, "fs_action") || !strings.Contains(p, "devdock_doc_edit") {
+		t.Fatalf("expected workspace FS + doc edit instructions in BuildPrompt, got:\n%s", p)
+	}
+}

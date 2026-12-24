@@ -13,6 +13,7 @@ export interface AIStreamParams {
   connection_id?: string;
   scope?: 'current' | 'connection' | 'none';
   active_target?: string;
+  workspace_root?: string;
   can_edit_doc?: boolean;
   history?: AIChatMessage[];
 }

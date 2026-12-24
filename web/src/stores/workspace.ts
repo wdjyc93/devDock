@@ -277,7 +277,12 @@ interface WorkspaceState {
   resolveConfirm: (ok: boolean) => void;
 }
 
-const DEDICATED_WORKSPACE_SECTIONS = new Set<PrimarySection>(['sql', 'redis', 'es', 'ssh']);
+const DEDICATED_WORKSPACE_SECTIONS = new Set<PrimarySection>(['sql', 'redis', 'es', 'ssh', 'mq']);
+
+function tabKindToSection(kind: WorkspaceTab['kind']): PrimarySection {
+  if (kind === 'kafka' || kind === 'rabbitmq') return 'mq';
+  return kind;
+}
 
 function resolveSidebarOpen(
   currentOpen: boolean,
@@ -411,16 +416,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       const nextTabs = exists
         ? state.tabs.map((t) => (t.id === tab.id ? { ...t, ...tab } : t))
         : [...state.tabs, tab];
+      const nextSection = tabKindToSection(tab.kind);
 
       return {
         tabs: nextTabs,
         activeTabId: tab.id,
         splitTabId: null,
-        activeSection: tab.kind,
+        activeSection: nextSection,
         sidebarOpen: resolveSidebarOpen(
           state.sidebarOpen,
           state.settings.autoCollapseSidebarInWorkspace,
-          tab.kind
+          nextSection
         ),
       };
     }),
@@ -433,7 +439,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         state.activeTabId === id ? nextTabs[nextTabs.length - 1].id : state.activeTabId;
       const nextSplit = state.splitTabId === id ? null : state.splitTabId;
       const activeObj = nextTabs.find((t) => t.id === nextActive);
-      const nextSection = activeObj ? activeObj.kind : 'hub';
+      const nextSection = activeObj ? tabKindToSection(activeObj.kind) : 'hub';
       return {
         tabs: nextTabs,
         activeTabId: nextActive,
@@ -451,15 +457,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set((state) => {
       const target = state.tabs.find((t) => t.id === id);
       if (!target) return state;
+      const nextSection = tabKindToSection(target.kind);
       return {
         tabs: [target],
         activeTabId: target.id,
         splitTabId: null,
-        activeSection: target.kind,
+        activeSection: nextSection,
         sidebarOpen: resolveSidebarOpen(
           state.sidebarOpen,
           state.settings.autoCollapseSidebarInWorkspace,
-          target.kind
+          nextSection
         ),
       };
     }),
@@ -476,7 +483,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           ? state.splitTabId
           : null;
       const activeObj = nextTabs.find((t) => t.id === nextActive);
-      const nextSection = activeObj ? activeObj.kind : 'hub';
+      const nextSection = activeObj ? tabKindToSection(activeObj.kind) : 'hub';
       return {
         tabs: nextTabs,
         activeTabId: nextActive,
@@ -506,7 +513,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setActiveTab: (id) =>
     set((state) => {
       const tab = state.tabs.find((t) => t.id === id);
-      const nextSection = tab ? tab.kind : state.activeSection;
+      const nextSection = tab ? tabKindToSection(tab.kind) : state.activeSection;
       return {
         activeTabId: id,
         activeSection: nextSection,

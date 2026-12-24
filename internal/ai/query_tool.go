@@ -8,12 +8,16 @@ import (
 
 // DevDockQuerySpec represents one read-only query requested by the AI via a ```devdock_query block.
 type DevDockQuerySpec struct {
-	Database string `json:"database,omitempty"`
-	SQL      string `json:"sql,omitempty"`
-	Method   string `json:"method,omitempty"`
-	Path     string `json:"path,omitempty"`
-	Body     string `json:"body,omitempty"`
-	Raw      string `json:"-"`
+	Database  string `json:"database,omitempty"`
+	SQL       string `json:"sql,omitempty"`
+	Method    string `json:"method,omitempty"`
+	Path      string `json:"path,omitempty"`
+	Body      string `json:"body,omitempty"`
+	FSAction  string `json:"fs_action,omitempty"`
+	Keyword   string `json:"keyword,omitempty"`
+	StartLine int    `json:"start_line,omitempty"`
+	EndLine   int    `json:"end_line,omitempty"`
+	Raw       string `json:"-"`
 }
 
 // DevDockDocEditSpec represents one workspace document edit requested by the AI via a devdock_doc_edit block.
@@ -41,7 +45,7 @@ func ExtractDevDockQueries(markdown string) []DevDockQuerySpec {
 			continue
 		}
 		spec := parseDevDockQueryBody(raw)
-		if spec.SQL != "" || spec.Path != "" {
+		if spec.SQL != "" || spec.Path != "" || spec.FSAction != "" {
 			out = append(out, spec)
 		}
 	}
@@ -101,15 +105,39 @@ func parseDevDockQueryBody(raw string) DevDockQuerySpec {
 	spec := DevDockQuerySpec{Raw: raw}
 	if strings.HasPrefix(raw, "{") {
 		var payload struct {
-			Database string          `json:"database"`
-			DB       string          `json:"db"`
-			SQL      string          `json:"sql"`
-			Query    string          `json:"query"`
-			Method   string          `json:"method"`
-			Path     string          `json:"path"`
-			Body     json.RawMessage `json:"body"`
+			Database  string          `json:"database"`
+			DB        string          `json:"db"`
+			SQL       string          `json:"sql"`
+			Query     string          `json:"query"`
+			Method    string          `json:"method"`
+			Path      string          `json:"path"`
+			Body      json.RawMessage `json:"body"`
+			FSAction  string          `json:"fs_action"`
+			Action    string          `json:"action"`
+			Keyword   string          `json:"keyword"`
+			Pattern   string          `json:"pattern"`
+			StartLine int             `json:"start_line"`
+			EndLine   int             `json:"end_line"`
 		}
 		if json.Unmarshal([]byte(raw), &payload) == nil {
+			fsAction := strings.ToLower(strings.TrimSpace(payload.FSAction))
+			if fsAction == "" {
+				fsAction = strings.ToLower(strings.TrimSpace(payload.Action))
+			}
+			if fsAction == "list" || fsAction == "read" || fsAction == "search" {
+				spec.FSAction = fsAction
+				spec.Path = strings.TrimSpace(payload.Path)
+				spec.Keyword = strings.TrimSpace(payload.Keyword)
+				if spec.Keyword == "" {
+					spec.Keyword = strings.TrimSpace(payload.Pattern)
+				}
+				if spec.Keyword == "" {
+					spec.Keyword = strings.TrimSpace(payload.Query)
+				}
+				spec.StartLine = payload.StartLine
+				spec.EndLine = payload.EndLine
+				return spec
+			}
 			spec.Database = strings.TrimSpace(payload.Database)
 			if spec.Database == "" {
 				spec.Database = strings.TrimSpace(payload.DB)

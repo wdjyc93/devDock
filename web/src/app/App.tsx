@@ -1,12 +1,13 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Compass,
   Database,
   FileEdit,
   Globe,
   History,
+  Inbox,
   LayoutGrid,
+  MessageSquare,
   SearchCode,
   Shield,
   Terminal,
@@ -40,6 +41,12 @@ const RedisWorkspace = lazy(() =>
 const ESWorkspace = lazy(() =>
   import('@/modules/es/ESWorkspace').then((m) => ({ default: m.ESWorkspace }))
 );
+const KafkaWorkspace = lazy(() =>
+  import('@/modules/mq/KafkaWorkspace').then((m) => ({ default: m.KafkaWorkspace }))
+);
+const RabbitMQWorkspace = lazy(() =>
+  import('@/modules/mq/RabbitMQWorkspace').then((m) => ({ default: m.RabbitMQWorkspace }))
+);
 const SSHWorkspace = lazy(() =>
   import('@/modules/ssh/SSHWorkspace').then((m) => ({ default: m.SSHWorkspace }))
 );
@@ -57,9 +64,6 @@ const TunnelsWorkspace = lazy(() =>
 );
 const AuditWorkspace = lazy(() =>
   import('@/modules/audit/AuditWorkspace').then((m) => ({ default: m.AuditWorkspace }))
-);
-const RoadmapWorkspace = lazy(() =>
-  import('@/modules/roadmap/RoadmapWorkspace').then((m) => ({ default: m.RoadmapWorkspace }))
 );
 
 interface WorkspaceErrorBoundaryState {
@@ -239,6 +243,10 @@ export const App: React.FC = () => {
         return <Zap className="h-3.5 w-3.5 text-[var(--ds-redis)] shrink-0" strokeWidth={1.85} />;
       case 'es':
         return <SearchCode className="h-3.5 w-3.5 text-[var(--ds-es)] shrink-0" strokeWidth={1.85} />;
+      case 'kafka':
+        return <MessageSquare className="h-3.5 w-3.5 text-[var(--ds-kafka)] shrink-0" strokeWidth={1.85} />;
+      case 'rabbitmq':
+        return <Inbox className="h-3.5 w-3.5 text-[var(--ds-rabbitmq)] shrink-0" strokeWidth={1.85} />;
       case 'ssh':
         return <Terminal className="h-3.5 w-3.5 text-[var(--ds-ssh)] shrink-0" strokeWidth={1.85} />;
       case 'http':
@@ -251,8 +259,6 @@ export const App: React.FC = () => {
         return <Shield className="h-3.5 w-3.5 text-[var(--success)] shrink-0" strokeWidth={1.85} />;
       case 'audit':
         return <History className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.85} />;
-      case 'roadmap':
-        return <Compass className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.85} />;
       default:
         return <LayoutGrid className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.85} />;
     }
@@ -298,6 +304,20 @@ export const App: React.FC = () => {
       }
       const connEnv = data.environments.find((e) => e.id === conn.env_id);
       return <ESWorkspace key={conn.id} connection={conn} env={connEnv} />;
+    }
+    if (tab.kind === 'kafka') {
+      const conn = data.connections.find((c) => c.id === tab.connectionId);
+      if (!conn) {
+        return <div className="p-6 text-xs text-[var(--text-muted)]">该 Kafka 连接已不存在</div>;
+      }
+      return <KafkaWorkspace key={conn.id} connection={conn} />;
+    }
+    if (tab.kind === 'rabbitmq') {
+      const conn = data.connections.find((c) => c.id === tab.connectionId);
+      if (!conn) {
+        return <div className="p-6 text-xs text-[var(--text-muted)]">该 RabbitMQ 连接已不存在</div>;
+      }
+      return <RabbitMQWorkspace key={conn.id} connection={conn} />;
     }
     if (tab.kind === 'ssh') {
       if (tab.tunnelId) {
@@ -349,7 +369,15 @@ export const App: React.FC = () => {
     if (tab.kind === 'audit') {
       return <AuditWorkspace />;
     }
-    return <RoadmapWorkspace />;
+    return (
+      <ConnectionHub
+        connections={data.connections}
+        environments={data.environments}
+        tunnels={data.tunnels}
+        activeEnv={activeEnv}
+        onRefresh={() => refetch()}
+      />
+    );
   };
 
   if (isLoading) {
@@ -385,6 +413,8 @@ export const App: React.FC = () => {
       activeTab.kind === 'sql' ||
       activeTab.kind === 'redis' ||
       activeTab.kind === 'es' ||
+      activeTab.kind === 'kafka' ||
+      activeTab.kind === 'rabbitmq' ||
       activeTab.kind === 'ssh');
 
   return (

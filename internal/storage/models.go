@@ -65,6 +65,9 @@ type ConnectionConfig struct {
 	SkipTLSVerify bool   `json:"skip_tls_verify,omitempty"`
 	Sentinel      bool   `json:"sentinel,omitempty"`
 	MasterName    string `json:"master_name,omitempty"`
+	SASLMechanism string `json:"sasl_mechanism,omitempty"` // Kafka: PLAIN | SCRAM-SHA-256 | SCRAM-SHA-512
+	MgmtPort      int    `json:"mgmt_port,omitempty"`      // RabbitMQ Management HTTP port (default 15672)
+	MgmtTLS       bool   `json:"mgmt_tls,omitempty"`       // RabbitMQ Management HTTPS
 	ReadOnly      bool   `json:"read_only,omitempty"`
 	Notes         string `json:"notes,omitempty"`
 
@@ -86,7 +89,7 @@ type ConnectionSecret struct {
 type Connection struct {
 	ID        string           `json:"id"`
 	EnvID     string           `json:"env_id"`
-	Type      string           `json:"type"` // mysql | redis | ssh | es
+	Type      string           `json:"type"` // mysql | redis | ssh | es | kafka | rabbitmq
 	Name      string           `json:"name"`
 	TunnelID  string           `json:"tunnel_id,omitempty"`
 	Config    ConnectionConfig `json:"config"`

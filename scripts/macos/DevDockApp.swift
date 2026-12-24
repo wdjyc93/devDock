@@ -4,6 +4,7 @@ import WebKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private var window: NSWindow!
     private var webView: WKWebView!
+    private var unifiedToolbar: NSToolbar?
     private var serverProcess: Process?
     private var outputPipe: Pipe?
     private var outputBuffer = ""
@@ -200,6 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false
         let toolbar = NSToolbar(identifier: "DevDockUnifiedToolbar")
+        self.unifiedToolbar = toolbar
         window.toolbar = toolbar
         if #available(macOS 11.0, *) {
             window.toolbarStyle = .unifiedCompact
@@ -401,12 +403,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         alert.runModal()
     }
 
-    // Mark web content ready after initial app URL finishes loading and flush any pending Finder files
+    // Remove NSToolbar in macOS fullscreen so AppKit does not draw an empty titlebar strip over EnvTopBar
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        window.toolbar = nil
+        webView.evaluateJavaScript("document.documentElement.dataset.devdockFullscreen = 'true';", completionHandler: nil)
+    }
+
     func windowDidEnterFullScreen(_ notification: Notification) {
         webView.evaluateJavaScript("document.documentElement.dataset.devdockFullscreen = 'true';", completionHandler: nil)
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
+        if window.toolbar == nil, let toolbar = unifiedToolbar {
+            window.toolbar = toolbar
+            if #available(macOS 11.0, *) {
+                window.toolbarStyle = .unifiedCompact
+                window.titlebarSeparatorStyle = .none
+            }
+        }
         webView.evaluateJavaScript("document.documentElement.dataset.devdockFullscreen = 'false';", completionHandler: nil)
     }
 

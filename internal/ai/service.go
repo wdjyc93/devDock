@@ -69,13 +69,15 @@ type StreamRequest struct {
 	Prompt            string            `json:"prompt"`
 	Images            []ImageAttachment `json:"images,omitempty"`
 	Context           string            `json:"context,omitempty"`
-	ConnectionID      string            `json:"connection_id,omitempty"`
-	Scope             string            `json:"scope,omitempty"`         // current | connection
-	ActiveTarget      string            `json:"active_target,omitempty"` // activeDB or activeIndex
-	CanEditDoc        bool              `json:"can_edit_doc,omitempty"`
-	History           []ChatMessage     `json:"history,omitempty"`
-	CanQueryReadOnly  bool              `json:"-"` // Server-populated only; never trust client input
-	FinalSummaryOnly  bool              `json:"-"` // Server-populated on final synthesis round after max query rounds
+	ConnectionID       string            `json:"connection_id,omitempty"`
+	Scope              string            `json:"scope,omitempty"`          // current | connection
+	ActiveTarget       string            `json:"active_target,omitempty"`  // activeDB or activeIndex
+	WorkspaceRoot      string            `json:"workspace_root,omitempty"` // Active local folder opened in Text Editor
+	CanEditDoc         bool              `json:"can_edit_doc,omitempty"`
+	History            []ChatMessage     `json:"history,omitempty"`
+	CanQueryReadOnly   bool              `json:"-"` // Server-populated only; never trust client input
+	CanReadWorkspaceFS bool              `json:"-"` // Server-populated only when WorkspaceRoot resolves to an existing directory
+	FinalSummaryOnly   bool              `json:"-"` // Server-populated on final synthesis round after max query rounds
 	QueryEngine       string            `json:"-"` // "mysql" | "es"
 	QueryConnection   string            `json:"-"`
 	QueryRoundResults string            `json:"-"`
@@ -563,13 +565,24 @@ func BuildPrompt(req StreamRequest) string {
 
 	if req.CanEditDoc {
 		b.WriteString("你是 DevDock（本地多数据源开发工作台）内置技术助手。请严格遵循：\n")
-		b.WriteString("1. 结合下面给出的当前编辑器文档标题、格式与内容上下文作答，不要编造不存在的业务数据或接口。\n")
+		if req.CanReadWorkspaceFS {
+			b.WriteString("1. 结合下面给出的当前编辑器文档标题、格式、内容以及已打开本地工作区文件夹上下文作答，不要编造不存在的文件内容、业务数据或接口。\n")
+		} else {
+			b.WriteString("1. 结合下面给出的当前编辑器文档标题、格式与内容上下文作答，不要编造不存在的业务数据或接口。\n")
+		}
 	} else {
 		b.WriteString("你是 DevDock（本地多数据源开发工作台）内置只读技术助手。请严格遵循：\n")
-		b.WriteString("1. 仅根据下面给出的数据库 Schema / ES Mapping / 日志报错等上下文作答，不要编造不存在的字段或索引。\n")
+		if req.CanReadWorkspaceFS {
+			b.WriteString("1. 仅根据下面给出的工作区文件夹内容与上下文作答，不要编造不存在的文件或数据。\n")
+		} else {
+			b.WriteString("1. 仅根据下面给出的数据库 Schema / ES Mapping / 日志报错等上下文作答，不要编造不存在的字段或索引。\n")
+		}
 	}
 	if req.FinalSummaryOnly {
-		b.WriteString("2. 不要调用本地文件编辑、终端命令执行或浏览工具；本轮已关闭自动查询，严禁再输出任何 ```devdock_query 代码块。请立刻基于下面已查到的 `DevDock 只读查询实查结果`，直接输出最终结论与完整可执行的 SQL / ES DSL（如有个别未确认细节请顺带标注说明，但必须给出完整可用的最终答复）。\n")
+		b.WriteString("2. 不要调用本地文件编辑、终端命令执行或浏览工具；本轮已关闭自动查询，严禁再输出任何 ```devdock_query 代码块。请立刻基于下面已查到的 `DevDock 只读查询实查结果`，直接输出最终结论与完整可执行的 SQL / ES DSL 或整理结果（如有个别未确认细节请顺带标注说明，但必须给出完整可用的最终答复）。\n")
+		if req.CanEditDoc {
+			b.WriteString("   若用户要求写入当前工作区文档，仍可使用 ````devdock_doc_edit 代码块。\n")
+		}
 	} else if req.CanEditDoc {
 		b.WriteString("2. 不要调用本地文件系统编辑、终端命令执行或浏览工具；但当用户要求你在当前工作区文档中写入、追加、改写、补充、整理或修改内容时（例如“放在文档里”“写入文档”“帮我改一下”），请直接在回复中输出如下专用代码块，DevDock 会自动把内容写入工作区文档（禁止声称自己处于只读模式或无法修改工作区文档）：\n")
 		b.WriteString("   ````devdock_doc_edit\n")
@@ -578,9 +591,19 @@ func BuildPrompt(req StreamRequest) string {
 		b.WriteString("   - `mode` 取值：`\"replace\"` 表示替换当前文档内容（适合改写/整理/空文档直接写入），`\"append\"` 表示追加到当前文档末尾。\n")
 		b.WriteString("   - 若 `content` 中需要包含 Markdown 代码块，请确保外层使用四个反引号 ````devdock_doc_edit 并将内容以合法 JSON 字符串写入 `content`。\n")
 		b.WriteString("   - 输出该代码块后，再用 1~2 句话简要说明已修改或写入的内容。\n")
+		if req.CanReadWorkspaceFS {
+			appendWorkspaceFSQueryInstructions(&b)
+		}
 		if req.hasSandboxAttachments() && req.Provider != ProviderCodex && req.Provider != ProviderOllama {
 			b.WriteString("   - 若需要查看下方用户附加的图片或超长文本沙箱文件，允许使用只读文件查看工具读取。\n")
 		}
+	} else if req.CanReadWorkspaceFS {
+		if req.hasSandboxAttachments() && req.Provider != ProviderCodex && req.Provider != ProviderOllama {
+			b.WriteString("2. 不要调用任何文件编辑、终端命令执行或浏览工具（若下方附带了沙箱图片或超长文本文件，允许使用只读文件查看工具读取）；但你可以通过 DevDock 后端代理【只读】访问用户当前在编辑器中打开的工作区文件夹。\n")
+		} else {
+			b.WriteString("2. 不要调用任何文件编辑、终端命令执行或浏览工具；但你可以通过 DevDock 后端代理【只读】访问用户当前在编辑器中打开的工作区文件夹。\n")
+		}
+		appendWorkspaceFSQueryInstructions(&b)
 	} else if req.CanQueryReadOnly {
 		if req.hasSandboxAttachments() && req.Provider != ProviderCodex && req.Provider != ProviderOllama {
 			b.WriteString("2. 不要调用本地文件编辑、终端命令执行或浏览工具（若下方附带了沙箱图片或超长文本文件，允许使用只读文件查看工具读取）；但你可以且应当在需要核实真实表名/字段/关联关系/样例数据时，通过 DevDock 后端代理执行【严格只读】数据库/ES查询（写入/DDL 会被平台强制拦截，且不会暴露任何连接凭据）。\n")
@@ -711,16 +734,51 @@ func BuildPrompt(req StreamRequest) string {
 // BuildFollowUpPrompt composes a lightweight subsequent-round prompt for persistent CLI sessions
 // without re-sending the 24KB schema/history context.
 func BuildFollowUpPrompt(roundResults string, finalSummaryOnly bool) string {
+	return BuildFollowUpPromptForRequest(StreamRequest{FinalSummaryOnly: finalSummaryOnly}, roundResults)
+}
+
+// BuildFollowUpPromptForRequest composes a task-appropriate follow-up prompt after executing a round of read-only queries.
+func BuildFollowUpPromptForRequest(req StreamRequest, roundResults string) string {
 	var b strings.Builder
 	b.WriteString("--- DevDock 只读查询实查结果（已由工作台后端安全执行） ---\n")
 	b.WriteString(strings.TrimSpace(roundResults))
 	b.WriteString("\n--- 实查结果结束 ---\n")
-	if finalSummaryOnly {
+	if req.CanReadWorkspaceFS && !req.CanQueryReadOnly {
+		if req.FinalSummaryOnly {
+			b.WriteString("本轮只读读取已关闭，严禁再输出任何 ```devdock_query 代码块。请立刻基于以上已读取的文件内容给出最终整理与答复")
+			if req.CanEditDoc {
+				b.WriteString("（若用户要求写入当前工作区文档，请输出 ````devdock_doc_edit 代码块）")
+			}
+			b.WriteString("。")
+			return b.String()
+		}
+		b.WriteString("请基于以上工作区文件内容继续推理：若关键信息已足够，请直接输出最终结果")
+		if req.CanEditDoc {
+			b.WriteString("（若需写入当前工作区文档，请输出 ````devdock_doc_edit 代码块）")
+		}
+		b.WriteString("；若仍需读取其他文件，可继续输出 1~5 条 ```devdock_query 代码块。")
+		return b.String()
+	}
+	if req.FinalSummaryOnly {
 		b.WriteString("本轮只读查询已关闭，严禁再输出任何 ```devdock_query 代码块。请立刻基于以上全部实查结果给出精简结论（核心 4~5 列紧凑表格 + 1~3 句说明 + 必要 SQL）。")
 	} else {
 		b.WriteString("请严格使用知识库或实查结果中明确存在的库名、表名与字段名（严禁盲猜列名）。若关键结论已明确，请直接给出精简最终结论（核心 4~5 列紧凑表格 + 1~3 句说明 + 必要 SQL），不要做多余核查轮次；仅在确实缺少关键数据时再输出 1~3 条 ```devdock_query 代码块。")
 	}
 	return b.String()
+}
+
+func appendWorkspaceFSQueryInstructions(b *strings.Builder) {
+	b.WriteString("   - 【只读工作区文件访问】：用户当前已在编辑器中打开本地文件夹，你可以按需【只读】列举目录、搜索关键词或读取该文件夹内的本地文本文件（仅限当前打开的文件夹内部，无法越权读取外部目录）。\n")
+	b.WriteString("   - 需要读取工作区文件时，请在回复中输出 ```devdock_query 代码块（支持单轮并发输出 1~5 条，发出后等待回传结果，绝对不要声称自己无法读取当前工作区文件夹中的文件）：\n")
+	b.WriteString("     ```devdock_query\n")
+	b.WriteString("     {\"fs_action\":\"list\",\"path\":\"可选相对子目录，留空表示根目录\"}\n")
+	b.WriteString("     ```\n")
+	b.WriteString("     ```devdock_query\n")
+	b.WriteString("     {\"fs_action\":\"read\",\"path\":\"相对文件路径\",\"start_line\":1,\"end_line\":250}\n")
+	b.WriteString("     ```\n")
+	b.WriteString("     ```devdock_query\n")
+	b.WriteString("     {\"fs_action\":\"search\",\"keyword\":\"关键词\",\"path\":\"可选相对子目录\"}\n")
+	b.WriteString("     ```\n")
 }
 
 // ParseStreamLine extracts incremental text and error info from one NDJSON line emitted by a CLI.

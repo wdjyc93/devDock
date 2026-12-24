@@ -1,11 +1,11 @@
 import React from 'react';
 import {
-  Compass,
   Database,
   FileEdit,
   Globe,
   History,
   LayoutGrid,
+  MessageSquare,
   SearchCode,
   Settings,
   Terminal,
@@ -22,24 +22,26 @@ interface ActivityBarProps {
 interface NavItem {
   id: PrimarySection;
   label: string;
+  shortLabel: string;
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  iconColorClass?: string;
   tabTitle: string;
 }
 
 const TOP_ITEMS: NavItem[] = [
-  { id: 'hub', label: '连接中心', icon: LayoutGrid, tabTitle: '连接中心' },
-  { id: 'sql', label: '数据库 (SQL)', icon: Database, tabTitle: '数据库工作区' },
-  { id: 'redis', label: 'Redis 缓存', icon: Zap, tabTitle: 'Redis 工作区' },
-  { id: 'es', label: 'ES / OpenSearch DSL', icon: SearchCode, tabTitle: 'ES / OpenSearch' },
-  { id: 'ssh', label: 'SSH 终端与 SFTP', icon: Terminal, tabTitle: 'SSH 终端' },
-  { id: 'http', label: 'HTTP / API 调试器', icon: Globe, tabTitle: 'HTTP / API 调试' },
-  { id: 'editor', label: '文本编辑器 / 草稿本', icon: FileEdit, tabTitle: '文本编辑器' },
-  { id: 'devtools', label: '开发小工具箱', icon: Wrench, tabTitle: '开发小工具箱' },
+  { id: 'hub', label: '连接中心', shortLabel: '中心', icon: LayoutGrid, iconColorClass: 'text-sky-400', tabTitle: '连接中心' },
+  { id: 'sql', label: '数据库 (SQL)', shortLabel: 'SQL', icon: Database, iconColorClass: 'text-blue-400', tabTitle: '数据库工作区' },
+  { id: 'redis', label: 'Redis 缓存', shortLabel: 'Redis', icon: Zap, iconColorClass: 'text-orange-400', tabTitle: 'Redis 工作区' },
+  { id: 'es', label: 'ES / OpenSearch DSL', shortLabel: 'ES', icon: SearchCode, iconColorClass: 'text-teal-400', tabTitle: 'ES / OpenSearch' },
+  { id: 'mq', label: 'Kafka / RabbitMQ', shortLabel: 'MQ', icon: MessageSquare, iconColorClass: 'text-amber-400', tabTitle: '消息队列 (MQ)' },
+  { id: 'ssh', label: 'SSH 终端与 SFTP', shortLabel: 'SSH', icon: Terminal, iconColorClass: 'text-emerald-400', tabTitle: 'SSH 终端' },
+  { id: 'http', label: 'HTTP / API 调试器', shortLabel: 'API', icon: Globe, iconColorClass: 'text-violet-400', tabTitle: 'HTTP / API 调试' },
+  { id: 'editor', label: '文本编辑器 / 草稿本', shortLabel: '文本', icon: FileEdit, iconColorClass: 'text-sky-300', tabTitle: '文本编辑器' },
+  { id: 'devtools', label: '开发小工具箱', shortLabel: '工具', icon: Wrench, iconColorClass: 'text-slate-300', tabTitle: '开发小工具箱' },
 ];
 
 const BOTTOM_ITEMS: NavItem[] = [
-  { id: 'audit', label: '安全审计日志', icon: History, tabTitle: '安全审计日志' },
-  { id: 'roadmap', label: 'HTTP / MQ 路线', icon: Compass, tabTitle: '扩展模块路线' },
+  { id: 'audit', label: '安全审计日志', shortLabel: '审计', icon: History, tabTitle: '安全审计日志' },
 ];
 
 export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) => {
@@ -60,8 +62,7 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
       item.id === 'http' ||
       item.id === 'editor' ||
       item.id === 'devtools' ||
-      item.id === 'audit' ||
-      item.id === 'roadmap'
+      item.id === 'audit'
     ) {
       openTab({
         id: `tab-${item.id}`,
@@ -71,10 +72,32 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
       return;
     }
 
-    // For SQL / Redis / SSH icons: focus an existing matching tab first, otherwise open the first matching connection.
-    const existingTab = [...tabs].reverse().find((t) => t.kind === item.id);
+    // For SQL / Redis / ES / MQ / SSH icons: focus an existing matching tab first, otherwise open the first matching connection.
+    const existingTab = [...tabs]
+      .reverse()
+      .find((t) => (item.id === 'mq' ? t.kind === 'kafka' || t.kind === 'rabbitmq' : t.kind === item.id));
     if (existingTab) {
       setActiveTab(existingTab.id);
+      return;
+    }
+    if (item.id === 'mq') {
+      const mqConn = connections.find((c) => c.type === 'kafka' || c.type === 'rabbitmq');
+      if (mqConn) {
+        const mqKind = mqConn.type === 'rabbitmq' ? 'rabbitmq' : 'kafka';
+        openTab({
+          id: `${mqKind}-${mqConn.id}`,
+          title: mqConn.name,
+          kind: mqKind,
+          connectionId: mqConn.id,
+        });
+        return;
+      }
+      pushToast({
+        kind: 'info',
+        title: '当前环境暂无 Kafka / RabbitMQ 连接',
+        detail: '可在连接中心新建或切换顶栏环境',
+      });
+      openTab({ id: 'tab-hub', title: '连接中心', kind: 'hub' });
       return;
     }
     const targetType =
@@ -122,30 +145,41 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
         aria-label={item.label}
         aria-current={active ? 'page' : undefined}
         onClick={() => handleSelect(item)}
-        className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+        className={`flex w-full flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition-all cursor-pointer ${
           active
-            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-            : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            ? 'bg-[var(--accent)] text-white shadow-sm'
+            : 'text-[var(--chrome-text-muted)] hover:bg-[var(--chrome-hover)] hover:text-[var(--chrome-text)]'
         }`}
       >
-        <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2 : 1.75} />
+        <Icon
+          className={`h-4 w-4 shrink-0 ${active ? 'text-white' : item.iconColorClass || ''}`}
+          strokeWidth={active ? 2 : 1.85}
+        />
+        <span
+          className={`text-[11px] leading-tight tracking-tight ${
+            active ? 'font-semibold text-white' : 'font-medium'
+          }`}
+        >
+          {item.shortLabel}
+        </span>
       </button>
     );
   };
 
   return (
-    <aside className="flex w-12 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--bg-shell)] py-2.5 select-none">
-      <div className="flex flex-col items-center gap-1">{TOP_ITEMS.map(renderBtn)}</div>
-      <div className="flex flex-col items-center gap-1 border-t border-[var(--border-subtle)] pt-2">
+    <aside className="flex w-16 shrink-0 flex-col items-center justify-between border-r border-[var(--chrome-border)] bg-[var(--chrome-bg)] px-1.5 py-2 overflow-y-auto select-none">
+      <div className="flex w-full flex-col items-center gap-1">{TOP_ITEMS.map(renderBtn)}</div>
+      <div className="mt-2 flex w-full flex-col items-center gap-1 border-t border-[var(--chrome-border)] pt-2">
         {BOTTOM_ITEMS.map(renderBtn)}
         <button
           type="button"
           title="偏好设置"
           aria-label="偏好设置"
           onClick={openSettingsModal}
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="flex w-full flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[var(--chrome-text-muted)] transition-colors hover:bg-[var(--chrome-hover)] hover:text-[var(--chrome-text)] cursor-pointer"
         >
-          <Settings className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          <Settings className="h-4 w-4 shrink-0" strokeWidth={1.8} />
+          <span className="text-[11px] leading-tight font-medium">设置</span>
         </button>
       </div>
     </aside>

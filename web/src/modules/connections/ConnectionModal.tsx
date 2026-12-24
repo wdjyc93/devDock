@@ -15,6 +15,8 @@ const DEFAULT_PORTS: Record<string, number> = {
   mysql: 3306,
   redis: 6379,
   es: 9200,
+  kafka: 9092,
+  rabbitmq: 5672,
   ssh: 22,
 };
 
@@ -50,6 +52,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [tlsEnabled, setTlsEnabled] = useState(false);
   const [skipTLSVerify, setSkipTLSVerify] = useState(false);
   const [token, setToken] = useState('');
+  const [saslMechanism, setSaslMechanism] = useState<'PLAIN' | 'SCRAM-SHA-256' | 'SCRAM-SHA-512' | ''>('');
+  const [mgmtPort, setMgmtPort] = useState('15672');
+  const [mgmtTLS, setMgmtTLS] = useState(false);
   const [tunnelId, setTunnelId] = useState('');
   const [readOnly, setReadOnly] = useState(false);
   const [notes, setNotes] = useState('');
@@ -71,9 +76,13 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
           ? 'redis'
           : existing.type === 'es'
             ? 'es'
-            : existing.type === 'ssh'
-              ? 'ssh'
-              : 'mysql';
+            : existing.type === 'kafka'
+              ? 'kafka'
+              : existing.type === 'rabbitmq'
+                ? 'rabbitmq'
+                : existing.type === 'ssh'
+                  ? 'ssh'
+                  : 'mysql';
       setType(normalizedType);
       setEnvId(existing.env_id);
       setName(cloningConnectionId ? `${existing.name} (副本)` : existing.name);
@@ -91,6 +100,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       setTlsEnabled(Boolean(existing.config.tls));
       setSkipTLSVerify(Boolean(existing.config.skip_tls_verify));
       setToken('');
+      setSaslMechanism(
+        (existing.config.sasl_mechanism as 'PLAIN' | 'SCRAM-SHA-256' | 'SCRAM-SHA-512' | '') || ''
+      );
+      setMgmtPort(String(existing.config.mgmt_port || 15672));
+      setMgmtTLS(Boolean(existing.config.mgmt_tls));
       setTunnelId(existing.tunnel_id || '');
       setReadOnly(Boolean(existing.config.read_only));
       setNotes(existing.config.notes || '');
@@ -112,6 +126,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       setTlsEnabled(false);
       setSkipTLSVerify(false);
       setToken('');
+      setSaslMechanism('');
+      setMgmtPort('15672');
+      setMgmtTLS(false);
       setTunnelId('');
       setReadOnly(false);
       setNotes('');
@@ -131,7 +148,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     setParsingPaste(true);
     try {
       const p = await api.parseConnectionText(src);
-      if (p.type && ['mysql', 'redis', 'es', 'ssh'].includes(p.type)) {
+      if (p.type && ['mysql', 'redis', 'es', 'kafka', 'rabbitmq', 'ssh'].includes(p.type)) {
         setType(p.type);
       }
       if (p.name && !name.trim()) setName(p.name);
@@ -198,11 +215,17 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
         host: trimmedHost,
         port: resolvedPort,
         username: username.trim(),
-        database: type !== 'ssh' ? database.trim() : undefined,
+        database: type !== 'ssh' && type !== 'kafka' ? database.trim() : undefined,
         auth_type: type === 'ssh' ? authType : undefined,
         default_path: type === 'ssh' ? defaultPath.trim() : undefined,
-        tls: type === 'es' ? tlsEnabled : undefined,
-        skip_tls_verify: type === 'es' && tlsEnabled ? skipTLSVerify : undefined,
+        tls: type === 'es' || type === 'kafka' || type === 'rabbitmq' ? tlsEnabled : undefined,
+        skip_tls_verify:
+          (type === 'es' || type === 'kafka' || type === 'rabbitmq') && tlsEnabled
+            ? skipTLSVerify
+            : undefined,
+        sasl_mechanism: type === 'kafka' && saslMechanism ? saslMechanism : undefined,
+        mgmt_port: type === 'rabbitmq' && mgmtPort.trim() ? Number(mgmtPort) || 15672 : undefined,
+        mgmt_tls: type === 'rabbitmq' ? mgmtTLS : undefined,
         sentinel: type === 'redis' ? sentinel : undefined,
         master_name: type === 'redis' && sentinel ? masterName.trim() : undefined,
         read_only: readOnly,
@@ -314,12 +337,14 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
           </div>
 
           {/* Type selector */}
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
             {(
               [
                 ['mysql', 'MySQL', 'border-[var(--ds-mysql)]/50 bg-[var(--ds-mysql-soft)] text-[var(--ds-mysql)]'],
                 ['redis', 'Redis', 'border-[var(--ds-redis)]/50 bg-[var(--ds-redis-soft)] text-[var(--ds-redis)]'],
                 ['es', 'ES / OpenSearch', 'border-[var(--ds-es)]/50 bg-[var(--ds-es-soft)] text-[var(--ds-es)]'],
+                ['kafka', 'Kafka', 'border-[var(--ds-kafka)]/50 bg-[var(--ds-kafka-soft)] text-[var(--ds-kafka)]'],
+                ['rabbitmq', 'RabbitMQ', 'border-[var(--ds-rabbitmq)]/50 bg-[var(--ds-rabbitmq-soft)] text-[var(--ds-rabbitmq)]'],
                 ['ssh', 'SSH 服务器', 'border-[var(--ds-ssh)]/50 bg-[var(--ds-ssh-soft)] text-[var(--ds-ssh)]'],
               ] as const
             ).map(([k, label, activeStyle]) => (
@@ -330,7 +355,12 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   setType(k);
                   if (DEFAULT_PORTS[k]) setPort(String(DEFAULT_PORTS[k]));
                   if ((k === 'mysql' || k === 'ssh') && username === '') setUsername('root');
-                  if ((k === 'redis' || k === 'es') && username === 'root') setUsername('');
+                  if (
+                    (k === 'redis' || k === 'es' || k === 'kafka' || k === 'rabbitmq') &&
+                    username === 'root'
+                  ) {
+                    setUsername('');
+                  }
                 }}
                 className={`h-8 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
                   type === k
@@ -381,7 +411,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   ? '哨兵地址（多个用逗号分隔）'
                   : type === 'es'
                     ? '节点地址 / URL（如 127.0.0.1 或 https://es.host）'
-                    : '主机地址'}
+                    : type === 'kafka'
+                      ? 'Broker 地址（多节点用逗号分隔，如 b1:9092,b2:9092）'
+                      : '主机地址'}
               </label>
               <input
                 value={host}
@@ -389,7 +421,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 placeholder={
                   type === 'redis' && sentinel
                     ? '10.0.0.10 或 host1:26380,host2:26380'
-                    : '127.0.0.1'
+                    : type === 'kafka'
+                      ? '127.0.0.1 或 kafka1:9092,kafka2:9092'
+                      : '127.0.0.1'
                 }
                 className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
               />
@@ -414,7 +448,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   ? 'ACL 用户名 (可选)'
                   : type === 'es'
                     ? '用户名 (Basic Auth 可选，如 elastic)'
-                    : '用户名'}
+                    : type === 'kafka'
+                      ? 'SASL 用户名 (无认证留空)'
+                      : type === 'rabbitmq'
+                        ? '用户名 (如 guest)'
+                        : '用户名'}
               </label>
               <input
                 name="devdock-conn-user"
@@ -542,6 +580,26 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
                 />
               </div>
+            ) : type === 'kafka' ? (
+              <div>
+                <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                  SASL 认证机制
+                </label>
+                <select
+                  value={saslMechanism}
+                  onChange={(e) =>
+                    setSaslMechanism(
+                      e.target.value as 'PLAIN' | 'SCRAM-SHA-256' | 'SCRAM-SHA-512' | ''
+                    )
+                  }
+                  className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-xs outline-none focus:border-[var(--accent)]"
+                >
+                  <option value="">自动 / 无 SASL 认证</option>
+                  <option value="PLAIN">PLAIN</option>
+                  <option value="SCRAM-SHA-256">SCRAM-SHA-256</option>
+                  <option value="SCRAM-SHA-512">SCRAM-SHA-512</option>
+                </select>
+              </div>
             ) : (
               <div>
                 <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
@@ -549,12 +607,22 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                     ? '默认 DB 编号 (0-15)'
                     : type === 'es'
                       ? '默认索引名 (可选)'
-                      : '默认数据库名 (可选)'}
+                      : type === 'rabbitmq'
+                        ? 'Virtual Host (默认 /)'
+                        : '默认数据库名 (可选)'}
                 </label>
                 <input
                   value={database}
                   onChange={(e) => setDatabase(e.target.value)}
-                  placeholder={type === 'redis' ? '0' : type === 'es' ? '例如 orders-*' : '例如 app_db'}
+                  placeholder={
+                    type === 'redis'
+                      ? '0'
+                      : type === 'es'
+                        ? '例如 orders-*'
+                        : type === 'rabbitmq'
+                          ? '/'
+                          : '例如 app_db'
+                  }
                   className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
                 />
               </div>
@@ -619,6 +687,84 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   }
                   className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
                 />
+              </div>
+            </div>
+          )}
+
+          {type === 'kafka' && (
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={tlsEnabled}
+                    onChange={(e) => setTlsEnabled(e.target.checked)}
+                    className="rounded accent-[var(--accent)]"
+                  />
+                  启用 TLS 加密传输 (SSL / SASL_SSL)
+                </label>
+                {tlsEnabled && (
+                  <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={skipTLSVerify}
+                      onChange={(e) => setSkipTLSVerify(e.target.checked)}
+                      className="rounded accent-[var(--accent)]"
+                    />
+                    忽略自签名证书校验
+                  </label>
+                )}
+              </div>
+            </div>
+          )}
+
+          {type === 'rabbitmq' && (
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 space-y-2.5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 items-end">
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                    Management HTTP 端口（用于拉取 Queue/Exchange 拓扑，默认 15672）
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={mgmtPort}
+                    onChange={(e) => setMgmtPort(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                    placeholder="15672"
+                    className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <label className="flex h-8 items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={mgmtTLS}
+                    onChange={(e) => setMgmtTLS(e.target.checked)}
+                    className="rounded accent-[var(--accent)]"
+                  />
+                  Management API 使用 HTTPS
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={tlsEnabled}
+                    onChange={(e) => setTlsEnabled(e.target.checked)}
+                    className="rounded accent-[var(--accent)]"
+                  />
+                  启用 AMQPS (TLS)
+                </label>
+                {tlsEnabled && (
+                  <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={skipTLSVerify}
+                      onChange={(e) => setSkipTLSVerify(e.target.checked)}
+                      className="rounded accent-[var(--accent)]"
+                    />
+                    忽略自签名证书校验
+                  </label>
+                )}
               </div>
             </div>
           )}

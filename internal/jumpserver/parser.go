@@ -9,7 +9,7 @@ import (
 
 // ParsedConnection represents connection parameters extracted from JumpServer text blocks, CLI commands, or URIs.
 type ParsedConnection struct {
-	Type     string `json:"type"` // mysql | redis | es | ssh
+	Type     string `json:"type"` // mysql | redis | es | ssh | kafka | rabbitmq
 	Name     string `json:"name,omitempty"`
 	Host     string `json:"host,omitempty"`
 	Port     int    `json:"port,omitempty"`
@@ -94,6 +94,17 @@ func parseURI(raw string) (ParsedConnection, bool) {
 			out.TLS = true
 		} else {
 			out.Port = 9200
+		}
+	case "kafka":
+		out.Type = "kafka"
+		out.Port = 9092
+	case "amqp", "amqps":
+		out.Type = "rabbitmq"
+		out.TLS = scheme == "amqps"
+		if out.TLS {
+			out.Port = 5671
+		} else {
+			out.Port = 5672
 		}
 	default:
 		out.Type = "mysql"

@@ -3,7 +3,9 @@ import {
   Database,
   FileEdit,
   Globe,
+  Inbox,
   Lock,
+  MessageSquare,
   Plus,
   Search,
   SearchCode,
@@ -30,7 +32,7 @@ interface CommandItem {
   title: string;
   subtitle?: string;
   badge?: string;
-  icon: 'sql' | 'redis' | 'es' | 'ssh' | 'http' | 'editor' | 'tool' | 'env' | 'ai' | 'action';
+  icon: 'sql' | 'redis' | 'es' | 'kafka' | 'rabbitmq' | 'ssh' | 'http' | 'editor' | 'tool' | 'env' | 'ai' | 'action';
   run: (split: boolean) => void;
 }
 
@@ -100,9 +102,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           ? 'redis'
           : c.type === 'es'
             ? 'es'
-            : c.type === 'ssh'
-              ? 'ssh'
-              : 'sql';
+            : c.type === 'kafka'
+              ? 'kafka'
+              : c.type === 'rabbitmq'
+                ? 'rabbitmq'
+                : c.type === 'ssh'
+                  ? 'ssh'
+                  : 'sql';
       list.push({
         id: `conn-${c.id}`,
         group: '数据源连接',
@@ -261,6 +267,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         return <Zap className="h-4 w-4 text-[var(--ds-redis)]" strokeWidth={1.8} />;
       case 'es':
         return <SearchCode className="h-4 w-4 text-[var(--ds-es)]" strokeWidth={1.8} />;
+      case 'kafka':
+        return <MessageSquare className="h-4 w-4 text-[var(--ds-kafka)]" strokeWidth={1.8} />;
+      case 'rabbitmq':
+        return <Inbox className="h-4 w-4 text-[var(--ds-rabbitmq)]" strokeWidth={1.8} />;
       case 'ssh':
         return <Terminal className="h-4 w-4 text-[var(--ds-ssh)]" strokeWidth={1.8} />;
       case 'http':

@@ -20,11 +20,19 @@ import type {
   HTTPSavedRequest,
   JumpServerAsset,
   JumpServerConfigSummary,
+  KafkaConsumerGroupDetail,
+  KafkaOverview,
+  KafkaPeekResult,
+  KafkaProduceResult,
+  KafkaRecordHeader,
+  KafkaTopicDetail,
   LocalFSEntry,
   LocalFSQuickDir,
   LocalFSReadResult,
   ParsedConnectionPayload,
   Project,
+  RabbitMQOverview,
+  RabbitMQPeekResult,
   RedisInfoSummary,
   RedisKeyDetail,
   RedisScanResult,
@@ -722,4 +730,112 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ root, path }),
     }),
+
+  // Kafka Driver
+  kafkaOverview: (connId: string) =>
+    request<KafkaOverview>(`/api/v1/kafka/${encodeURIComponent(connId)}/overview`),
+
+  kafkaTopicDetail: (connId: string, topic: string) =>
+    request<KafkaTopicDetail>(
+      `/api/v1/kafka/${encodeURIComponent(connId)}/topic?topic=${encodeURIComponent(topic)}`
+    ),
+
+  kafkaGroupDetail: (connId: string, group: string) =>
+    request<KafkaConsumerGroupDetail>(
+      `/api/v1/kafka/${encodeURIComponent(connId)}/group?group=${encodeURIComponent(group)}`
+    ),
+
+  kafkaPeek: (
+    connId: string,
+    payload: {
+      topic: string;
+      partition: number;
+      mode: 'latest' | 'earliest' | 'offset';
+      offset?: number;
+      limit?: number;
+      filter?: string;
+    }
+  ) =>
+    request<KafkaPeekResult>(`/api/v1/kafka/${encodeURIComponent(connId)}/peek`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  kafkaProduce: (
+    connId: string,
+    payload: {
+      topic: string;
+      partition: number;
+      key: string;
+      value: string;
+      headers?: KafkaRecordHeader[];
+      confirmed?: boolean;
+    }
+  ) =>
+    request<KafkaProduceResult>(`/api/v1/kafka/${encodeURIComponent(connId)}/produce`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  kafkaCreateTopic: (
+    connId: string,
+    payload: { topic: string; partitions: number; replication_factor: number; confirmed?: boolean }
+  ) =>
+    request<{ ok: boolean }>(`/api/v1/kafka/${encodeURIComponent(connId)}/topics`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  kafkaDeleteTopic: (connId: string, topic: string, confirmed = false) =>
+    request<{ ok: boolean }>(
+      `/api/v1/kafka/${encodeURIComponent(connId)}/topics?topic=${encodeURIComponent(topic)}&confirmed=${confirmed}`,
+      { method: 'DELETE' }
+    ),
+
+  // RabbitMQ Driver
+  rabbitmqOverview: (connId: string, vhost = '') =>
+    request<RabbitMQOverview>(
+      `/api/v1/rabbitmq/${encodeURIComponent(connId)}/overview?vhost=${encodeURIComponent(vhost)}`
+    ),
+
+  rabbitmqPeek: (
+    connId: string,
+    payload: { vhost?: string; queue: string; count?: number }
+  ) =>
+    request<RabbitMQPeekResult>(`/api/v1/rabbitmq/${encodeURIComponent(connId)}/peek`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  rabbitmqPublish: (
+    connId: string,
+    payload: {
+      vhost?: string;
+      exchange: string;
+      routing_key: string;
+      content_type?: string;
+      persistent?: boolean;
+      correlation_id?: string;
+      message_id?: string;
+      headers?: Record<string, string>;
+      body: string;
+      confirmed?: boolean;
+    }
+  ) =>
+    request<{ ok: boolean }>(`/api/v1/rabbitmq/${encodeURIComponent(connId)}/publish`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  rabbitmqPurge: (
+    connId: string,
+    payload: { vhost?: string; queue: string; confirmed?: boolean }
+  ) =>
+    request<{ ok: boolean; purged: number }>(
+      `/api/v1/rabbitmq/${encodeURIComponent(connId)}/purge`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 };

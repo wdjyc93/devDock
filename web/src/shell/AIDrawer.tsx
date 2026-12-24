@@ -1023,6 +1023,7 @@ export const AIDrawer: React.FC = () => {
           connection_id: includeContext ? requestContext?.connectionId : undefined,
           scope: activeScope,
           active_target: requestContext?.activeTarget,
+          workspace_root: includeContext ? requestContext?.workspaceRoot : undefined,
           can_edit_doc: requestContext?.source === 'editor' && Boolean(requestApplyHandler),
           history,
         },
@@ -1973,7 +1974,7 @@ export const AIDrawer: React.FC = () => {
                                   <span className="text-[var(--text-primary)]">{runningEv.label}</span>
                                 ) : (
                                   <>
-                                    正在执行只读查询
+                                    {runningEv.engine === 'fs' ? '正在读取工作区' : '正在执行只读查询'}
                                     {doneCount > 0 ? `（已完成 ${doneCount} 条）` : ''}：
                                     <span className="font-mono-code text-[var(--text-primary)]">
                                       {runningEv.label}
@@ -1984,7 +1985,9 @@ export const AIDrawer: React.FC = () => {
                             ) : (
                               <span className="truncate text-[var(--text-secondary)]">
                                 {doneCount > 0
-                                  ? `已执行 ${doneCount} 次只读查询`
+                                  ? displayEvents.some((e) => e.engine === 'fs')
+                                    ? `已读取 ${doneCount} 次工作区文件`
+                                    : `已执行 ${doneCount} 次只读查询`
                                   : '只读查询记录'}
                                 {totalMs > 0 && (
                                   <span className="text-[var(--text-muted)] tabular-nums">
