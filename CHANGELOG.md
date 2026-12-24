@@ -2,6 +2,14 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.37 (2026-12-25)
+
+- **修复 Codex CLI 多段消息导致的工作区读取提前中断问题**：
+  - 修复 `Stream()` 与流式解析器在 Codex 同一轮先输出过渡提示语（`item_0`）、再输出 `devdock_query`（`item_1`）时，后续 `agent_message` 因不与前文同前缀而被静默丢弃的问题，现通过 `streamLineTracker` 按 `item.id` 分段完整拼接并去重增量更新。
+  - 补充本地工作区只读文件检索（`fs_action`）多轮迭代与 `devdock_doc_edit` 写入的 `BuildPrompt` 引导语，避免多轮读文件时误引导为 SQL/DSL。
+
+---
+
 ## v0.2.32 (2026-12-24)
 
 - **SQL 结果表格边界与执行工具栏稳定性优化**：

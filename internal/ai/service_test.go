@@ -55,6 +55,32 @@ func TestParseStreamLine(t *testing.T) {
 	}
 }
 
+func TestStreamTrackerCodexMultiAgentMessages(t *testing.T) {
+	var tracker streamLineTracker
+	var out strings.Builder
+	lines := []string{
+		`{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"还没写好，日报.txt 目前是空的。"}}`,
+		`{"type":"item.updated","item":{"id":"item_1","type":"agent_message","text":"` + "```" + `devdock_query\n{\"fs_action\":\"read\","}}`,
+		`{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"` + "```" + `devdock_query\n{\"fs_action\":\"read\",\"path\":\".codex/skills/daily-work-report/SKILL.md\"}\n` + "```" + `"}}`,
+	}
+	for _, ln := range lines {
+		chunk, errMsg := tracker.consume(ProviderCodex, ln)
+		if errMsg != "" {
+			t.Fatalf("unexpected error: %s", errMsg)
+		}
+		out.WriteString(chunk)
+	}
+
+	full := out.String()
+	if !strings.Contains(full, "还没写好") {
+		t.Fatalf("expected item_0 commentary preserved, got %q", full)
+	}
+	specs := ExtractDevDockQueries(full)
+	if len(specs) != 1 || specs[0].FSAction != "read" || specs[0].Path != ".codex/skills/daily-work-report/SKILL.md" {
+		t.Fatalf("expected item_1 devdock_query preserved and parsed, got %+v (full=%q)", specs, full)
+	}
+}
+
 func TestBuildPromptAndInvocation(t *testing.T) {
 	p := BuildPrompt(StreamRequest{
 		Task:    "sql_gen",

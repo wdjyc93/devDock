@@ -684,7 +684,21 @@ func BuildPrompt(req StreamRequest) string {
 	if qr := strings.TrimSpace(req.QueryRoundResults); qr != "" {
 		b.WriteString("\n--- DevDock 只读查询实查结果（已由工作台后端安全执行） ---\n")
 		b.WriteString(qr)
-		if req.FinalSummaryOnly {
+		if req.CanReadWorkspaceFS && !req.CanQueryReadOnly {
+			if req.FinalSummaryOnly {
+				b.WriteString("\n本轮只读读取已结束，严禁再输出任何 ```devdock_query 代码块。请立刻基于以上已读取的文件内容给出最终整理与答复")
+				if req.CanEditDoc {
+					b.WriteString("（若用户要求写入当前工作区文档，请输出 ````devdock_doc_edit 代码块）")
+				}
+				b.WriteString("。\n")
+			} else {
+				b.WriteString("\n请基于以上工作区文件内容继续推理：若信息已足够，请直接输出最终结果")
+				if req.CanEditDoc {
+					b.WriteString("（若需写入当前工作区文档，请输出 ````devdock_doc_edit 代码块）")
+				}
+				b.WriteString("；若仍需读取其他文件，可继续输出 1~5 条 ```devdock_query 代码块。\n")
+			}
+		} else if req.FinalSummaryOnly {
 			b.WriteString("\n本轮只读查询已结束，请直接根据以上全部实查结果给出最终结论、字段映射与完整可执行的 SQL/DSL（禁止输出 devdock_query 代码块）。\n")
 		} else {
 			b.WriteString("\n请基于以上实查结果继续推理：若仍需查询下钻，可继续输出 ```devdock_query 代码块；若信息已充分，请直接输出最终分析或完整可执行 SQL/DSL（勿重复此前已输出的前言，也不要输出 devdock_query 块）。\n")
@@ -944,6 +958,122 @@ func ParseStreamLine(provider ProviderID, line string, emittedSoFar string) (del
 		return "", "", ""
 	}
 	return "", "", ""
+}
+
+// streamLineTracker aggregates streaming CLI lines across multi-message turns
+// (notably Codex `item.completed` / `item.updated` emitting commentary and tool blocks as distinct items).
+type streamLineTracker struct {
+	emitted       strings.Builder
+	codexItemID   string
+	codexItemText string
+}
+
+func (t *streamLineTracker) consume(provider ProviderID, line string) (chunk string, errMsg string) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
+		return "", ""
+	}
+
+	if provider == ProviderCodex {
+		var ev struct {
+			Type  string `json:"type"`
+			Delta string `json:"delta"`
+			Item  *struct {
+				ID   string `json:"id"`
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"item"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal([]byte(trimmed), &ev) != nil {
+			return "", ""
+		}
+		if ev.Type == "error" && ev.Message != "" {
+			return "", ev.Message
+		}
+		if ev.Delta != "" {
+			t.emitted.WriteString(ev.Delta)
+			return ev.Delta, ""
+		}
+		if ev.Item != nil && ev.Item.Type == "agent_message" && ev.Item.Text != "" {
+			if ev.Item.ID != "" {
+				if ev.Item.ID == t.codexItemID {
+					if strings.HasPrefix(ev.Item.Text, t.codexItemText) {
+						rem := ev.Item.Text[len(t.codexItemText):]
+						t.codexItemText = ev.Item.Text
+						if rem != "" {
+							t.emitted.WriteString(rem)
+						}
+						return rem, ""
+					}
+					t.codexItemText = ev.Item.Text
+					return "", ""
+				}
+				t.codexItemID = ev.Item.ID
+				t.codexItemText = ev.Item.Text
+				prefix := ""
+				if t.emitted.Len() > 0 && !strings.HasSuffix(t.emitted.String(), "\n") {
+					prefix = "\n\n"
+				} else if t.emitted.Len() > 0 && !strings.HasSuffix(t.emitted.String(), "\n\n") {
+					prefix = "\n"
+				}
+				out := prefix + ev.Item.Text
+				t.emitted.WriteString(out)
+				return out, ""
+			}
+
+			// Fallback when item.id is absent: append new agent_message blocks while deduplicating incremental updates.
+			if t.codexItemText == "" && strings.HasPrefix(ev.Item.Text, t.emitted.String()) {
+				rem := ev.Item.Text[t.emitted.Len():]
+				t.codexItemText = ev.Item.Text
+				if rem != "" {
+					t.emitted.WriteString(rem)
+				}
+				return rem, ""
+			}
+			if t.codexItemText != "" && strings.HasPrefix(ev.Item.Text, t.codexItemText) {
+				rem := ev.Item.Text[len(t.codexItemText):]
+				t.codexItemText = ev.Item.Text
+				if rem != "" {
+					t.emitted.WriteString(rem)
+				}
+				return rem, ""
+			}
+			if ev.Item.Text != t.codexItemText {
+				t.codexItemText = ev.Item.Text
+				prefix := ""
+				if t.emitted.Len() > 0 && !strings.HasSuffix(t.emitted.String(), "\n") {
+					prefix = "\n\n"
+				} else if t.emitted.Len() > 0 && !strings.HasSuffix(t.emitted.String(), "\n\n") {
+					prefix = "\n"
+				}
+				out := prefix + ev.Item.Text
+				t.emitted.WriteString(out)
+				return out, ""
+			}
+		}
+		return "", ""
+	}
+
+	delta, full, eMsg := ParseStreamLine(provider, line, t.emitted.String())
+	if delta != "" {
+		t.emitted.WriteString(delta)
+		return delta, eMsg
+	}
+	if full != "" {
+		if strings.HasPrefix(full, t.emitted.String()) {
+			rem := full[t.emitted.Len():]
+			if rem != "" {
+				t.emitted.WriteString(rem)
+			}
+			return rem, eMsg
+		}
+		if t.emitted.Len() == 0 {
+			t.emitted.WriteString(full)
+			return full, eMsg
+		}
+	}
+	return "", eMsg
 }
 
 const (
@@ -1213,7 +1343,7 @@ func (s *Service) Stream(
 		return fmt.Errorf("启动 %s 失败: %w", chosen.Name, err)
 	}
 
-	var emitted strings.Builder
+	var tracker streamLineTracker
 	var nonJSONFallback strings.Builder
 	var streamErr string
 
@@ -1221,24 +1351,12 @@ func (s *Service) Stream(
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
-		delta, full, eMsg := ParseStreamLine(chosen.ID, line, emitted.String())
+		chunk, eMsg := tracker.consume(chosen.ID, line)
 		if eMsg != "" {
 			streamErr = eMsg
 		}
-		if delta != "" {
-			emitted.WriteString(delta)
-			onDelta(delta)
-		} else if full != "" {
-			if strings.HasPrefix(full, emitted.String()) {
-				rem := full[len(emitted.String()):]
-				if rem != "" {
-					emitted.WriteString(rem)
-					onDelta(rem)
-				}
-			} else if emitted.Len() == 0 {
-				emitted.WriteString(full)
-				onDelta(full)
-			}
+		if chunk != "" {
+			onDelta(chunk)
 		} else {
 			trimmed := strings.TrimSpace(line)
 			if trimmed != "" && !strings.HasPrefix(trimmed, "{") {
@@ -1252,7 +1370,7 @@ func (s *Service) Stream(
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if emitted.Len() == 0 && nonJSONFallback.Len() > 0 && waitErr == nil && streamErr == "" {
+	if tracker.emitted.Len() == 0 && nonJSONFallback.Len() > 0 && waitErr == nil && streamErr == "" {
 		onDelta(nonJSONFallback.String())
 	}
 	if streamErr != "" {
