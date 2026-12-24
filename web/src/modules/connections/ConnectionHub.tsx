@@ -485,8 +485,8 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
     <div className="flex h-full flex-col overflow-auto bg-[var(--bg-canvas)] px-6 py-5">
       <div className="mx-auto w-full max-w-[1140px]">
         {/* Header bar */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
                 连接中心
@@ -510,7 +510,10 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                 {envScopedConnections.length} 个连接
               </span>
             </div>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">
+            <p
+              title="集中管理当前环境下的数据库、缓存、搜索、消息队列与主机连接，点击卡片直接进入工作区"
+              className="mt-1 truncate text-xs text-[var(--text-muted)]"
+            >
               集中管理当前环境下的数据库、缓存、搜索、消息队列与主机连接，点击卡片直接进入工作区
             </p>
           </div>
@@ -586,13 +589,13 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="flex h-[30px] w-56 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] px-2.5 focus-within:border-[var(--accent)] transition-colors">
+            <div className="flex h-[30px] w-60 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] px-2.5 sm:w-64 focus-within:border-[var(--accent)] transition-colors">
               <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索连接名、主机或备注..."
+                placeholder="搜索连接、主机或备注..."
                 className="w-full bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
               />
             </div>
