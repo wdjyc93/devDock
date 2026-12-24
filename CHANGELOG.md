@@ -2,6 +2,20 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.30 (2026-12-24)
+
+- **Kafka & RabbitMQ 消息队列工作区上线**：
+  - 支持 `Kafka`（纯 Go `franz-go` / `kadm`，支持 SSH 跳板机隧道、TLS 与 SASL `PLAIN` / `SCRAM-SHA-256` / `SCRAM-SHA-512`）与 `RabbitMQ`（AMQP 0-9-1 + Management HTTP API 拓扑查询，不可达时自动降级 AMQP 直连）。
+  - 提供 Kafka Topic/Partition 水位线与 Consumer Group Lag 监控、多模式消息预览（latest/earliest/offset + 过滤）、消息生产与 Topic 管理；提供 RabbitMQ 零丢失安全 Peek（`basic.get` + `Nack(requeue=true)`）、消息发布、队列 Purge 及 Exchange/Queue 绑定拓扑表。
+  - 支持 `kafka://` / `amqp://` / `amqps://` URI 智能识别、只读与生产环境安全确认弹窗及审计日志记录。
+- **方案 B 壳层视觉升级与导航栏重塑**：
+  - 引入高对比深色顶栏与左侧导航坞（全主题适配），资源侧边栏升级为无角标分组白卡与高饱和度实心渐变图标徽章。
+  - 左侧导航栏升级为 `64px` 紧凑「图标 + 短文字」布局，各功能模块一望即知；移除已全部落地的「扩展模块路线」页面与旧入口。
+- **AI 助手本机文件只读能力与 macOS 全屏适配**：
+  - 为 AI 助手新增受限的只读本地文件系统工具与前端流式展示；移除连接中心冗余的「显示全部环境」开关，修复 macOS 全屏模式下标题栏上方多余留白。
+
+---
+
 ## v0.2.29 (2026-12-23)
 
 - **编辑器体验与 SQL 结果栏细节优化**：
