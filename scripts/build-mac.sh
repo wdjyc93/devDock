@@ -3,7 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="DevDock"
-APP_VERSION="0.2.23"
+APP_VERSION="$(grep -E 'AppVersion\s*=' "${ROOT_DIR}/internal/config/config.go" | sed -E 's/.*"([^"]+)".*/\1/')"
+APP_VERSION="${APP_VERSION:-0.2.30}"
 BUNDLE_ID="com.devdock.desktop"
 ARCH="$(uname -m)"
 OUT_DIR="${ROOT_DIR}/bin"
