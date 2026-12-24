@@ -18,10 +18,11 @@ import (
 )
 
 type TableInfo struct {
-	Name   string `json:"name"`
-	Type   string `json:"type"` // TABLE | VIEW
-	Engine string `json:"engine,omitempty"`
-	Rows   int64  `json:"rows,omitempty"`
+	Name    string `json:"name"`
+	Type    string `json:"type"` // TABLE | VIEW
+	Engine  string `json:"engine,omitempty"`
+	Rows    int64  `json:"rows,omitempty"`
+	Comment string `json:"comment,omitempty"`
 }
 
 type ColumnInfo struct {
@@ -224,7 +225,7 @@ func (m *Manager) ListTables(ctx context.Context, conn storage.Connection, sec s
 	if database == "" {
 		database = conn.Config.Database
 	}
-	rows, err := db.QueryContext(ctx, `SELECT table_name, table_type, COALESCE(engine, ''), COALESCE(table_rows, 0) FROM information_schema.tables WHERE table_schema = ? ORDER BY table_name`, database)
+	rows, err := db.QueryContext(ctx, `SELECT table_name, table_type, COALESCE(engine, ''), COALESCE(table_rows, 0), COALESCE(table_comment, '') FROM information_schema.tables WHERE table_schema = ? ORDER BY table_name`, database)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +235,8 @@ func (m *Manager) ListTables(ctx context.Context, conn storage.Connection, sec s
 	for rows.Next() {
 		var t TableInfo
 		var rawType string
-		if err := rows.Scan(&t.Name, &rawType, &t.Engine, &t.Rows); err == nil {
+		if err := rows.Scan(&t.Name, &rawType, &t.Engine, &t.Rows, &t.Comment); err == nil {
+			t.Comment = strings.TrimSpace(t.Comment)
 			if strings.Contains(strings.ToUpper(rawType), "VIEW") {
 				t.Type = "VIEW"
 			} else {

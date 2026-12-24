@@ -224,7 +224,7 @@ const NON_ALIAS_KEYWORDS = new Set([
 
 type ClauseContext = 'table' | 'post_table' | 'column' | 'general';
 
-function stripCommentsAndStrings(sql: string): string {
+export function stripCommentsAndStrings(sql: string): string {
   return sql
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .replace(/--[^\n]*/g, ' ')
@@ -233,7 +233,7 @@ function stripCommentsAndStrings(sql: string): string {
     .replace(/"(?:\\.|""|[^"])*"/g, '""');
 }
 
-function getCurrentStatement(fullText: string, cursorOffset: number): { statement: string; relativeOffset: number } {
+export function getCurrentStatement(fullText: string, cursorOffset: number): { statement: string; relativeOffset: number } {
   let start = 0;
   let end = fullText.length;
   let inQuote: string | null = null;
@@ -270,19 +270,19 @@ function getCurrentStatement(fullText: string, cursorOffset: number): { statemen
   };
 }
 
-interface TableRef {
+export interface TableRef {
   db?: string;
   table: string;
 }
 
-interface ParsedTableRefs {
+export interface ParsedTableRefs {
   aliasToRef: Map<string, TableRef>; // lower alias -> { db?, table }
   tableToAlias: Map<string, string>; // canonical table name -> display alias
   tableToDb: Map<string, string>; // lower table name -> canonical db name
   referencedRefs: TableRef[]; // referenced tables in order of appearance
 }
 
-function parseTableReferences(
+export function parseTableReferences(
   statement: string,
   tableLookup: Map<string, string>,
   databaseLookup: Map<string, string>
@@ -457,6 +457,7 @@ function formatTableDetail(t: SQLTableInfo, activeDB: string): string {
   if (activeDB) parts.push(activeDB);
   if (t.engine) parts.push(t.engine);
   if (typeof t.rows === 'number' && t.rows > 0) parts.push(`~${t.rows}行`);
+  if (t.comment) parts.push(t.comment);
   return parts.join(' · ');
 }
 
@@ -550,7 +551,11 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
           dbTables.map((t, idx) => ({
             label: {
               label: t.name,
-              description: t.type === 'VIEW' ? `${targetDB} · VIEW` : `${targetDB} · TABLE`,
+              description: t.comment
+                ? `${targetDB} · ${t.comment}`
+                : t.type === 'VIEW'
+                  ? `${targetDB} · VIEW`
+                  : `${targetDB} · TABLE`,
             },
             kind:
               t.type === 'VIEW'
@@ -717,7 +722,7 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
             pushUnique(`table:${t.name}`, {
               label: {
                 label: t.name,
-                description: t.type === 'VIEW' ? 'VIEW' : 'TABLE',
+                description: t.comment || (t.type === 'VIEW' ? 'VIEW' : 'TABLE'),
               },
               kind:
                 t.type === 'VIEW'

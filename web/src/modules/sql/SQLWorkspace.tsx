@@ -55,8 +55,24 @@ import { GuardConfirmDialog } from '@/components/GuardConfirmDialog';
 import {
   clearSQLCompletionSchema,
   ensureSQLCompletionProvider,
+  getCurrentStatement,
+  parseTableReferences,
   setSQLCompletionSchema,
 } from './sqlCompletion';
+import {
+  SQLHoverCard,
+  SQLPinnedPeekLayer,
+  type PinnedTablePeek,
+  type SQLHoverCardTarget,
+  type SQLTablePreviewData,
+} from './SQLHoverCard';
+import { buildFallbackDDL, sanitizeHoverDDL } from './sqlHoverUtils';
+import {
+  extractSQLIdentifierAtOffset,
+  resolveStatementForRunCurrent,
+  splitSQLStatementRanges,
+  type SQLStatementRange,
+} from './sqlStatements';
 import {
   SqlDatabaseIcon,
   SqlFunctionIcon,
@@ -475,11 +491,30 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     decision: GuardDecision;
     sql: string;
     tabId: string;
+    stmtStartLine?: number;
   } | null>(null);
 
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
+  const monacoRef = useRef<typeof Monaco | null>(null);
   const rightPaneRef = useRef<HTMLDivElement | null>(null);
   const modelUriRef = useRef<string>('');
+  const gutterDecorationsRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
+  const statementRangesRef = useRef<SQLStatementRange[]>([]);
+  const stmtExecStatusRef = useRef<{
+    tabId: string;
+    startLine: number;
+    status: 'running' | 'success' | 'error';
+  } | null>(null);
+  const tableSchemaCacheRef = useRef<Map<string, SQLTableSchema>>(new Map());
+  const [hoverCard, setHoverCard] = useState<SQLHoverCardTarget | null>(null);
+  const [pinnedPeeks, setPinnedPeeks] = useState<PinnedTablePeek[]>([]);
+  const nextPeekZIndexRef = useRef(85);
+  const hoverDwellTimerRef = useRef<number | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+  const hoverInsideCardRef = useRef(false);
+  const hoverSearchFocusedRef = useRef(false);
+  const activeHoverTokenRef = useRef<string>('');
+  const hoverReqSeqRef = useRef(0);
   const editorPath = useMemo(
     () => `inmemory://devdock/sql/${connection.id}/${Math.random().toString(36).slice(2, 8)}.sql`,
     [connection.id]
@@ -745,6 +780,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     crossDbTablesCacheRef.current.clear();
     crossDbColsCacheRef.current.clear();
     inflightDbTablesRef.current.clear();
+    tableSchemaCacheRef.current.clear();
     try {
       const [dbRes] = await Promise.all([api.sqlDatabases(connection.id), loadSavedQueries()]);
       setDatabases(dbRes.databases);
@@ -1283,12 +1319,149 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     setActiveViewMode('query');
   };
 
+  const closeHoverCard = useCallback(() => {
+    if (hoverDwellTimerRef.current !== null) {
+      window.clearTimeout(hoverDwellTimerRef.current);
+      hoverDwellTimerRef.current = null;
+    }
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+    activeHoverTokenRef.current = '';
+    hoverInsideCardRef.current = false;
+    hoverSearchFocusedRef.current = false;
+    hoverReqSeqRef.current += 1;
+    setHoverCard(null);
+  }, []);
+
+  const scheduleHoverClose = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+    }
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      hoverCloseTimerRef.current = null;
+      if (!hoverInsideCardRef.current && !hoverSearchFocusedRef.current) {
+        activeHoverTokenRef.current = '';
+        setHoverCard(null);
+      }
+    }, 180);
+  }, []);
+
+  const refreshGutterDecorations = useCallback(() => {
+    const monaco = monacoRef.current;
+    const decorations = gutterDecorationsRef.current;
+    if (!monaco || !decorations) return;
+
+    const seenLines = new Set<number>();
+    const nextDecs: Monaco.editor.IModelDeltaDecoration[] = [];
+    const statusEntry =
+      stmtExecStatusRef.current && stmtExecStatusRef.current.tabId === activeViewId
+        ? stmtExecStatusRef.current
+        : null;
+
+    for (const stmt of statementRangesRef.current) {
+      if (seenLines.has(stmt.startLine)) continue;
+      seenLines.add(stmt.startLine);
+      let cls = 'devdock-sql-run-glyph';
+      if (statusEntry && statusEntry.startLine === stmt.startLine) {
+        cls += ` devdock-sql-run-glyph--${statusEntry.status}`;
+      }
+      nextDecs.push({
+        range: new monaco.Range(stmt.startLine, 1, stmt.startLine, 1),
+        options: {
+          glyphMarginClassName: cls,
+          glyphMarginHoverMessage: {
+            value: `点击运行第 ${stmt.startLine} 行 SQL 语句`,
+          },
+        },
+      });
+    }
+
+    decorations.set(nextDecs);
+  }, [activeViewId]);
+
+  const syncStatementGutter = useCallback(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model) {
+      statementRangesRef.current = [];
+      return;
+    }
+    statementRangesRef.current = splitSQLStatementRanges(model.getValue());
+    refreshGutterDecorations();
+  }, [refreshGutterDecorations]);
+
+  useEffect(() => {
+    closeHoverCard();
+    if (editorCollapsed) {
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      syncStatementGutter();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeViewId, sqlText, editorCollapsed, syncStatementGutter, closeHoverCard]);
+
+  useEffect(() => {
+    setPinnedPeeks([]);
+  }, [connection.id]);
+
+  useEffect(() => {
+    return () => {
+      if (hoverDwellTimerRef.current !== null) window.clearTimeout(hoverDwellTimerRef.current);
+      if (hoverCloseTimerRef.current !== null) window.clearTimeout(hoverCloseTimerRef.current);
+    };
+  }, []);
+
+  const handlePinPeek = useCallback(
+    (data: SQLTablePreviewData, anchorRect: { left: number; top: number; bottom: number }) => {
+      const id = `${data.database}::${data.tableName}`;
+      const zIndex = ++nextPeekZIndexRef.current;
+      setPinnedPeeks((prev) => {
+        const existing = prev.find((p) => p.id === id);
+        if (existing) {
+          return prev.map((p) => (p.id === id ? { ...p, ...data, zIndex } : p));
+        }
+        const offset = (prev.length % 5) * 24;
+        const x = Math.max(
+          12,
+          Math.min(anchorRect.left + offset, window.innerWidth - 580)
+        );
+        const y = Math.max(
+          48,
+          Math.min(anchorRect.bottom + 8 + offset, window.innerHeight - 400)
+        );
+        return [...prev, { ...data, id, x, y, zIndex }];
+      });
+      closeHoverCard();
+    },
+    [closeHoverCard]
+  );
+
+  const focusPinnedPeek = useCallback((id: string) => {
+    const zIndex = ++nextPeekZIndexRef.current;
+    setPinnedPeeks((prev) => prev.map((p) => (p.id === id ? { ...p, zIndex } : p)));
+  }, []);
+
+  const movePinnedPeek = useCallback((id: string, x: number, y: number) => {
+    setPinnedPeeks((prev) => prev.map((p) => (p.id === id ? { ...p, x, y } : p)));
+  }, []);
+
+  const closePinnedPeek = useCallback((id: string) => {
+    setPinnedPeeks((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
   const runSQL = useCallback(
-    async (sqlToRun: string, confirmed = false, targetTabId?: string) => {
+    async (sqlToRun: string, confirmed = false, targetTabId?: string, stmtStartLine?: number) => {
       const trimmed = sqlToRun.trim();
       if (!trimmed) return;
       const tabId = targetTabId || activeViewId;
       setRunning(true);
+      if (stmtStartLine !== undefined) {
+        stmtExecStatusRef.current = { tabId, startLine: stmtStartLine, status: 'running' };
+        refreshGutterDecorations();
+      }
       setSubTabExecMap((prev) => ({
         ...prev,
         [tabId]: {
@@ -1304,6 +1477,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           confirmed,
           limit: maxRows,
         });
+        if (stmtStartLine !== undefined) {
+          stmtExecStatusRef.current = { tabId, startLine: stmtStartLine, status: 'success' };
+          refreshGutterDecorations();
+        }
         setSubTabExecMap((prev) => ({
           ...prev,
           [tabId]: {
@@ -1351,8 +1528,16 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         }
       } catch (err) {
         if (err instanceof ApiError && err.status === 409 && err.guard) {
-          setPendingGuard({ decision: err.guard, sql: trimmed, tabId });
+          if (stmtStartLine !== undefined) {
+            stmtExecStatusRef.current = null;
+            refreshGutterDecorations();
+          }
+          setPendingGuard({ decision: err.guard, sql: trimmed, tabId, stmtStartLine });
         } else if (err instanceof ApiError && err.status === 403 && err.guard) {
+          if (stmtStartLine !== undefined) {
+            stmtExecStatusRef.current = { tabId, startLine: stmtStartLine, status: 'error' };
+            refreshGutterDecorations();
+          }
           setSubTabExecMap((prev) => ({
             ...prev,
             [tabId]: {
@@ -1372,6 +1557,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           setResultCollapsed(false);
           pushToast({ kind: 'warning', title: '只读护栏已拦截', detail: err.message });
         } else {
+          if (stmtStartLine !== undefined) {
+            stmtExecStatusRef.current = { tabId, startLine: stmtStartLine, status: 'error' };
+            refreshGutterDecorations();
+          }
           const msg = (err as Error).message;
           setResultCollapsed(false);
           setSubTabExecMap((prev) => ({
@@ -1395,7 +1584,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         setRunning(false);
       }
     },
-    [connection.id, activeDB, maxRows, activeViewId, isTableMode, previewTarget?.tableName, columnsByTable, fetchTableColumns, loadDBSchema, pushToast, appendHistory]
+    [connection.id, activeDB, maxRows, activeViewId, isTableMode, previewTarget?.tableName, columnsByTable, fetchTableColumns, loadDBSchema, pushToast, appendHistory, refreshGutterDecorations]
   );
 
   // Clicking a table switches to pure Table View mode (never creates a "预览:" tab or overwrites query drafts)
@@ -1632,15 +1821,258 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         if (text && text.trim()) return text.trim();
       }
       if (model) {
-        return model.getValue();
+        const fullText = model.getValue();
+        const pos = ed.getPosition();
+        if (pos) {
+          const ranges = splitSQLStatementRanges(fullText);
+          const stmt = resolveStatementForRunCurrent(ranges, model.getOffsetAt(pos), fullText);
+          if (stmt) return stmt.sql;
+        }
+        return fullText;
       }
     }
     return sqlText;
   }, [editorCollapsed, sqlText]);
 
+  const runCurrentStatement = useCallback(() => {
+    const ed = editorRef.current;
+    if (!editorCollapsed && ed) {
+      const sel = ed.getSelection();
+      const model = ed.getModel();
+      if (sel && model && !sel.isEmpty()) {
+        const selected = model.getValueInRange(sel).trim();
+        if (selected) {
+          void runSQL(selected);
+          return;
+        }
+      }
+      if (model) {
+        const fullText = model.getValue();
+        const pos = ed.getPosition();
+        const ranges = splitSQLStatementRanges(fullText);
+        if (pos && ranges.length > 0) {
+          const stmt = resolveStatementForRunCurrent(ranges, model.getOffsetAt(pos), fullText);
+          if (stmt) {
+            void runSQL(stmt.sql, false, activeViewId, stmt.startLine);
+            return;
+          }
+        }
+        if (fullText.trim()) {
+          void runSQL(fullText);
+        }
+        return;
+      }
+    }
+    void runSQL(sqlText);
+  }, [editorCollapsed, runSQL, activeViewId, sqlText]);
+
+  const runAllStatements = useCallback(() => {
+    const ed = editorRef.current;
+    const fullText = !editorCollapsed && ed?.getModel() ? ed.getModel()!.getValue() : sqlText;
+    if (!fullText.trim()) return;
+    void runSQL(fullText);
+  }, [editorCollapsed, sqlText, runSQL]);
+
   const runActiveQueryRef = useRef<() => void>(() => {});
   runActiveQueryRef.current = () => {
-    runSQL(getActiveQuery());
+    runCurrentStatement();
+  };
+
+  const runAllStatementsRef = useRef<() => void>(() => {});
+  runAllStatementsRef.current = () => {
+    runAllStatements();
+  };
+
+  const runGutterStatementRef = useRef<(sql: string, startLine: number) => void>(() => {});
+  runGutterStatementRef.current = (stmtSql: string, startLine: number) => {
+    void runSQL(stmtSql, false, activeViewId, startLine);
+  };
+
+  const openHoverForIdentifierRef = useRef<
+    (ident: { from: number; to: number; parts: string[]; raw: string }, offset: number, tokenKey: string) => void
+  >(() => {});
+  openHoverForIdentifierRef.current = async (ident, offset, tokenKey) => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model || editorCollapsed) return;
+    if (activeHoverTokenRef.current !== tokenKey) return;
+    if (tableCtxMenu || subTabCtxMenu || resultCtxMenu) return;
+
+    const startPos = model.getPositionAt(ident.from);
+    const vis = editor.getScrolledVisiblePosition(startPos);
+    const domRect = editor.getDomNode()?.getBoundingClientRect();
+    if (!vis || !domRect) return;
+
+    const anchorRect = {
+      left: domRect.left + vis.left,
+      top: domRect.top + vis.top,
+      bottom: domRect.top + vis.top + vis.height,
+    };
+
+    const reqSeq = ++hoverReqSeqRef.current;
+    const schema = latestSchemaRef.current;
+    const curDB = schema.activeDB;
+    const dbLookup = new Map<string, string>();
+    for (const db of schema.databases) {
+      dbLookup.set(db.toLowerCase(), db);
+    }
+    const tblLookup = new Map<string, string>();
+    for (const t of schema.tables) {
+      tblLookup.set(t.name.toLowerCase(), t.name);
+    }
+
+    const fullText = model.getValue();
+    const { statement } = getCurrentStatement(fullText, offset);
+    const refs = parseTableReferences(statement, tblLookup, dbLookup);
+
+    const showTableCard = async (
+      targetDB: string,
+      tableName: string,
+      tableMeta?: SQLTableInfo
+    ) => {
+      const cacheKey = `${targetDB}::${tableName}`;
+      const cachedSchema = tableSchemaCacheRef.current.get(cacheKey);
+      const cachedCols =
+        cachedSchema?.columns ||
+        (targetDB === curDB ? schema.columnsByTable[tableName] : undefined) ||
+        schema.getCachedTableColumns?.(tableName, targetDB) ||
+        [];
+
+      const initialDdl = cachedSchema
+        ? cachedSchema.ddl
+          ? sanitizeHoverDDL(cachedSchema.ddl)
+          : buildFallbackDDL(tableName, cachedCols, tableMeta?.comment)
+        : cachedCols.length > 0
+          ? buildFallbackDDL(tableName, cachedCols, tableMeta?.comment)
+          : '';
+
+      setHoverCard({
+        kind: 'table',
+        anchorRect,
+        database: targetDB,
+        activeDB: curDB,
+        tableName,
+        tableType: tableMeta?.type || 'TABLE',
+        engine: tableMeta?.engine,
+        rows: tableMeta?.rows,
+        comment: tableMeta?.comment,
+        ddl: initialDdl,
+        loading: !cachedSchema,
+      });
+
+      if (cachedSchema) return;
+
+      try {
+        const fetched = await api.sqlSchema(connection.id, targetDB, tableName);
+        if (hoverReqSeqRef.current !== reqSeq) return;
+        tableSchemaCacheRef.current.set(cacheKey, fetched);
+        if (targetDB === latestSchemaRef.current.activeDB && fetched.columns.length > 0) {
+          setColumnsByTable((prev) =>
+            prev[tableName]?.length ? prev : { ...prev, [tableName]: fetched.columns }
+          );
+        }
+        const finalDdl = fetched.ddl
+          ? sanitizeHoverDDL(fetched.ddl)
+          : buildFallbackDDL(tableName, fetched.columns, tableMeta?.comment);
+        setHoverCard({
+          kind: 'table',
+          anchorRect,
+          database: targetDB,
+          activeDB: curDB,
+          tableName,
+          tableType: tableMeta?.type || 'TABLE',
+          engine: tableMeta?.engine,
+          rows: tableMeta?.rows,
+          comment: tableMeta?.comment,
+          ddl: finalDdl,
+          loading: false,
+        });
+      } catch (err) {
+        if (hoverReqSeqRef.current !== reqSeq) return;
+        setHoverCard((prev) =>
+          prev && prev.kind === 'table' && prev.tableName === tableName
+            ? { ...prev, loading: false, error: (err as Error).message }
+            : prev
+        );
+      }
+    };
+
+    const showColumnForRef = async (
+      ref: { db?: string; table: string },
+      colName: string
+    ): Promise<boolean> => {
+      const targetDB = ref.db || curDB;
+      let cols =
+        targetDB === curDB
+          ? schema.columnsByTable[ref.table]
+          : schema.getCachedTableColumns?.(ref.table, targetDB);
+      if ((!cols || cols.length === 0) && schema.fetchTableColumns) {
+        cols = await schema.fetchTableColumns(ref.table, targetDB);
+      }
+      if (hoverReqSeqRef.current !== reqSeq) return false;
+      const found = cols?.find((c) => c.name.toLowerCase() === colName.toLowerCase());
+      if (!found) return false;
+      setHoverCard({
+        kind: 'column',
+        anchorRect,
+        tableName: ref.db && ref.db !== curDB ? `${ref.db}.${ref.table}` : ref.table,
+        column: found,
+      });
+      return true;
+    };
+
+    const { parts } = ident;
+    if (parts.length === 1) {
+      const nameLower = parts[0].toLowerCase();
+      const canonicalTable = tblLookup.get(nameLower);
+      if (canonicalTable) {
+        const meta = schema.tables.find((t) => t.name === canonicalTable);
+        await showTableCard(curDB, canonicalTable, meta);
+        return;
+      }
+      for (const ref of refs.referencedRefs) {
+        if (await showColumnForRef(ref, parts[0])) return;
+      }
+      return;
+    }
+
+    if (parts.length === 2) {
+      const qLower = parts[0].toLowerCase();
+      const itemName = parts[1];
+      const aliasRef = refs.aliasToRef.get(qLower);
+      if (aliasRef) {
+        if (await showColumnForRef(aliasRef, itemName)) return;
+      }
+      const matchedDb = dbLookup.get(qLower);
+      if (matchedDb) {
+        const dbTables =
+          matchedDb === curDB
+            ? schema.tables
+            : schema.fetchDatabaseTables
+              ? await schema.fetchDatabaseTables(matchedDb)
+              : [];
+        if (hoverReqSeqRef.current !== reqSeq) return;
+        const meta = dbTables.find((t) => t.name.toLowerCase() === itemName.toLowerCase());
+        const canonical = meta?.name || itemName;
+        if (meta || dbTables.length === 0) {
+          await showTableCard(matchedDb, canonical, meta);
+          return;
+        }
+      }
+      const canonicalTbl = tblLookup.get(qLower);
+      if (canonicalTbl) {
+        await showColumnForRef({ db: curDB, table: canonicalTbl }, itemName);
+      }
+      return;
+    }
+
+    if (parts.length >= 3) {
+      const rawDb = parts[0];
+      const rawTbl = parts[1];
+      const colName = parts[2];
+      const matchedDb = dbLookup.get(rawDb.toLowerCase()) || rawDb;
+      await showColumnForRef({ db: matchedDb, table: rawTbl }, colName);
+    }
   };
 
   const saveQueryShortcutRef = useRef<() => void>(() => {});
@@ -1717,14 +2149,23 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const sqlMenuActionsRef = useRef<() => MonacoExtraMenuItem[]>(() => []);
   sqlMenuActionsRef.current = () => {
     const activeQ = getActiveQuery().trim();
+    const hasAll = Boolean(sqlText.trim());
     return [
       {
         id: 'sql-run',
-        label: hasSelection ? '运行选中 SQL' : '运行 SQL',
+        label: hasSelection ? '运行选中 SQL' : '运行当前语句',
         shortcut: formatShortcut('Enter'),
         icon: 'play',
         disabled: running || !activeQ,
         run: () => runActiveQueryRef.current(),
+      },
+      {
+        id: 'sql-run-all',
+        label: '运行全部 SQL',
+        shortcut: formatShortcut('Shift+Enter'),
+        icon: 'play',
+        disabled: running || !hasAll,
+        run: () => runAllStatementsRef.current(),
       },
       {
         id: 'sql-explain',
@@ -2677,24 +3118,52 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               </select>
             </div>
 
-            <button
-              type="button"
-              disabled={running}
-              onClick={() => runSQL(getActiveQuery())}
-              title={
-                hasSelection
-                  ? '仅运行当前在编辑器中框选的 SQL 片段'
-                  : '运行当前页签内的 SQL 语句'
-              }
-              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer transition-colors"
-            >
-              <Play className="h-3 w-3 fill-current" />
-              {running
-                ? '运行中...'
-                : hasSelection
-                  ? `运行选中 (${formatShortcut('Enter')})`
-                  : `运行 (${formatShortcut('Enter')})`}
-            </button>
+            <div className="inline-flex h-7 items-center rounded-md border border-[var(--accent)]/40 bg-[var(--accent)] p-0.5 shadow-xs">
+              <button
+                type="button"
+                disabled={running}
+                onClick={runCurrentStatement}
+                title={
+                  hasSelection
+                    ? `运行当前选中的 SQL 片段 (${formatShortcut('Enter')})`
+                    : `运行光标所在的当前 SQL 语句 (${formatShortcut('Enter')})`
+                }
+                className="inline-flex h-6 items-center gap-1.5 rounded-[5px] px-2.5 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50 cursor-pointer transition-colors"
+              >
+                <Play className="h-3 w-3 fill-current" />
+                <span>
+                  {running
+                    ? '运行中...'
+                    : hasSelection
+                      ? `运行选中 (${formatShortcut('Enter')})`
+                      : `运行 (${formatShortcut('Enter')})`}
+                </span>
+              </button>
+              <span className="h-4 w-px bg-white/25" />
+              <button
+                type="button"
+                disabled={running || !sqlText.trim()}
+                onClick={runAllStatements}
+                title={`运行编辑器中的全部 SQL 语句 (${formatShortcut('Shift+Enter')})`}
+                aria-label="运行全部 SQL"
+                className="inline-flex h-6 items-center gap-1 rounded-[5px] px-2 text-xs font-medium text-white/95 hover:bg-white/15 hover:text-white disabled:opacity-45 cursor-pointer transition-colors"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-3.5 w-3.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.1"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polygon points="4 5 12 12 4 19 4 5" />
+                  <polygon points="13 5 21 12 13 19 13 5" />
+                </svg>
+                <span>全部</span>
+              </button>
+            </div>
 
             <button
               type="button"
@@ -2788,7 +3257,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         {/* SQL Monaco Editor */}
         {!editorCollapsed && (
         <div
-          className={resultCollapsed ? 'flex-1 min-h-0' : 'shrink-0'}
+          className={`relative ${resultCollapsed ? 'flex-1 min-h-0' : 'shrink-0'}`}
           style={
             resultCollapsed
               ? undefined
@@ -2810,6 +3279,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             onChange={(v) => setSqlText(v || '')}
             onMount={(editor, monaco) => {
               editorRef.current = editor;
+              monacoRef.current = monaco;
+              gutterDecorationsRef.current = editor.createDecorationsCollection([]);
               ensureSQLCompletionProvider(monaco);
               const uri = editor.getModel()?.uri.toString() || '';
               modelUriRef.current = uri;
@@ -2823,9 +3294,97 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                   Boolean(model && model.getValueInRange(ev.selection).trim());
                 setHasSelection(nonEmpty);
               });
+              editor.onDidChangeModelContent(() => {
+                closeHoverCard();
+                syncStatementGutter();
+              });
+              editor.onDidScrollChange(() => {
+                closeHoverCard();
+              });
+              editor.onMouseDown((ev) => {
+                if (
+                  ev.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN &&
+                  ev.target.position?.lineNumber
+                ) {
+                  const targetLine = ev.target.position.lineNumber;
+                  const stmt = statementRangesRef.current.find(
+                    (r) => r.startLine === targetLine
+                  );
+                  if (stmt) {
+                    ev.event.preventDefault();
+                    const model = editor.getModel();
+                    if (model) {
+                      const col = model.getLineFirstNonWhitespaceColumn(stmt.startLine) || 1;
+                      editor.setPosition({ lineNumber: stmt.startLine, column: col });
+                      editor.focus();
+                    }
+                    runGutterStatementRef.current(stmt.sql, stmt.startLine);
+                  }
+                } else {
+                  closeHoverCard();
+                }
+              });
+              editor.onMouseMove((ev) => {
+                if (
+                  ev.target.type !== monaco.editor.MouseTargetType.CONTENT_TEXT ||
+                  !ev.target.position ||
+                  ev.event.buttons !== 0
+                ) {
+                  if (hoverDwellTimerRef.current !== null) {
+                    window.clearTimeout(hoverDwellTimerRef.current);
+                    hoverDwellTimerRef.current = null;
+                  }
+                  activeHoverTokenRef.current = '';
+                  scheduleHoverClose();
+                  return;
+                }
+                const model = editor.getModel();
+                if (!model) return;
+                const text = model.getValue();
+                const offset = model.getOffsetAt(ev.target.position);
+                const ident = extractSQLIdentifierAtOffset(text, offset);
+                if (!ident) {
+                  if (hoverDwellTimerRef.current !== null) {
+                    window.clearTimeout(hoverDwellTimerRef.current);
+                    hoverDwellTimerRef.current = null;
+                  }
+                  activeHoverTokenRef.current = '';
+                  scheduleHoverClose();
+                  return;
+                }
+                const tokenKey = `${ident.from}:${ident.to}:${ident.raw}`;
+                if (hoverCloseTimerRef.current !== null) {
+                  window.clearTimeout(hoverCloseTimerRef.current);
+                  hoverCloseTimerRef.current = null;
+                }
+                if (tokenKey === activeHoverTokenRef.current) return;
+
+                activeHoverTokenRef.current = tokenKey;
+                if (hoverDwellTimerRef.current !== null) {
+                  window.clearTimeout(hoverDwellTimerRef.current);
+                }
+                hoverDwellTimerRef.current = window.setTimeout(() => {
+                  hoverDwellTimerRef.current = null;
+                  openHoverForIdentifierRef.current(ident, offset, tokenKey);
+                }, 240);
+              });
+              editor.onMouseLeave(() => {
+                if (hoverDwellTimerRef.current !== null) {
+                  window.clearTimeout(hoverDwellTimerRef.current);
+                  hoverDwellTimerRef.current = null;
+                }
+                activeHoverTokenRef.current = '';
+                scheduleHoverClose();
+              });
               editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
                 runActiveQueryRef.current();
               });
+              editor.addCommand(
+                monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter,
+                () => {
+                  runAllStatementsRef.current();
+                }
+              );
               editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
                 saveQueryShortcutRef.current();
               });
@@ -2836,11 +3395,13 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 useWorkspaceStore.getState().toggleAIDrawer();
               });
               registerMonacoContextMenu(editor, () => sqlMenuActionsRef.current());
+              syncStatementGutter();
             }}
             options={{
               ...DEVDOCK_MONACO_BASE_OPTIONS,
               fontSize: settings.editorFontSize,
               fontFamily: settings.editorFontFamily,
+              glyphMargin: true,
               lineNumbers: settings.sqlLineNumbers ? 'on' : 'off',
               wordWrap: settings.sqlWordWrap ? 'on' : 'off',
               lineNumbersMinChars: 3,
@@ -2860,6 +3421,35 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               },
             }}
           />
+
+          {/* Rich table/column DDL hover card with column search */}
+          {hoverCard && (
+            <SQLHoverCard
+              target={hoverCard}
+              editorFontSize={settings.editorFontSize}
+              editorFontFamily={settings.editorFontFamily}
+              onMouseEnter={() => {
+                hoverInsideCardRef.current = true;
+                if (hoverCloseTimerRef.current !== null) {
+                  window.clearTimeout(hoverCloseTimerRef.current);
+                  hoverCloseTimerRef.current = null;
+                }
+              }}
+              onMouseLeave={() => {
+                hoverInsideCardRef.current = false;
+                scheduleHoverClose();
+              }}
+              onSearchFocusChange={(focused) => {
+                hoverSearchFocusedRef.current = focused;
+                if (!focused && !hoverInsideCardRef.current) {
+                  scheduleHoverClose();
+                }
+              }}
+              onClose={closeHoverCard}
+              onCopyDDL={(ddl, tbl) => copyText(ddl, `已复制 ${tbl} 建表 DDL`)}
+              onPinPeek={handlePinPeek}
+            />
+          )}
         </div>
         )}
 
@@ -3898,8 +4488,19 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         loading={running}
         onCancel={() => setPendingGuard(null)}
         onConfirm={() =>
-          pendingGuard && runSQL(pendingGuard.sql, true, pendingGuard.tabId)
+          pendingGuard &&
+          runSQL(pendingGuard.sql, true, pendingGuard.tabId, pendingGuard.stmtStartLine)
         }
+      />
+
+      <SQLPinnedPeekLayer
+        peeks={pinnedPeeks}
+        editorFontSize={settings.editorFontSize}
+        editorFontFamily={settings.editorFontFamily}
+        onFocus={focusPinnedPeek}
+        onMove={movePinnedPeek}
+        onClose={closePinnedPeek}
+        onCopyDDL={(ddl, tbl) => copyText(ddl, `已复制 ${tbl} 建表 DDL`)}
       />
     </div>
   );

@@ -124,6 +124,7 @@ export interface SQLTableInfo {
   type: 'TABLE' | 'VIEW';
   engine?: string;
   rows?: number;
+  comment?: string;
 }
 
 export interface SQLColumnInfo {
