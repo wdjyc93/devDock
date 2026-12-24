@@ -24,6 +24,7 @@ import {
   FilePlus2,
   History,
   KeyRound,
+  Loader2,
   Maximize2,
   Play,
   Plus,
@@ -447,6 +448,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const [loadingSchema, setLoadingSchema] = useState(false);
   const [resultCollapsed, setResultCollapsed] = useState(false);
   const [running, setRunning] = useState(false);
+  const [showRunningSpinner, setShowRunningSpinner] = useState(false);
+  const runningSpinnerTimerRef = useRef<number | null>(null);
   const [selectedCell, setSelectedCell] = useState<{
     rowIdx: number;
     col: string;
@@ -1411,6 +1414,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     return () => {
       if (hoverDwellTimerRef.current !== null) window.clearTimeout(hoverDwellTimerRef.current);
       if (hoverCloseTimerRef.current !== null) window.clearTimeout(hoverCloseTimerRef.current);
+      if (runningSpinnerTimerRef.current !== null) window.clearTimeout(runningSpinnerTimerRef.current);
     };
   }, []);
 
@@ -1458,10 +1462,19 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       if (!trimmed) return;
       const tabId = targetTabId || activeViewId;
       setRunning(true);
-      if (stmtStartLine !== undefined) {
-        stmtExecStatusRef.current = { tabId, startLine: stmtStartLine, status: 'running' };
-        refreshGutterDecorations();
+      if (runningSpinnerTimerRef.current !== null) {
+        window.clearTimeout(runningSpinnerTimerRef.current);
       }
+      // Delay visual busy states (spinner / dim / gutter pulse) by 150ms so fast
+      // queries complete without toolbar layout jumps or flicker.
+      runningSpinnerTimerRef.current = window.setTimeout(() => {
+        runningSpinnerTimerRef.current = null;
+        setShowRunningSpinner(true);
+        if (stmtStartLine !== undefined) {
+          stmtExecStatusRef.current = { tabId, startLine: stmtStartLine, status: 'running' };
+          refreshGutterDecorations();
+        }
+      }, 150);
       setSubTabExecMap((prev) => ({
         ...prev,
         [tabId]: {
@@ -1477,6 +1490,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           confirmed,
           limit: maxRows,
         });
+        if (runningSpinnerTimerRef.current !== null) {
+          window.clearTimeout(runningSpinnerTimerRef.current);
+          runningSpinnerTimerRef.current = null;
+        }
         if (stmtStartLine !== undefined) {
           stmtExecStatusRef.current = { tabId, startLine: stmtStartLine, status: 'success' };
           refreshGutterDecorations();
@@ -1581,6 +1598,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           });
         }
       } finally {
+        if (runningSpinnerTimerRef.current !== null) {
+          window.clearTimeout(runningSpinnerTimerRef.current);
+          runningSpinnerTimerRef.current = null;
+        }
+        setShowRunningSpinner(false);
         setRunning(false);
       }
     },
@@ -3128,15 +3150,19 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                     ? `运行当前选中的 SQL 片段 (${formatShortcut('Enter')})`
                     : `运行光标所在的当前 SQL 语句 (${formatShortcut('Enter')})`
                 }
-                className="inline-flex h-6 items-center gap-1.5 rounded-[5px] px-2.5 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50 cursor-pointer transition-colors"
+                className={`inline-flex h-6 items-center gap-1.5 rounded-[5px] px-2.5 text-xs font-medium text-white hover:bg-white/15 cursor-pointer transition-colors ${
+                  showRunningSpinner ? 'opacity-75 cursor-wait' : ''
+                }`}
               >
-                <Play className="h-3 w-3 fill-current" />
+                {showRunningSpinner ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Play className="h-3 w-3 fill-current" />
+                )}
                 <span>
-                  {running
-                    ? '运行中...'
-                    : hasSelection
-                      ? `运行选中 (${formatShortcut('Enter')})`
-                      : `运行 (${formatShortcut('Enter')})`}
+                  {hasSelection
+                    ? `运行选中 (${formatShortcut('Enter')})`
+                    : `运行 (${formatShortcut('Enter')})`}
                 </span>
               </button>
               <span className="h-4 w-px bg-white/25" />
@@ -3146,7 +3172,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 onClick={runAllStatements}
                 title={`运行编辑器中的全部 SQL 语句 (${formatShortcut('Shift+Enter')})`}
                 aria-label="运行全部 SQL"
-                className="inline-flex h-6 items-center gap-1 rounded-[5px] px-2 text-xs font-medium text-white/95 hover:bg-white/15 hover:text-white disabled:opacity-45 cursor-pointer transition-colors"
+                className={`inline-flex h-6 items-center gap-1 rounded-[5px] px-2 text-xs font-medium text-white/95 hover:bg-white/15 hover:text-white cursor-pointer transition-colors ${
+                  !sqlText.trim() ? 'opacity-45' : showRunningSpinner ? 'opacity-75 cursor-wait' : ''
+                }`}
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -3169,7 +3197,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               type="button"
               disabled={running}
               onClick={handleExplain}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+              className={`inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors ${
+                showRunningSpinner ? 'opacity-65 cursor-wait' : ''
+              }`}
             >
               <Zap className="h-3 w-3" />
               解释
@@ -3834,9 +3864,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                   })}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
+              <tbody>
                 {processedRows.length === 0 ? (
-                  <tr>
+                  <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]/50">
                     <td
                       colSpan={execResult.columns.length + 1}
                       className="py-8 text-center font-sans text-xs text-[var(--text-muted)]"
@@ -3850,16 +3880,21 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                   processedRows.map(({ row, originalIdx }, displayIdx) => {
                     const isRowSelected =
                       selectedRowsSet.has(originalIdx) || selectedCell?.rowIdx === originalIdx;
+                    const isLastRow = displayIdx === processedRows.length - 1;
                     return (
                       <tr
                         key={originalIdx}
-                        className={
+                        className={`${
+                          isLastRow
+                            ? 'border-b border-[var(--border-strong)]'
+                            : 'border-b border-[var(--border-subtle)]'
+                        } ${
                           isRowSelected
                             ? 'bg-[var(--accent)]/22 hover:bg-[var(--accent)]/26'
                             : displayIdx % 2 === 1
-                              ? 'bg-[var(--bg-sidebar)]/40 hover:bg-[var(--bg-hover)]/75'
-                              : 'bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)]/75'
-                        }
+                              ? 'bg-[var(--bg-hover)]/45 hover:bg-[var(--bg-hover)]/80'
+                              : 'bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)]/80'
+                        }`}
                       >
                         <td
                           title={`单击选中 · ${IS_MAC ? '⌘' : 'Ctrl'}+点击多选 · Shift+点击连选 · 右击复制 SQL`}
@@ -3868,7 +3903,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                           className={`border-r border-[var(--border-subtle)] px-2 py-1.5 text-center text-[11px] tabular-nums cursor-pointer select-none ${
                             isRowSelected
                               ? 'bg-[var(--accent)]/30 font-semibold text-[var(--accent)]'
-                              : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]'
+                              : 'bg-[var(--bg-sidebar)]/55 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]'
                           }`}
                         >
                           {displayIdx + 1}
