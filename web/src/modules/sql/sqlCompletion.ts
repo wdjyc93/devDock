@@ -11,7 +11,13 @@ export interface SQLCompletionSchema {
   getCachedTableColumns?: (tableName: string, dbName?: string) => SQLColumnInfo[] | undefined;
 }
 
-const schemaByModelUri = new Map<string, SQLCompletionSchema>();
+interface PreparedSQLCompletionSchema extends SQLCompletionSchema {
+  databaseLookup: Map<string, string>;
+  tableLookup: Map<string, string>;
+  tableDetails: Map<string, string>;
+}
+
+const schemaByModelUri = new Map<string, PreparedSQLCompletionSchema>();
 const registeredMonacos = new WeakSet<typeof Monaco>();
 
 const MYSQL_KEYWORDS = [
@@ -462,7 +468,27 @@ function formatTableDetail(t: SQLTableInfo, activeDB: string): string {
 }
 
 export function setSQLCompletionSchema(modelUri: string, schema: SQLCompletionSchema): void {
-  schemaByModelUri.set(modelUri, schema);
+  const databaseLookup = new Map<string, string>();
+  for (const db of schema.databases) {
+    databaseLookup.set(db.toLowerCase(), db);
+  }
+  const tableLookup = new Map<string, string>();
+  const tableDetails = new Map<string, string>();
+  for (const t of schema.tables) {
+    tableLookup.set(t.name.toLowerCase(), t.name);
+    tableDetails.set(t.name, formatTableDetail(t, schema.activeDB));
+  }
+  for (const tName of Object.keys(schema.columnsByTable)) {
+    if (!tableLookup.has(tName.toLowerCase())) {
+      tableLookup.set(tName.toLowerCase(), tName);
+    }
+  }
+  schemaByModelUri.set(modelUri, {
+    ...schema,
+    databaseLookup,
+    tableLookup,
+    tableDetails,
+  });
 }
 
 export function clearSQLCompletionSchema(modelUri: string): void {
@@ -482,21 +508,9 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
         const databases = schema?.databases || [];
         const columnsByTable = schema?.columnsByTable || {};
         const activeDB = schema?.activeDB || '';
-
-        const databaseLookup = new Map<string, string>();
-        for (const db of databases) {
-          databaseLookup.set(db.toLowerCase(), db);
-        }
-
-        const tableLookup = new Map<string, string>();
-        for (const t of tables) {
-          tableLookup.set(t.name.toLowerCase(), t.name);
-        }
-        for (const tName of Object.keys(columnsByTable)) {
-          if (!tableLookup.has(tName.toLowerCase())) {
-            tableLookup.set(tName.toLowerCase(), tName);
-          }
-        }
+        const databaseLookup = schema?.databaseLookup ?? new Map<string, string>();
+        const tableLookup = schema?.tableLookup ?? new Map<string, string>();
+        const tableDetails = schema?.tableDetails;
 
         const resolveColumnsForRef = async (ref: TableRef): Promise<SQLColumnInfo[]> => {
           const targetDB = ref.db || activeDB;
@@ -729,7 +743,7 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
                   ? monaco.languages.CompletionItemKind.Interface
                   : monaco.languages.CompletionItemKind.Class,
               insertText: t.name,
-              detail: formatTableDetail(t, activeDB),
+              detail: tableDetails?.get(t.name) ?? formatTableDetail(t, activeDB),
               sortText: `${priority}_${String(idx).padStart(4, '0')}_${t.name}`,
               range,
             });
@@ -804,12 +818,14 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
           });
         };
 
-        const addAllOtherColumns = (priority: string, maxItems = 400) => {
+        const addAllOtherColumns = (priority: string, maxItems = 150) => {
           const refSet = new Set(referencedRefs.map((r) => r.table));
+          const prefixLower = word.word.toLowerCase();
           let count = 0;
           for (const [tbl, cols] of Object.entries(columnsByTable)) {
             if (refSet.has(tbl)) continue;
             for (const col of cols) {
+              if (prefixLower && !col.name.toLowerCase().includes(prefixLower)) continue;
               if (count >= maxItems) return;
               pushUnique(`col:${tbl}.${col.name}`, {
                 label: {
@@ -820,7 +836,6 @@ export function ensureSQLCompletionProvider(monaco: typeof Monaco): void {
                 kind: monaco.languages.CompletionItemKind.Field,
                 insertText: col.name,
                 detail: formatColumnDetail(col, tbl),
-                documentation: { value: formatColumnDocs(col, tbl) },
                 sortText: `${priority}_${col.name}_${tbl}`,
                 range,
               });

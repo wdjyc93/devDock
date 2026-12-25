@@ -399,26 +399,83 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     [activeSubTab]
   );
 
+  const liveViewIdRef = useRef<string>(activeViewId);
+  const liveSQLRef = useRef<string>(sqlText);
+  const pendingDraftRef = useRef<{ viewId: string; sql: string } | null>(null);
+  const draftSyncTimerRef = useRef<number | null>(null);
+  const gutterSyncTimerRef = useRef<number | null>(null);
+  const suppressEditorChangeRef = useRef(false);
+  const [hasSQLText, setHasSQLText] = useState<boolean>(() => Boolean(sqlText.trim()));
+  const hasSQLTextRef = useRef<boolean>(hasSQLText);
+
+  const syncHasSQLText = useCallback((text: string) => {
+    const nonEmpty = text.trim().length > 0;
+    if (nonEmpty !== hasSQLTextRef.current) {
+      hasSQLTextRef.current = nonEmpty;
+      setHasSQLText(nonEmpty);
+    }
+  }, []);
+
+  const commitDraftToState = useCallback((targetViewId: string, nextSQL: string) => {
+    if (targetViewId === PREVIEW_VIEW_ID) {
+      setPreviewTarget((prev) => (prev && prev.sql !== nextSQL ? { ...prev, sql: nextSQL } : prev));
+      return;
+    }
+    setSubTabs((prev) => {
+      let changed = false;
+      const next = prev.map((t) => {
+        if (t.id !== targetViewId) return t;
+        if (t.sql === nextSQL) return t;
+        changed = true;
+        return { ...t, sql: nextSQL };
+      });
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const flushPendingSQLDraft = useCallback(() => {
+    if (draftSyncTimerRef.current !== null) {
+      window.clearTimeout(draftSyncTimerRef.current);
+      draftSyncTimerRef.current = null;
+    }
+    const pending = pendingDraftRef.current;
+    if (!pending) return;
+    pendingDraftRef.current = null;
+    commitDraftToState(pending.viewId, pending.sql);
+  }, [commitDraftToState]);
+
+  const scheduleDraftSync = useCallback(
+    (viewId: string, nextSQL: string) => {
+      pendingDraftRef.current = { viewId, sql: nextSQL };
+      if (draftSyncTimerRef.current !== null) {
+        window.clearTimeout(draftSyncTimerRef.current);
+      }
+      draftSyncTimerRef.current = window.setTimeout(() => {
+        draftSyncTimerRef.current = null;
+        const pending = pendingDraftRef.current;
+        if (!pending) return;
+        pendingDraftRef.current = null;
+        commitDraftToState(pending.viewId, pending.sql);
+      }, 320);
+    },
+    [commitDraftToState]
+  );
+
   const setSqlText = useCallback(
     (next: string | ((prev: string) => string)) => {
-      if (isTableMode) {
-        setPreviewTarget((prev) => {
-          if (!prev) return prev;
-          const val = typeof next === 'function' ? next(prev.sql) : next;
-          return { ...prev, sql: val };
-        });
-        return;
+      const targetViewId = liveViewIdRef.current;
+      const base = liveSQLRef.current;
+      const val = typeof next === 'function' ? next(base) : next;
+      if (draftSyncTimerRef.current !== null) {
+        window.clearTimeout(draftSyncTimerRef.current);
+        draftSyncTimerRef.current = null;
       }
-      if (!activeSubTab) return;
-      setSubTabs((prev) =>
-        prev.map((t) => {
-          if (t.id !== activeSubTab.id) return t;
-          const val = typeof next === 'function' ? next(t.sql) : next;
-          return { ...t, sql: val };
-        })
-      );
+      pendingDraftRef.current = null;
+      liveSQLRef.current = val;
+      syncHasSQLText(val);
+      commitDraftToState(targetViewId, val);
     },
-    [isTableMode, activeSubTab]
+    [commitDraftToState, syncHasSQLText]
   );
 
   // Save query modal
@@ -838,17 +895,76 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     loadDBSchema,
   ]);
 
-  // Persist sub-tabs & active sub-tab per connection
-  useEffect(() => {
+  const subTabsPersistTimerRef = useRef<number | null>(null);
+  const subTabsPersistStateRef = useRef<{ connId: string; tabs: SQLSubTab[]; activeId: string }>({
+    connId: connection.id,
+    tabs: subTabs,
+    activeId: activeSubTab?.id || '',
+  });
+  subTabsPersistStateRef.current = {
+    connId: connection.id,
+    tabs: subTabs,
+    activeId: activeSubTab?.id || '',
+  };
+
+  const flushSubTabsToStorage = useCallback(() => {
+    if (subTabsPersistTimerRef.current !== null) {
+      window.clearTimeout(subTabsPersistTimerRef.current);
+      subTabsPersistTimerRef.current = null;
+    }
+    const { connId, tabs, activeId } = subTabsPersistStateRef.current;
+    const pending = pendingDraftRef.current;
+    const mergedTabs =
+      pending && pending.viewId !== PREVIEW_VIEW_ID
+        ? tabs.map((t) => (t.id === pending.viewId ? { ...t, sql: pending.sql } : t))
+        : tabs;
     try {
       localStorage.setItem(
-        subTabsStorageKey(connection.id),
-        JSON.stringify({ tabs: subTabs, activeId: activeSubTab?.id || '' })
+        subTabsStorageKey(connId),
+        JSON.stringify({ tabs: mergedTabs, activeId })
       );
     } catch {
       // ignore
     }
+  }, []);
+
+  // Persist sub-tabs & active sub-tab per connection (debounced to avoid main-thread jank on typing)
+  useEffect(() => {
+    if (subTabsPersistTimerRef.current !== null) {
+      window.clearTimeout(subTabsPersistTimerRef.current);
+    }
+    const connId = connection.id;
+    const tabsSnapshot = subTabs;
+    const activeIdSnapshot = activeSubTab?.id || '';
+    subTabsPersistTimerRef.current = window.setTimeout(() => {
+      subTabsPersistTimerRef.current = null;
+      try {
+        localStorage.setItem(
+          subTabsStorageKey(connId),
+          JSON.stringify({ tabs: tabsSnapshot, activeId: activeIdSnapshot })
+        );
+      } catch {
+        // ignore
+      }
+    }, 450);
+    return () => {
+      if (subTabsPersistTimerRef.current !== null) {
+        window.clearTimeout(subTabsPersistTimerRef.current);
+        subTabsPersistTimerRef.current = null;
+      }
+    };
   }, [connection.id, subTabs, activeSubTab?.id]);
+
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      flushSubTabsToStorage();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      flushSubTabsToStorage();
+    };
+  }, [flushSubTabsToStorage]);
 
   useEffect(() => {
     if (!activeDB) return;
@@ -1293,6 +1409,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
   // Sub-tab operations
   const createNewQuerySubTab = (initialSQL = '', customTitle?: string): string => {
+    flushPendingSQLDraft();
     const queryNums = subTabs
       .filter((t) => t.kind === 'query')
       .map((t) => {
@@ -1315,6 +1432,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   };
 
   const closeSubTab = (id: string) => {
+    flushPendingSQLDraft();
     const remaining = subTabs.filter((t) => t.id !== id);
     if (remaining.length === 0) {
       if (!previewTarget) return;
@@ -1334,6 +1452,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   };
 
   const closeOtherSubTabs = (keepId: string) => {
+    flushPendingSQLDraft();
     setSubTabs((prev) => {
       const target = prev.find((t) => t.id === keepId);
       return target ? [target] : prev;
@@ -1355,7 +1474,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     hoverInsideCardRef.current = false;
     hoverSearchFocusedRef.current = false;
     hoverReqSeqRef.current += 1;
-    setHoverCard(null);
+    setHoverCard((prev) => (prev === null ? prev : null));
   }, []);
 
   const scheduleHoverClose = useCallback(() => {
@@ -1405,6 +1524,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   }, [activeViewId]);
 
   const syncStatementGutter = useCallback(() => {
+    if (gutterSyncTimerRef.current !== null) {
+      window.clearTimeout(gutterSyncTimerRef.current);
+      gutterSyncTimerRef.current = null;
+    }
     const editor = editorRef.current;
     const model = editor?.getModel();
     if (!editor || !model) {
@@ -1415,16 +1538,85 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     refreshGutterDecorations();
   }, [refreshGutterDecorations]);
 
+  const scheduleSyncStatementGutter = useCallback(() => {
+    if (gutterSyncTimerRef.current !== null) {
+      window.clearTimeout(gutterSyncTimerRef.current);
+    }
+    gutterSyncTimerRef.current = window.setTimeout(() => {
+      gutterSyncTimerRef.current = null;
+      syncStatementGutter();
+    }, 140);
+  }, [syncStatementGutter]);
+
+  const getLiveSQL = useCallback(() => {
+    const model = !editorCollapsed ? editorRef.current?.getModel() : null;
+    if (model) return model.getValue();
+    return liveSQLRef.current;
+  }, [editorCollapsed]);
+
+  const applyExternalSQL = useCallback(
+    (nextSQL: string, opts?: { preserveUndo?: boolean }) => {
+      if (draftSyncTimerRef.current !== null) {
+        window.clearTimeout(draftSyncTimerRef.current);
+        draftSyncTimerRef.current = null;
+      }
+      pendingDraftRef.current = null;
+      const targetViewId = liveViewIdRef.current;
+      liveSQLRef.current = nextSQL;
+      syncHasSQLText(nextSQL);
+      commitDraftToState(targetViewId, nextSQL);
+
+      const ed = editorRef.current;
+      const model = ed?.getModel();
+      if (ed && model && model.getValue() !== nextSQL) {
+        suppressEditorChangeRef.current = true;
+        try {
+          if (opts?.preserveUndo) {
+            ed.pushUndoStop();
+            ed.executeEdits('devdock-external', [
+              { range: model.getFullModelRange(), text: nextSQL },
+            ]);
+            ed.pushUndoStop();
+          } else {
+            model.setValue(nextSQL);
+          }
+        } finally {
+          suppressEditorChangeRef.current = false;
+        }
+      }
+      syncStatementGutter();
+    },
+    [commitDraftToState, syncHasSQLText, syncStatementGutter]
+  );
+
+  // Sync Monaco model only when switching tabs / leaving collapsed table view (never on every keystroke)
   useEffect(() => {
     closeHoverCard();
+    if (liveViewIdRef.current !== activeViewId) {
+      flushPendingSQLDraft();
+      liveViewIdRef.current = activeViewId;
+    }
+    liveSQLRef.current = sqlText;
+    syncHasSQLText(sqlText);
     if (editorCollapsed) {
       return;
+    }
+    const ed = editorRef.current;
+    const model = ed?.getModel();
+    if (ed && model && model.getValue() !== sqlText) {
+      suppressEditorChangeRef.current = true;
+      try {
+        model.setValue(sqlText);
+      } finally {
+        suppressEditorChangeRef.current = false;
+      }
     }
     const raf = window.requestAnimationFrame(() => {
       syncStatementGutter();
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [activeViewId, sqlText, editorCollapsed, syncStatementGutter, closeHoverCard]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeViewId, editorCollapsed, syncStatementGutter, closeHoverCard, flushPendingSQLDraft, syncHasSQLText]);
 
   useEffect(() => {
     setPinnedPeeks([]);
@@ -1432,6 +1624,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
   useEffect(() => {
     return () => {
+      if (draftSyncTimerRef.current !== null) window.clearTimeout(draftSyncTimerRef.current);
+      if (gutterSyncTimerRef.current !== null) window.clearTimeout(gutterSyncTimerRef.current);
       if (hoverDwellTimerRef.current !== null) window.clearTimeout(hoverDwellTimerRef.current);
       if (hoverCloseTimerRef.current !== null) window.clearTimeout(hoverCloseTimerRef.current);
       if (runningSpinnerTimerRef.current !== null) window.clearTimeout(runningSpinnerTimerRef.current);
@@ -1668,6 +1862,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         return copy;
       });
     }
+    flushPendingSQLDraft();
     setPreviewTarget({
       tableName,
       sql: previewTarget?.tableName === tableName ? previewTarget.sql : q,
@@ -1727,6 +1922,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   };
 
   const handleOpenSavedQuery = (q: SavedQuery) => {
+    flushPendingSQLDraft();
     const alreadyOpen = subTabs.find((t) => t.savedQueryId === q.id);
     if (alreadyOpen) {
       setActiveSubTabId(alreadyOpen.id);
@@ -1735,11 +1931,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       return;
     }
     // Reuse current query tab only if it's untouched default draft
-    const trimmed = activeSubTab?.sql.trim() ?? '';
+    const currentLive = !isTableMode ? getLiveSQL().trim() : activeSubTab?.sql.trim() ?? '';
     if (
       activeSubTab &&
       !activeSubTab.savedQueryId &&
-      (!trimmed || trimmed === 'SELECT 1 AS ok;')
+      (!currentLive || currentLive === 'SELECT 1 AS ok;')
     ) {
       updateActiveSubTab({
         title: q.title,
@@ -1748,6 +1944,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         savedQueryTitle: q.title,
       });
       setActiveViewMode('query');
+      if (!isTableMode) {
+        applyExternalSQL(q.content);
+      }
     } else {
       const id = `query-saved-${q.id}-${Date.now().toString(36)}`;
       setSubTabs((prev) => [
@@ -1768,12 +1967,14 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   };
 
   const handleSaveButtonClick = async () => {
+    flushPendingSQLDraft();
+    const currentSQL = getLiveSQL();
     if (activeQueryId && activeQueryTitle) {
       setSavingQuery(true);
       try {
         const updated = await api.updateQuery(activeQueryId, {
           title: activeQueryTitle,
-          content: sqlText,
+          content: currentSQL,
         });
         setSavedQueries((prev) => prev.map((q) => (q.id === updated.id ? updated : q)));
         pushToast({ kind: 'success', title: `已更新查询：${updated.title}` });
@@ -1798,13 +1999,15 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     e.preventDefault();
     const title = saveTitleInput.trim();
     if (!title) return;
+    flushPendingSQLDraft();
+    const currentSQL = getLiveSQL();
     setSavingQuery(true);
     try {
       const created = await api.saveQuery({
         connection_id: connection.id,
         title,
         kind: 'sql',
-        content: sqlText,
+        content: currentSQL,
       });
       setSavedQueries((prev) => [created, ...prev]);
       if (isTableMode || !activeSubTab) {
@@ -1815,7 +2018,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             id,
             title: created.title,
             kind: 'query',
-            sql: sqlText,
+            sql: currentSQL,
             savedQueryId: created.id,
             savedQueryTitle: created.title,
           },
@@ -1883,8 +2086,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         return fullText;
       }
     }
-    return sqlText;
-  }, [editorCollapsed, sqlText]);
+    return getLiveSQL();
+  }, [editorCollapsed, getLiveSQL]);
 
   const runCurrentStatement = useCallback(() => {
     const ed = editorRef.current;
@@ -1915,15 +2118,14 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         return;
       }
     }
-    void runSQL(sqlText);
-  }, [editorCollapsed, runSQL, activeViewId, sqlText]);
+    void runSQL(getLiveSQL());
+  }, [editorCollapsed, runSQL, activeViewId, getLiveSQL]);
 
   const runAllStatements = useCallback(() => {
-    const ed = editorRef.current;
-    const fullText = !editorCollapsed && ed?.getModel() ? ed.getModel()!.getValue() : sqlText;
+    const fullText = getLiveSQL();
     if (!fullText.trim()) return;
     void runSQL(fullText);
-  }, [editorCollapsed, sqlText, runSQL]);
+  }, [getLiveSQL, runSQL]);
 
   const runActiveQueryRef = useRef<() => void>(() => {});
   runActiveQueryRef.current = () => {
@@ -2141,17 +2343,18 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         pushToast({ kind: 'success', title: '已填入新查询页签' });
         return;
       }
-      const cur = sqlText.trim();
+      const live = getLiveSQL();
+      const cur = live.trim();
       if (!cur || cur === 'SELECT 1 AS ok;') {
-        setSqlText(cleaned);
+        applyExternalSQL(cleaned, { preserveUndo: true });
       } else {
-        setSqlText(`${sqlText.replace(/\s+$/, '')}\n\n${cleaned}`);
+        applyExternalSQL(`${live.replace(/\s+$/, '')}\n\n${cleaned}`, { preserveUndo: true });
       }
       setTimeout(() => editorRef.current?.focus(), 20);
       pushToast({ kind: 'success', title: '已填入 SQL 编辑器' });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isTableMode, sqlText, setSqlText, pushToast]
+    [isTableMode, getLiveSQL, applyExternalSQL, pushToast]
   );
 
   const sqlAIContext = useMemo(() => {
@@ -2189,7 +2392,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   }, [activeTabId, connection.id, sqlAIContext, applySQLFromAI, setAIContext]);
 
   const handleBeautifySQL = () => {
-    setSqlText((prev) => formatSQL(prev));
+    applyExternalSQL(formatSQL(getLiveSQL()), { preserveUndo: true });
     editorRef.current?.focus();
   };
 
@@ -2201,7 +2404,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const sqlMenuActionsRef = useRef<() => MonacoExtraMenuItem[]>(() => []);
   sqlMenuActionsRef.current = () => {
     const activeQ = getActiveQuery().trim();
-    const hasAll = Boolean(sqlText.trim());
+    const hasAll = Boolean(getLiveSQL().trim());
     return [
       {
         id: 'sql-run',
@@ -2230,7 +2433,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         id: 'sql-format',
         label: '美化 SQL',
         icon: 'format',
-        disabled: !sqlText.trim(),
+        disabled: !hasAll,
         run: () => handleBeautifySQL(),
       },
       {
@@ -2701,6 +2904,251 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       return null;
     });
   };
+
+  const resultTableActionsRef = useRef({
+    toggleColumnSort,
+    copyText,
+    handleSelectResultRow,
+    handleResultRowContextMenu,
+  });
+  resultTableActionsRef.current = {
+    toggleColumnSort,
+    copyText,
+    handleSelectResultRow,
+    handleResultRowContextMenu,
+  };
+
+  const resultTableNode = useMemo(() => {
+    if (!execResult?.is_query) return null;
+    const hasAnyColComment = resultColumnMetas.some((meta) =>
+      Boolean(meta?.comment?.trim())
+    );
+    return (
+      <table
+        className={`${
+          processedRows.length === 0 ? 'w-full' : 'w-auto'
+        } border-collapse text-left font-mono-code text-xs`}
+      >
+        <thead className="sticky top-0 z-10 bg-[var(--bg-sidebar)]">
+          <tr
+            className={`text-[var(--text-muted)] ${
+              hasAnyColComment
+                ? 'border-b border-[var(--border-subtle)]'
+                : 'border-b border-[var(--border-strong)]'
+            }`}
+          >
+            <th
+              rowSpan={hasAnyColComment ? 2 : 1}
+              title="点击复制全部字段名（逗号分隔）"
+              onClick={() =>
+                resultTableActionsRef.current.copyText(
+                  execResult.columns.join(', '),
+                  `已复制全部字段名 (${execResult.columns.length}列)`
+                )
+              }
+              className={`w-11 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2 py-1.5 text-center align-middle font-normal cursor-pointer hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] select-none ${
+                hasAnyColComment ? 'border-b border-[var(--border-strong)]' : ''
+              }`}
+            >
+              #
+            </th>
+            {execResult.columns.map((col, idx) => {
+              const sortDir = resultSort?.col === col ? resultSort.dir : null;
+              const colMeta = resultColumnMetas[idx];
+              const colTypeLabel = (
+                colMeta?.data_type ||
+                execResult.column_types[idx] ||
+                ''
+              ).toUpperCase();
+              const colComment = colMeta?.comment?.trim() || '';
+              return (
+                <th
+                  key={`h-${col}-${idx}`}
+                  title={
+                    colComment
+                      ? `${col} (${colTypeLabel || '字段'})：${colComment}\n点击字段名复制 · 点击空白处排序`
+                      : `点击字段名复制 · 点击空白处按 ${col} 排序`
+                  }
+                  onClick={() => resultTableActionsRef.current.toggleColumnSort(col)}
+                  className="group min-w-[84px] max-w-[200px] border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2.5 py-1 text-left align-middle font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none"
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="inline-flex items-center gap-1 min-w-0">
+                      {colMeta?.primary_key && (
+                        <span title="主键列" className="inline-flex shrink-0">
+                          <KeyRound className="h-3 w-3 text-[var(--warning)]" />
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        title={`点击复制字段名：${col}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          resultTableActionsRef.current.copyText(col, `已复制字段名：${col}`);
+                        }}
+                        className="font-semibold leading-tight text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                      >
+                        {col}
+                      </button>
+                    </span>
+                    {sortDir === 'asc' ? (
+                      <ArrowUp className="h-3 w-3 text-[var(--accent)] shrink-0" />
+                    ) : sortDir === 'desc' ? (
+                      <ArrowDown className="h-3 w-3 text-[var(--accent)] shrink-0" />
+                    ) : (
+                      <ArrowUpDown className="h-2.5 w-2.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-60 shrink-0" />
+                    )}
+                  </div>
+                  {colTypeLabel && (
+                    <div
+                      className={`mt-0.5 font-mono-code text-[10.5px] font-normal leading-none ${getSQLTypeTextClass(
+                        colTypeLabel
+                      )}`}
+                    >
+                      {colTypeLabel}
+                    </div>
+                  )}
+                </th>
+              );
+            })}
+          </tr>
+          {hasAnyColComment && (
+            <tr className="border-b border-[var(--border-strong)] bg-[var(--bg-canvas)]">
+              {execResult.columns.map((col, idx) => {
+                const colMeta = resultColumnMetas[idx];
+                const colComment = colMeta?.comment?.trim() || '';
+                return (
+                  <th
+                    key={`c-${col}-${idx}`}
+                    title={colComment || undefined}
+                    onClick={() => resultTableActionsRef.current.toggleColumnSort(col)}
+                    className="border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-left font-sans text-[11px] font-normal leading-snug text-[var(--text-muted)] cursor-pointer hover:bg-[var(--bg-hover)]/60 select-none"
+                  >
+                    <div className="max-w-[150px] truncate">
+                      {colComment || '\u00A0'}
+                    </div>
+                  </th>
+                );
+              })}
+            </tr>
+          )}
+        </thead>
+        <tbody>
+          {processedRows.length === 0 ? (
+            <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]/50">
+              <td
+                colSpan={execResult.columns.length + 1}
+                className="py-8 text-center font-sans text-xs text-[var(--text-muted)]"
+              >
+                {resultFilter.trim()
+                  ? '当前筛选条件下没有匹配的结果行'
+                  : '查询返回 0 行数据'}
+              </td>
+            </tr>
+          ) : (
+            processedRows.map(({ row, originalIdx }, displayIdx) => {
+              const isRowSelected =
+                selectedRowsSet.has(originalIdx) || selectedCell?.rowIdx === originalIdx;
+              const isLastRow = displayIdx === processedRows.length - 1;
+              return (
+                <tr
+                  key={originalIdx}
+                  className={`${
+                    isLastRow
+                      ? 'border-b border-[var(--border-strong)]'
+                      : 'border-b border-[var(--border-subtle)]'
+                  } ${
+                    isRowSelected
+                      ? 'bg-[var(--accent)]/22 hover:bg-[var(--accent)]/26'
+                      : displayIdx % 2 === 1
+                        ? 'bg-[var(--bg-hover)]/45 hover:bg-[var(--bg-hover)]/80'
+                        : 'bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)]/80'
+                  }`}
+                >
+                  <td
+                    title={`单击选中 · ${IS_MAC ? '⌘' : 'Ctrl'}+点击多选 · Shift+点击连选 · 右击复制 SQL`}
+                    onClick={(e) =>
+                      resultTableActionsRef.current.handleSelectResultRow(originalIdx, displayIdx, e)
+                    }
+                    onContextMenu={(e) =>
+                      resultTableActionsRef.current.handleResultRowContextMenu(
+                        originalIdx,
+                        displayIdx,
+                        e
+                      )
+                    }
+                    className={`border-r border-[var(--border-subtle)] px-2 py-1.5 text-center text-[11px] tabular-nums cursor-pointer select-none ${
+                      isRowSelected
+                        ? 'bg-[var(--accent)]/30 font-semibold text-[var(--accent)]'
+                        : 'bg-[var(--bg-sidebar)]/55 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]'
+                    }`}
+                  >
+                    {displayIdx + 1}
+                  </td>
+                  {execResult.columns.map((col) => {
+                    const val = row[col];
+                    const isNull = val === null || val === undefined;
+                    const display = isNull ? 'NULL' : String(val);
+                    const isSel =
+                      selectedCell?.rowIdx === originalIdx && selectedCell?.col === col;
+                    return (
+                      <td
+                        key={col}
+                        onClick={(e) =>
+                          resultTableActionsRef.current.handleSelectResultRow(
+                            originalIdx,
+                            displayIdx,
+                            e,
+                            { col, value: display }
+                          )
+                        }
+                        onContextMenu={(e) =>
+                          resultTableActionsRef.current.handleResultRowContextMenu(
+                            originalIdx,
+                            displayIdx,
+                            e,
+                            { col, value: display }
+                          )
+                        }
+                        onDoubleClick={() => {
+                          const preview =
+                            display.length > 24 ? `${display.slice(0, 24)}…` : display;
+                          resultTableActionsRef.current.copyText(
+                            display,
+                            `已复制单元格值：${preview}`
+                          );
+                        }}
+                        className={`max-w-[200px] truncate border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-left cursor-pointer tabular-nums select-none ${
+                          isNull
+                            ? isSel
+                              ? 'italic bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
+                              : 'italic text-[var(--text-muted)]'
+                            : isSel
+                              ? 'bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
+                              : 'text-[var(--text-primary)]'
+                        }`}
+                        title={`单击选中 (${formatShortcut('C')} 复制值)，双击直接复制值，右击复制 SQL`}
+                      >
+                        {renderHighlightedText(display, resultFilter)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })
+          )}
+        </tbody>
+      </table>
+    );
+  }, [
+    execResult,
+    processedRows,
+    resultColumnMetas,
+    resultSort,
+    selectedRowsSet,
+    selectedCell,
+    resultFilter,
+  ]);
 
   const countInfo = useMemo(() => {
     if (!execResult?.is_query) return null;
@@ -3191,6 +3639,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                   <div
                     key={st.id}
                     onClick={() => {
+                      flushPendingSQLDraft();
                       setActiveSubTabId(st.id);
                       setActiveViewMode('query');
                     }}
@@ -3378,12 +3827,12 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               <span className="h-4 w-px bg-white/25" />
               <button
                 type="button"
-                disabled={running || !sqlText.trim()}
+                disabled={running || !hasSQLText}
                 onClick={runAllStatements}
                 title={`运行编辑器中的全部 SQL 语句 (${formatShortcut('Shift+Enter')})`}
                 aria-label="运行全部 SQL"
                 className={`inline-flex h-6 items-center gap-1 rounded-[5px] px-2 text-xs font-medium text-white/95 hover:bg-white/15 hover:text-white cursor-pointer transition-colors ${
-                  !sqlText.trim() ? 'opacity-45' : showRunningSpinner ? 'opacity-75 cursor-wait' : ''
+                  !hasSQLText ? 'opacity-45' : showRunningSpinner ? 'opacity-75 cursor-wait' : ''
                 }`}
               >
                 <svg
@@ -3516,8 +3965,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             path={editorPath}
             defaultLanguage="mysql"
             theme={getDevDockMonacoTheme(theme)}
-            value={sqlText}
-            onChange={(v) => setSqlText(v || '')}
+            defaultValue={sqlText}
             onMount={(editor, monaco) => {
               editorRef.current = editor;
               monacoRef.current = monaco;
@@ -3528,6 +3976,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               if (uri) {
                 setSQLCompletionSchema(uri, latestSchemaRef.current);
               }
+              liveViewIdRef.current = activeViewId;
+              liveSQLRef.current = editor.getValue();
+              syncHasSQLText(liveSQLRef.current);
               editor.onDidChangeCursorSelection((ev) => {
                 const model = editor.getModel();
                 const nonEmpty =
@@ -3536,8 +3987,17 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 setHasSelection(nonEmpty);
               });
               editor.onDidChangeModelContent(() => {
+                if (suppressEditorChangeRef.current) return;
+                const model = editor.getModel();
+                const nextVal = model ? model.getValue() : '';
+                liveSQLRef.current = nextVal;
+                syncHasSQLText(nextVal);
+                scheduleDraftSync(liveViewIdRef.current, nextVal);
                 closeHoverCard();
-                syncStatementGutter();
+                scheduleSyncStatementGutter();
+              });
+              editor.onDidBlurEditorText(() => {
+                flushPendingSQLDraft();
               });
               editor.onDidScrollChange(() => {
                 closeHoverCard();
@@ -3581,8 +4041,22 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 }
                 const model = editor.getModel();
                 if (!model) return;
+                const pos = ev.target.position;
+                const lineText = model.getLineContent(pos.lineNumber);
+                const colIdx = pos.column - 1;
+                const chAt = lineText[colIdx] || '';
+                const chPrev = colIdx > 0 ? lineText[colIdx - 1] : '';
+                if (!/[a-zA-Z0-9_$`]/.test(chAt) && !/[a-zA-Z0-9_$`]/.test(chPrev)) {
+                  if (hoverDwellTimerRef.current !== null) {
+                    window.clearTimeout(hoverDwellTimerRef.current);
+                    hoverDwellTimerRef.current = null;
+                  }
+                  activeHoverTokenRef.current = '';
+                  scheduleHoverClose();
+                  return;
+                }
                 const text = model.getValue();
-                const offset = model.getOffsetAt(ev.target.position);
+                const offset = model.getOffsetAt(pos);
                 const ident = extractSQLIdentifierAtOffset(text, offset);
                 if (!ident) {
                   if (hoverDwellTimerRef.current !== null) {
@@ -3649,7 +4123,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               padding: { top: 8, bottom: 8 },
               fixedOverflowWidgets: true,
               quickSuggestions: { other: true, comments: false, strings: false },
-              quickSuggestionsDelay: 80,
+              quickSuggestionsDelay: 180,
               suggestOnTriggerCharacters: true,
               acceptSuggestionOnEnter: 'smart',
               tabCompletion: 'on',
@@ -4061,215 +4535,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               （耗时 {execResult.duration_ms}ms）
             </div>
           ) : (
-            <table
-              className={`${
-                processedRows.length === 0 ? 'w-full' : 'w-auto'
-              } border-collapse text-left font-mono-code text-xs`}
-            >
-              <thead className="sticky top-0 z-10 bg-[var(--bg-sidebar)]">
-                {(() => {
-                  const hasAnyColComment = resultColumnMetas.some((meta) =>
-                    Boolean(meta?.comment?.trim())
-                  );
-                  return (
-                    <>
-                      <tr
-                        className={`text-[var(--text-muted)] ${
-                          hasAnyColComment
-                            ? 'border-b border-[var(--border-subtle)]'
-                            : 'border-b border-[var(--border-strong)]'
-                        }`}
-                      >
-                        <th
-                          rowSpan={hasAnyColComment ? 2 : 1}
-                          title="点击复制全部字段名（逗号分隔）"
-                          onClick={() =>
-                            copyText(
-                              execResult.columns.join(', '),
-                              `已复制全部字段名 (${execResult.columns.length}列)`
-                            )
-                          }
-                          className={`w-11 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2 py-1.5 text-center align-middle font-normal cursor-pointer hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] select-none ${
-                            hasAnyColComment ? 'border-b border-[var(--border-strong)]' : ''
-                          }`}
-                        >
-                          #
-                        </th>
-                        {execResult.columns.map((col, idx) => {
-                          const sortDir = resultSort?.col === col ? resultSort.dir : null;
-                          const colMeta = resultColumnMetas[idx];
-                          const colTypeLabel = (
-                            colMeta?.data_type ||
-                            execResult.column_types[idx] ||
-                            ''
-                          ).toUpperCase();
-                          const colComment = colMeta?.comment?.trim() || '';
-                          return (
-                            <th
-                              key={`h-${col}-${idx}`}
-                              title={
-                                colComment
-                                  ? `${col} (${colTypeLabel || '字段'})：${colComment}\n点击字段名复制 · 点击空白处排序`
-                                  : `点击字段名复制 · 点击空白处按 ${col} 排序`
-                              }
-                              onClick={() => toggleColumnSort(col)}
-                              className="group min-w-[84px] max-w-[200px] border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2.5 py-1 text-left align-middle font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none"
-                            >
-                              <div className="flex items-center justify-between gap-1.5">
-                                <span className="inline-flex items-center gap-1 min-w-0">
-                                  {colMeta?.primary_key && (
-                                    <span title="主键列" className="inline-flex shrink-0">
-                                      <KeyRound className="h-3 w-3 text-[var(--warning)]" />
-                                    </span>
-                                  )}
-                                  <button
-                                    type="button"
-                                    title={`点击复制字段名：${col}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      copyText(col, `已复制字段名：${col}`);
-                                    }}
-                                    className="font-semibold leading-tight text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
-                                  >
-                                    {col}
-                                  </button>
-                                </span>
-                                {sortDir === 'asc' ? (
-                                  <ArrowUp className="h-3 w-3 text-[var(--accent)] shrink-0" />
-                                ) : sortDir === 'desc' ? (
-                                  <ArrowDown className="h-3 w-3 text-[var(--accent)] shrink-0" />
-                                ) : (
-                                  <ArrowUpDown className="h-2.5 w-2.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-60 shrink-0" />
-                                )}
-                              </div>
-                              {colTypeLabel && (
-                                <div
-                                  className={`mt-0.5 font-mono-code text-[10.5px] font-normal leading-none ${getSQLTypeTextClass(
-                                    colTypeLabel
-                                  )}`}
-                                >
-                                  {colTypeLabel}
-                                </div>
-                              )}
-                            </th>
-                          );
-                        })}
-                      </tr>
-                      {hasAnyColComment && (
-                        <tr className="border-b border-[var(--border-strong)] bg-[var(--bg-canvas)]">
-                          {execResult.columns.map((col, idx) => {
-                            const colMeta = resultColumnMetas[idx];
-                            const colComment = colMeta?.comment?.trim() || '';
-                            return (
-                              <th
-                                key={`c-${col}-${idx}`}
-                                title={colComment || undefined}
-                                onClick={() => toggleColumnSort(col)}
-                                className="border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-left font-sans text-[11px] font-normal leading-snug text-[var(--text-muted)] cursor-pointer hover:bg-[var(--bg-hover)]/60 select-none"
-                              >
-                                <div className="max-w-[150px] truncate">
-                                  {colComment || '\u00A0'}
-                                </div>
-                              </th>
-                            );
-                          })}
-                        </tr>
-                      )}
-                    </>
-                  );
-                })()}
-              </thead>
-              <tbody>
-                {processedRows.length === 0 ? (
-                  <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]/50">
-                    <td
-                      colSpan={execResult.columns.length + 1}
-                      className="py-8 text-center font-sans text-xs text-[var(--text-muted)]"
-                    >
-                      {resultFilter.trim()
-                        ? '当前筛选条件下没有匹配的结果行'
-                        : '查询返回 0 行数据'}
-                    </td>
-                  </tr>
-                ) : (
-                  processedRows.map(({ row, originalIdx }, displayIdx) => {
-                    const isRowSelected =
-                      selectedRowsSet.has(originalIdx) || selectedCell?.rowIdx === originalIdx;
-                    const isLastRow = displayIdx === processedRows.length - 1;
-                    return (
-                      <tr
-                        key={originalIdx}
-                        className={`${
-                          isLastRow
-                            ? 'border-b border-[var(--border-strong)]'
-                            : 'border-b border-[var(--border-subtle)]'
-                        } ${
-                          isRowSelected
-                            ? 'bg-[var(--accent)]/22 hover:bg-[var(--accent)]/26'
-                            : displayIdx % 2 === 1
-                              ? 'bg-[var(--bg-hover)]/45 hover:bg-[var(--bg-hover)]/80'
-                              : 'bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)]/80'
-                        }`}
-                      >
-                        <td
-                          title={`单击选中 · ${IS_MAC ? '⌘' : 'Ctrl'}+点击多选 · Shift+点击连选 · 右击复制 SQL`}
-                          onClick={(e) => handleSelectResultRow(originalIdx, displayIdx, e)}
-                          onContextMenu={(e) => handleResultRowContextMenu(originalIdx, displayIdx, e)}
-                          className={`border-r border-[var(--border-subtle)] px-2 py-1.5 text-center text-[11px] tabular-nums cursor-pointer select-none ${
-                            isRowSelected
-                              ? 'bg-[var(--accent)]/30 font-semibold text-[var(--accent)]'
-                              : 'bg-[var(--bg-sidebar)]/55 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]'
-                          }`}
-                        >
-                          {displayIdx + 1}
-                        </td>
-                        {execResult.columns.map((col) => {
-                          const val = row[col];
-                          const isNull = val === null || val === undefined;
-                          const display = isNull ? 'NULL' : String(val);
-                          const isSel =
-                            selectedCell?.rowIdx === originalIdx && selectedCell?.col === col;
-                          return (
-                            <td
-                              key={col}
-                              onClick={(e) =>
-                                handleSelectResultRow(originalIdx, displayIdx, e, {
-                                  col,
-                                  value: display,
-                                })
-                              }
-                              onContextMenu={(e) =>
-                                handleResultRowContextMenu(originalIdx, displayIdx, e, {
-                                  col,
-                                  value: display,
-                                })
-                              }
-                              onDoubleClick={() => {
-                                const preview =
-                                  display.length > 24 ? `${display.slice(0, 24)}…` : display;
-                                copyText(display, `已复制单元格值：${preview}`);
-                              }}
-                              className={`max-w-[200px] truncate border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-left cursor-pointer tabular-nums select-none ${
-                                isNull
-                                  ? isSel
-                                    ? 'italic bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
-                                    : 'italic text-[var(--text-muted)]'
-                                  : isSel
-                                    ? 'bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
-                                    : 'text-[var(--text-primary)]'
-                              }`}
-                              title={`单击选中 (${formatShortcut('C')} 复制值)，双击直接复制值，右击复制 SQL`}
-                            >
-                              {renderHighlightedText(display, resultFilter)}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+            resultTableNode
           )}
         </div>
         )}
@@ -4425,7 +4691,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         onClose={() => setHistoryOpen(false)}
         onCopy={(sql) => copyText(sql, '已复制历史 SQL')}
         onFillCurrent={(sql) => {
-          setSqlText(sql);
+          applyExternalSQL(sql, { preserveUndo: true });
           setHistoryOpen(false);
           editorRef.current?.focus();
         }}
@@ -4434,7 +4700,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           setHistoryOpen(false);
         }}
         onRunItem={(item) => {
-          setSqlText(item.sql);
+          applyExternalSQL(item.sql, { preserveUndo: true });
           setHistoryOpen(false);
           void runSQL(item.sql);
         }}
