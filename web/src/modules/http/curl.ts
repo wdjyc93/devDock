@@ -346,18 +346,58 @@ export function buildCurlCommand(
     fullUrl = 'http://' + fullUrl;
   }
 
-  const queryParts: string[] = [];
+  const resolvedParams: Array<{ key: string; value: string }> = [];
+  const replacedKeys = new Set<string>();
   for (const p of draft.params) {
     if (!p.enabled || !p.key.trim()) continue;
-    queryParts.push(`${encodeURIComponent(sub(p.key.trim()))}=${encodeURIComponent(sub(p.value))}`);
+    const k = sub(p.key.trim());
+    const v = sub(p.value);
+    replacedKeys.add(k);
+    resolvedParams.push({ key: k, value: v });
   }
-  if (draft.auth.type === 'apikey' && draft.auth.in === 'query' && draft.auth.key?.trim()) {
-    queryParts.push(
-      `${encodeURIComponent(sub(draft.auth.key.trim()))}=${encodeURIComponent(sub(draft.auth.value || ''))}`
-    );
+  const apiKeyInQuery =
+    draft.auth.type === 'apikey' && draft.auth.in === 'query' && draft.auth.key?.trim()
+      ? { key: sub(draft.auth.key.trim()), value: sub(draft.auth.value || '') }
+      : null;
+  if (apiKeyInQuery) {
+    replacedKeys.add(apiKeyInQuery.key);
   }
-  if (queryParts.length > 0) {
-    fullUrl += (fullUrl.includes('?') ? '&' : '?') + queryParts.join('&');
+
+  if (resolvedParams.length > 0 || apiKeyInQuery) {
+    const hashIdx = fullUrl.indexOf('#');
+    const urlNoHash = hashIdx >= 0 ? fullUrl.slice(0, hashIdx) : fullUrl;
+    const hashSuffix = hashIdx >= 0 ? fullUrl.slice(hashIdx) : '';
+    const qIdx = urlNoHash.indexOf('?');
+    const baseUrl = qIdx >= 0 ? urlNoHash.slice(0, qIdx) : urlNoHash;
+    const existingQuery = qIdx >= 0 ? urlNoHash.slice(qIdx + 1) : '';
+
+    const mergedParts: string[] = [];
+    if (existingQuery) {
+      for (const part of existingQuery.split('&')) {
+        if (!part) continue;
+        const eq = part.indexOf('=');
+        const rawKey = eq >= 0 ? part.slice(0, eq) : part;
+        let decodedKey = rawKey;
+        try {
+          decodedKey = decodeURIComponent(rawKey.replace(/\+/g, ' '));
+        } catch {
+          // keep raw key
+        }
+        if (!replacedKeys.has(decodedKey) && !replacedKeys.has(rawKey)) {
+          mergedParts.push(part);
+        }
+      }
+    }
+    for (const p of resolvedParams) {
+      mergedParts.push(`${encodeURIComponent(p.key)}=${encodeURIComponent(p.value)}`);
+    }
+    if (apiKeyInQuery) {
+      mergedParts.push(
+        `${encodeURIComponent(apiKeyInQuery.key)}=${encodeURIComponent(apiKeyInQuery.value)}`
+      );
+    }
+    fullUrl =
+      (mergedParts.length > 0 ? `${baseUrl}?${mergedParts.join('&')}` : baseUrl) + hashSuffix;
   }
 
   const lines: string[] = [`curl -X ${draft.method} ${shellEscapeSingle(fullUrl || 'http://localhost')}`];

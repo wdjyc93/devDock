@@ -161,8 +161,17 @@ func Execute(ctx context.Context, req ExecuteRequest, vars map[string]string) (E
 		return ExecuteResult{}, errors.New("URL 缺少主机地址")
 	}
 
-	// Merge enabled query params & API key (if in query)
+	// Merge enabled query params & API key (if in query).
+	// When req.Params defines enabled entries for a key (e.g. from UI URL<->Params sync),
+	// replace any pre-existing values for that key in parsedURL instead of duplicating them,
+	// while still preserving intentional multi-value entries within req.Params itself.
 	query := parsedURL.Query()
+	type resolvedParam struct {
+		key string
+		val string
+	}
+	resolvedParams := make([]resolvedParam, 0, len(req.Params))
+	clearedKeys := make(map[string]bool)
 	for _, p := range req.Params {
 		if !p.Enabled {
 			continue
@@ -172,7 +181,14 @@ func Execute(ctx context.Context, req ExecuteRequest, vars map[string]string) (E
 			continue
 		}
 		v := SubstituteVars(p.Value, vars, missingSet)
-		query.Add(k, v)
+		if !clearedKeys[k] {
+			query.Del(k)
+			clearedKeys[k] = true
+		}
+		resolvedParams = append(resolvedParams, resolvedParam{key: k, val: v})
+	}
+	for _, rp := range resolvedParams {
+		query.Add(rp.key, rp.val)
 	}
 	if strings.EqualFold(req.Auth.Type, "apikey") && strings.EqualFold(req.Auth.In, "query") {
 		ak := strings.TrimSpace(SubstituteVars(req.Auth.Key, vars, missingSet))

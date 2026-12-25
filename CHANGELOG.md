@@ -2,6 +2,12 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.39 (2026-12-25)
+
+- **修复 HTTP 调试请求与导出 cURL 重复拼接 Query 参数的问题**：
+  - 修复前端 URL 与 `Params` 表格双向同步后，后端 `Execute` 对同名 Query 参数再次 `Add` 导致每个参数重复发送两份的问题；现以启用的 `Params` 覆盖 URL 中同名键，同时完整保留刻意填写的同名多值参数与仅存在于 URL 中的参数。
+  - 同步修复导出 cURL（`buildCurlCommand`）重复拼接 Query 参数的问题，并补充 `TestExecuteDoesNotDuplicateSyncedQueryParams` 单元测试。
+
 ## v0.2.38 (2026-12-25)
 
 - **SQL 编辑器输入流畅度与补全性能优化**：

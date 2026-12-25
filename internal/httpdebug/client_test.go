@@ -80,3 +80,39 @@ func TestExecuteWithEnvVarsAndAuth(t *testing.T) {
 		t.Fatalf("expected cookie sid, got %+v", res.Cookies)
 	}
 }
+
+func TestExecuteDoesNotDuplicateSyncedQueryParams(t *testing.T) {
+	var rawQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawQuery = r.URL.RawQuery
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	res, err := Execute(context.Background(), ExecuteRequest{
+		Method: "GET",
+		URL:    srv.URL + "/wx/mp/cp/externalInfo/init?corpId=wxc850c4399046bd6e&userId=05985&keep=1&tag=a&tag=b",
+		Params: []KeyValue{
+			{Key: "corpId", Value: "wxc850c4399046bd6e", Enabled: true},
+			{Key: "userId", Value: "05985", Enabled: true},
+			{Key: "tag", Value: "a", Enabled: true},
+			{Key: "tag", Value: "b", Enabled: true},
+			{Key: "disabledKey", Value: "x", Enabled: false},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if res.StatusCode != 200 {
+		t.Fatalf("expected 200, got %d", res.StatusCode)
+	}
+
+	want := "corpId=wxc850c4399046bd6e&keep=1&tag=a&tag=b&userId=05985"
+	if rawQuery != want {
+		t.Fatalf("unexpected RawQuery: got %q, want %q", rawQuery, want)
+	}
+	if !strings.HasSuffix(res.ResolvedURL, "?"+want) {
+		t.Fatalf("unexpected ResolvedURL: %q", res.ResolvedURL)
+	}
+}
