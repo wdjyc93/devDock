@@ -25,7 +25,16 @@ type Config struct {
 	DefaultEnvID   string `json:"default_env_id,omitempty"`
 	SkipTLSVerify  bool   `json:"skip_tls_verify,omitempty"`
 	ProxyURL       string `json:"proxy_url,omitempty"`
-	PreferReusable bool   `json:"prefer_reusable,omitempty"`
+	PreferReusable *bool  `json:"prefer_reusable,omitempty"`
+}
+
+// BoolPtr returns a pointer to v.
+func BoolPtr(v bool) *bool { return &v }
+
+// ShouldPreferReusable defaults to true when unset (including legacy saved configs),
+// and respects explicit false when the user turns it off.
+func (c Config) ShouldPreferReusable() bool {
+	return c.PreferReusable == nil || *c.PreferReusable
 }
 
 // Secret stores encrypted JumpServer API Access Key credentials.
@@ -128,7 +137,7 @@ func NewClient(cfg Config, sec Secret) (*Client, error) {
 		baseURL:        base,
 		keyID:          strings.TrimSpace(sec.KeyID),
 		secretKey:      strings.TrimSpace(sec.SecretKey),
-		preferReusable: cfg.PreferReusable,
+		preferReusable: cfg.ShouldPreferReusable(),
 		httpClient: &http.Client{
 			Timeout:   20 * time.Second,
 			Jar:       jar,

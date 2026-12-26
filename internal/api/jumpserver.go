@@ -24,7 +24,7 @@ func (s *Server) getJumpServerConfig() (jumpserver.Config, jumpserver.Secret, bo
 }
 
 func (s *Server) getOrCreateJumpServerClient(cfg jumpserver.Config, sec jumpserver.Secret) (*jumpserver.Client, error) {
-	sig := fmt.Sprintf("%s|%s|%s|%v|%s|%v", strings.TrimRight(cfg.BaseURL, "/"), sec.KeyID, sec.SecretKey, cfg.SkipTLSVerify, strings.TrimSpace(cfg.ProxyURL), cfg.PreferReusable)
+	sig := fmt.Sprintf("%s|%s|%s|%v|%s|%v", strings.TrimRight(cfg.BaseURL, "/"), sec.KeyID, sec.SecretKey, cfg.SkipTLSVerify, strings.TrimSpace(cfg.ProxyURL), cfg.ShouldPreferReusable())
 	s.jmsMu.Lock()
 	defer s.jmsMu.Unlock()
 	if s.jmsClient != nil && s.jmsClientSig == sig {
@@ -73,7 +73,7 @@ func (s *Server) handleJumpServerGetConfig(w http.ResponseWriter, r *http.Reques
 		"default_env_id":  cfg.DefaultEnvID,
 		"skip_tls_verify": cfg.SkipTLSVerify,
 		"proxy_url":       cfg.ProxyURL,
-		"prefer_reusable": cfg.PreferReusable,
+		"prefer_reusable": cfg.ShouldPreferReusable(),
 		"key_id_masked":   maskedKeyID,
 		"has_secret":      hasSecret && sec.SecretKey != "",
 	})
@@ -120,7 +120,7 @@ func (s *Server) handleJumpServerSaveConfig(w http.ResponseWriter, r *http.Reque
 		DefaultEnvID:   body.DefaultEnvID,
 		SkipTLSVerify:  body.SkipTLSVerify,
 		ProxyURL:       strings.TrimSpace(body.ProxyURL),
-		PreferReusable: body.PreferReusable,
+		PreferReusable: jumpserver.BoolPtr(body.PreferReusable),
 	}
 	enc, err := s.store.EncryptSecretJSON(newSec)
 	if err != nil {

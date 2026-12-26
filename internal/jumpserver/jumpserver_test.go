@@ -237,7 +237,7 @@ func TestJumpServerPreferReusableFallbackAndExpiry(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cli, err := NewClient(Config{BaseURL: srv.URL, PreferReusable: true}, Secret{KeyID: "k", SecretKey: "s"})
+	cli, err := NewClient(Config{BaseURL: srv.URL, PreferReusable: BoolPtr(true)}, Secret{KeyID: "k", SecretKey: "s"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,6 +250,23 @@ func TestJumpServerPreferReusableFallbackAndExpiry(t *testing.T) {
 	}
 	if creds.DateExpired != "2026-12-21T02:25:00Z" || creds.IsReusable {
 		t.Fatalf("unexpected expiry/reusable fields: %+v", creds)
+	}
+}
+
+func TestConfigShouldPreferReusableDefault(t *testing.T) {
+	var legacy Config
+	if err := json.Unmarshal([]byte(`{"base_url":"https://jumpserver.xjjk.com"}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if !legacy.ShouldPreferReusable() {
+		t.Fatalf("expected legacy config without prefer_reusable to default to true")
+	}
+	var disabled Config
+	if err := json.Unmarshal([]byte(`{"base_url":"https://jumpserver.xjjk.com","prefer_reusable":false}`), &disabled); err != nil {
+		t.Fatal(err)
+	}
+	if disabled.ShouldPreferReusable() {
+		t.Fatalf("expected explicit prefer_reusable=false to stay false")
 	}
 }
 
