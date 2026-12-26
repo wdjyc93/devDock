@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { Connection, SSHTunnel } from '@/types';
 import { api } from '@/lib/api';
-import { useWorkspaceStore } from '@/stores/workspace';
+import { useWorkspaceStore, type ConfigurableNavItemId } from '@/stores/workspace';
 
 interface ResourceSidebarProps {
   connections: Connection[];
@@ -53,12 +53,18 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
   const {
     activeSection,
     activeTabId,
+    settings,
     openTab,
     openNewConnectionModal,
     openCloneConnectionModal,
     pushToast,
     confirmAction,
   } = useWorkspaceStore();
+
+  const hiddenNavSet = useMemo(
+    () => new Set<ConfigurableNavItemId>(settings.hiddenNavItems || []),
+    [settings.hiddenNavItems]
+  );
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -146,11 +152,11 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
     activeSection === 'es' ||
     activeSection === 'mq' ||
     activeSection === 'ssh';
-  const showSQL = !scoped || activeSection === 'sql';
-  const showRedis = !scoped || activeSection === 'redis';
-  const showES = !scoped || activeSection === 'es';
-  const showMQ = !scoped || activeSection === 'mq';
-  const showSSH = !scoped || activeSection === 'ssh';
+  const showSQL = (!scoped || activeSection === 'sql') && !hiddenNavSet.has('sql');
+  const showRedis = (!scoped || activeSection === 'redis') && !hiddenNavSet.has('redis');
+  const showES = (!scoped || activeSection === 'es') && !hiddenNavSet.has('es');
+  const showMQ = (!scoped || activeSection === 'mq') && !hiddenNavSet.has('mq');
+  const showSSH = (!scoped || activeSection === 'ssh') && !hiddenNavSet.has('ssh');
   const showOther = !scoped;
   const visibleCount =
     (showSQL ? sqlConns.length : 0) +

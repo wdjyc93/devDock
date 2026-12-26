@@ -7,6 +7,7 @@ import {
   Database,
   FileEdit,
   Globe,
+  HardDrive,
   History,
   Info,
   MessageSquare,
@@ -15,8 +16,10 @@ import {
   RefreshCw,
   RotateCcw,
   SearchCode,
+  ShieldCheck,
   Sparkles,
   Terminal,
+  Trash2,
   Wrench,
   X,
   Zap,
@@ -38,7 +41,72 @@ interface SettingsModalProps {
   version?: string;
 }
 
-type SettingsTab = 'appearance' | 'navigation' | 'sql' | 'ai' | 'about';
+type SettingsTab = 'appearance' | 'navigation' | 'sql' | 'ai' | 'storage' | 'about';
+
+type StorageStatsData = Awaited<ReturnType<typeof api.getStorageStats>>;
+
+interface BrowserCacheStats {
+  aiChatKeys: string[];
+  aiChatBytes: number;
+  execHistoryKeys: string[];
+  execHistoryBytes: number;
+  layoutKeys: string[];
+}
+
+const LAYOUT_EXACT_KEYS = new Set([
+  'devdock.hub.viewMode',
+  'devdock.sql.editorHeight',
+  'devdock.sql.treeWidth',
+  'devdock.redis.treeWidth',
+  'devdock.redis.cliHeight',
+  'devdock.redis.cliOpen',
+  'devdock.ai.drawerWidth',
+  'devdock.ssh.sftpWidth',
+  'devdock.ssh.sftpOpen',
+  'devdock.editor.explorerWidth',
+  'devdock.editor.explorerOpen',
+]);
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function scanBrowserCacheStats(): BrowserCacheStats {
+  const out: BrowserCacheStats = {
+    aiChatKeys: [],
+    aiChatBytes: 0,
+    execHistoryKeys: [],
+    execHistoryBytes: 0,
+    layoutKeys: [],
+  };
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      const val = localStorage.getItem(k) || '';
+      const size = (k.length + val.length) * 2;
+      if (k.startsWith('devdock.ai.chatHistory.v1.')) {
+        out.aiChatKeys.push(k);
+        out.aiChatBytes += size;
+      } else if (
+        k.startsWith('devdock.sql.history.v1.') ||
+        k.startsWith('devdock.redis.cliHistory.v1.') ||
+        k.startsWith('devdock.es.history.')
+      ) {
+        out.execHistoryKeys.push(k);
+        out.execHistoryBytes += size;
+      } else if (k.startsWith('devdock.layout.') || LAYOUT_EXACT_KEYS.has(k)) {
+        out.layoutKeys.push(k);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return out;
+}
 
 const SQL_LIMIT_OPTIONS = [100, 500, 1000, 2000, 5000, 10000];
 
@@ -212,6 +280,121 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
   const [loadingAI, setLoadingAI] = useState(false);
   const [shortcuts, setShortcuts] = useState<ShortcutsStatus | null>(null);
   const [busyShortcut, setBusyShortcut] = useState<string | null>(null);
+  const [storageStats, setStorageStats] = useState<StorageStatsData | null>(null);
+  const [browserCache, setBrowserCache] = useState<BrowserCacheStats>(() => scanBrowserCacheStats());
+  const [loadingStorage, setLoadingStorage] = useState(false);
+  const [cleaningStorage, setCleaningStorage] = useState(false);
+  const [selSchemaCache, setSelSchemaCache] = useState(true);
+  const [selLogs, setSelLogs] = useState(true);
+  const [selHTTPHistory, setSelHTTPHistory] = useState(true);
+  const [selAuditLogs, setSelAuditLogs] = useState(false);
+  const [auditRetention, setAuditRetention] = useState<'keep_7d' | 'keep_30d' | 'all'>('keep_30d');
+  const [selAIChatHistory, setSelAIChatHistory] = useState(false);
+  const [selExecHistory, setSelExecHistory] = useState(false);
+
+  const loadStorageStats = async () => {
+    setLoadingStorage(true);
+    setBrowserCache(scanBrowserCacheStats());
+    try {
+      const st = await api.getStorageStats();
+      setStorageStats(st);
+    } catch (e) {
+      pushToast({ kind: 'error', title: '读取存储统计失败', detail: (e as Error).message });
+    } finally {
+      setLoadingStorage(false);
+    }
+  };
+
+  const handleRunStorageCleanup = async (vacuumOnly = false) => {
+    const hasBackendWork =
+      vacuumOnly || selSchemaCache || selLogs || selHTTPHistory || selAuditLogs;
+    const hasBrowserWork = !vacuumOnly && (selAIChatHistory || selExecHistory);
+    if (!hasBackendWork && !hasBrowserWork) {
+      pushToast({ kind: 'info', title: '请先勾选至少一项需要清理的缓存' });
+      return;
+    }
+    const ok = await confirmAction({
+      title: vacuumOnly ? '压缩本地数据库' : '确认清理所选本地缓存',
+      description: vacuumOnly
+        ? '将对 devdock.db 执行 WAL 合并与 VACUUM 压缩，回收已删除数据占用的磁盘空间，不会删除任何记录。'
+        : '仅清理所选的缓存与历史记录，不会影响连接配置、已保存查询、AI 知识库与偏好设置。',
+      confirmText: vacuumOnly ? '开始压缩' : '确认清理',
+      danger: false,
+    });
+    if (!ok) return;
+
+    setCleaningStorage(true);
+    try {
+      let freedBytes = 0;
+      if (hasBrowserWork) {
+        const snap = scanBrowserCacheStats();
+        const keysToRemove: string[] = [];
+        if (selAIChatHistory) {
+          keysToRemove.push(...snap.aiChatKeys);
+          freedBytes += snap.aiChatBytes;
+        }
+        if (selExecHistory) {
+          keysToRemove.push(...snap.execHistoryKeys);
+          freedBytes += snap.execHistoryBytes;
+        }
+        for (const k of keysToRemove) {
+          try {
+            localStorage.removeItem(k);
+          } catch {
+            // ignore
+          }
+        }
+        setBrowserCache(scanBrowserCacheStats());
+      }
+      if (hasBackendWork) {
+        const res = await api.cleanupStorage({
+          ai_schema_cache: !vacuumOnly && selSchemaCache,
+          logs: !vacuumOnly && selLogs,
+          http_history: !vacuumOnly && selHTTPHistory,
+          audit_logs_mode: !vacuumOnly && selAuditLogs ? auditRetention : 'none',
+          vacuum: true,
+        });
+        setStorageStats(res.stats);
+        freedBytes += res.freed_bytes;
+      }
+      pushToast({
+        kind: 'success',
+        title: vacuumOnly ? '数据库压缩完成' : '本地缓存清理完成',
+        detail:
+          freedBytes > 0
+            ? `已释放约 ${formatBytes(freedBytes)} 本地磁盘空间`
+            : '所选项目已处理完成',
+      });
+    } catch (e) {
+      pushToast({ kind: 'error', title: '清理失败', detail: (e as Error).message });
+    } finally {
+      setCleaningStorage(false);
+    }
+  };
+
+  const handleResetLayoutCache = async () => {
+    const snap = scanBrowserCacheStats();
+    if (snap.layoutKeys.length === 0) {
+      pushToast({ kind: 'info', title: '当前已是默认界面布局' });
+      return;
+    }
+    const ok = await confirmAction({
+      title: '重置界面布局记忆',
+      description: '将清除侧边栏宽度、编辑器分栏高度、视图模式等布局缓存，下次打开或刷新页面后恢复默认排版。',
+      confirmText: '重置布局',
+      danger: false,
+    });
+    if (!ok) return;
+    for (const k of snap.layoutKeys) {
+      try {
+        localStorage.removeItem(k);
+      } catch {
+        // ignore
+      }
+    }
+    setBrowserCache(scanBrowserCacheStats());
+    pushToast({ kind: 'success', title: '已重置界面布局缓存' });
+  };
 
   const loadShortcuts = async () => {
     try {
@@ -263,6 +446,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
   useEffect(() => {
     if (settingsModalOpen && activeTab === 'ai') {
       void probeAI();
+    }
+    if (settingsModalOpen && activeTab === 'storage') {
+      void loadStorageStats();
     }
     if (settingsModalOpen && activeTab === 'about' && IS_WINDOWS) {
       void loadShortcuts();
@@ -321,6 +507,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
     { id: 'navigation', label: '导航菜单', icon: PanelLeft },
     { id: 'sql', label: 'SQL 编辑器', icon: Code2 },
     { id: 'ai', label: 'AI 助手 (CLI)', icon: Sparkles },
+    { id: 'storage', label: '存储与缓存', icon: HardDrive },
     { id: 'about', label: '关于与更新', icon: Info },
   ];
 
@@ -549,7 +736,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                     左侧导航菜单显示
                   </div>
                   <div className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                    勾选需要常驻最左侧导航栏的功能入口；隐藏后不会删除已有连接，仍可从「连接中心」或 ⌘K 全局搜索随时打开。
+                    勾选需要启用的功能入口；关闭后左侧导航栏与连接资源列表中的对应分组会同步隐藏（不会删除已有连接，重新勾选或通过 ⌘K 搜索即可恢复）。
                   </div>
                 </div>
 
@@ -933,6 +1120,274 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                     placeholder="例如：优先生成 MySQL 8.0 语法，字段名加反引号，解释不超过 3 句"
                     className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 text-xs outline-none focus:border-[var(--accent)]"
                   />
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'storage' && (
+              <div className="space-y-4">
+                {/* Summary Header */}
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-[var(--text-primary)]">
+                        本地存储概览
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-muted)]">
+                        <span>
+                          数据目录总计：
+                          <strong className="font-mono-code text-[var(--text-primary)]">
+                            {storageStats ? formatBytes(storageStats.total_bytes) : '统计中...'}
+                          </strong>
+                        </span>
+                        <span>
+                          SQLite 数据库：
+                          <strong className="font-mono-code text-[var(--text-primary)]">
+                            {storageStats ? formatBytes(storageStats.db_bytes) : '--'}
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={loadingStorage || cleaningStorage}
+                        onClick={() => void loadStorageStats()}
+                        title="重新扫描磁盘占用"
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${loadingStorage ? 'animate-spin' : ''}`} />
+                        <span>刷新</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cleaningStorage || loadingStorage}
+                        onClick={() => void handleRunStorageCleanup(true)}
+                        title="执行 WAL 合并与 VACUUM 压缩数据库文件"
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+                      >
+                        <span>压缩数据库</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cleaningStorage || loadingStorage}
+                        onClick={() => void handleRunStorageCleanup(false)}
+                        className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>{cleaningStorage ? '清理中...' : '清理所选'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Group 1: Safe Caches */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                    推荐清理（安全无损，清理后按需自动重建）
+                  </div>
+
+                  <label className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-2.5 cursor-pointer hover:border-[var(--border-strong)] transition-colors">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={selSchemaCache}
+                        onChange={(e) => setSelSchemaCache(e.target.checked)}
+                        className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[var(--text-primary)]">
+                          AI 表结构缓存（Schema 快照）
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          仅清空自动扫描的表结构快照，保留手动备注与知识库；下次问 AI 时会自动拉取最新表结构。
+                        </div>
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right font-mono-code text-[11px] tabular-nums">
+                      <div className="font-medium text-[var(--text-primary)]">
+                        {storageStats ? formatBytes(storageStats.ai_schema_cache.bytes) : '--'}
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">
+                        {storageStats ? `${storageStats.ai_schema_cache.count} 个连接` : ''}
+                      </div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-2.5 cursor-pointer hover:border-[var(--border-strong)] transition-colors">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={selLogs}
+                        onChange={(e) => setSelLogs(e.target.checked)}
+                        className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[var(--text-primary)]">
+                          运行与更新日志 / 临时沙箱文件
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          清空 app.log、update.log 以及 ai_sandbox 临时文件。
+                        </div>
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right font-mono-code text-[11px] tabular-nums">
+                      <div className="font-medium text-[var(--text-primary)]">
+                        {storageStats ? formatBytes(storageStats.logs.bytes) : '--'}
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">
+                        {storageStats ? `${storageStats.logs.count} 个文件` : ''}
+                      </div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-2.5 cursor-pointer hover:border-[var(--border-strong)] transition-colors">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={selHTTPHistory}
+                        onChange={(e) => setSelHTTPHistory(e.target.checked)}
+                        className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[var(--text-primary)]">
+                          HTTP 调试历史记录
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          仅清理发送历史，不会删除已保存的 API 接口集合。
+                        </div>
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right font-mono-code text-[11px] tabular-nums">
+                      <div className="font-medium text-[var(--text-primary)]">
+                        {storageStats ? formatBytes(storageStats.http_history.bytes) : '--'}
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">
+                        {storageStats ? `${storageStats.http_history.count} 条` : ''}
+                      </div>
+                    </div>
+                  </label>
+                </div>
+
+                {/* Group 2: Optional History */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                    操作历史（按需勾选清理）
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-2.5">
+                    <label className="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selAuditLogs}
+                        onChange={(e) => setSelAuditLogs(e.target.checked)}
+                        className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[var(--text-primary)]">
+                          本地安全审计日志
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          SQL / Redis / ES / AI / HTTP / SSH 的本地操作审计明细。
+                        </div>
+                      </div>
+                    </label>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <select
+                        value={auditRetention}
+                        onChange={(e) =>
+                          setAuditRetention(e.target.value as 'keep_7d' | 'keep_30d' | 'all')
+                        }
+                        className="h-6 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 text-[11px] text-[var(--text-secondary)] outline-none cursor-pointer"
+                      >
+                        <option value="keep_30d">保留近 30 天</option>
+                        <option value="keep_7d">保留近 7 天</option>
+                        <option value="all">全部清空</option>
+                      </select>
+                      <div className="w-16 text-right font-mono-code text-[11px] tabular-nums">
+                        <div className="font-medium text-[var(--text-primary)]">
+                          {storageStats ? formatBytes(storageStats.audit_logs.bytes) : '--'}
+                        </div>
+                        <div className="text-[10px] text-[var(--text-muted)]">
+                          {storageStats ? `${storageStats.audit_logs.count} 条` : ''}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <label className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-2.5 cursor-pointer hover:border-[var(--border-strong)] transition-colors">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={selAIChatHistory}
+                        onChange={(e) => setSelAIChatHistory(e.target.checked)}
+                        className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[var(--text-primary)]">
+                          AI 对话历史缓存
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          清理各连接下缓存的 AI 聊天记录（不影响 AI 知识库）。
+                        </div>
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right font-mono-code text-[11px] tabular-nums">
+                      <div className="font-medium text-[var(--text-primary)]">
+                        {formatBytes(browserCache.aiChatBytes)}
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">
+                        {browserCache.aiChatKeys.length} 个会话
+                      </div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-2.5 cursor-pointer hover:border-[var(--border-strong)] transition-colors">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={selExecHistory}
+                        onChange={(e) => setSelExecHistory(e.target.checked)}
+                        className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[var(--text-primary)]">
+                          SQL / Redis / ES 执行历史
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          仅清理历史记录列表，不删除已保存查询与当前编辑器草稿。
+                        </div>
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right font-mono-code text-[11px] tabular-nums">
+                      <div className="font-medium text-[var(--text-primary)]">
+                        {formatBytes(browserCache.execHistoryBytes)}
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">
+                        {browserCache.execHistoryKeys.length} 组记录
+                      </div>
+                    </div>
+                  </label>
+                </div>
+
+                {/* Protected Assets & Layout Reset */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-[var(--border-subtle)] px-3 py-2.5 text-[11px] text-[var(--text-muted)]">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
+                    <span>
+                      受保护不清理：
+                      {storageStats
+                        ? `${storageStats.protected.connections} 个连接、${storageStats.protected.saved_queries} 条保存查询、${storageStats.protected.http_requests} 个接口、${storageStats.protected.ai_kb_entries} 条知识库`
+                        : '连接配置、密钥、保存查询、知识库与偏好设置'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleResetLayoutCache()}
+                    className="shrink-0 text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    重置界面布局 ({browserCache.layoutKeys.length})
+                  </button>
                 </div>
               </div>
             )}

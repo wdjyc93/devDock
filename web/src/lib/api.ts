@@ -359,7 +359,27 @@ export const api = {
     }),
 
   // Audit
-  listAudit: (limit = 80) => request<AuditLog[]>(`/api/v1/audit?limit=${limit}`),
+  listAudit: (
+    params:
+      | number
+      | {
+          limit?: number;
+          module?: string;
+          status?: string;
+          keyword?: string;
+          days?: number;
+        } = 150
+  ) => {
+    const opts = typeof params === 'number' ? { limit: params } : params;
+    const qs = new URLSearchParams();
+    if (opts.limit) qs.set('limit', String(opts.limit));
+    if (opts.module && opts.module !== 'all') qs.set('module', opts.module);
+    if (opts.status && opts.status !== 'all') qs.set('status', opts.status);
+    if (opts.keyword && opts.keyword.trim()) qs.set('keyword', opts.keyword.trim());
+    if (opts.days && opts.days > 0) qs.set('days', String(opts.days));
+    const query = qs.toString();
+    return request<AuditLog[]>(`/api/v1/audit${query ? `?${query}` : ''}`);
+  },
 
   // Update & System Shortcuts
   checkUpdate: () => request<UpdateCheckResult>('/api/v1/update/check'),
@@ -388,6 +408,61 @@ export const api = {
     request<{ ok: boolean }>('/api/v1/settings/ui', {
       method: 'PUT',
       body: JSON.stringify(settings),
+    }),
+
+  getStorageStats: () =>
+    request<{
+      data_dir: string;
+      total_bytes: number;
+      db_bytes: number;
+      ai_schema_cache: { count: number; bytes: number };
+      logs: { count: number; bytes: number };
+      http_history: { count: number; bytes: number };
+      audit_logs: { count: number; bytes: number };
+      protected: {
+        connections: number;
+        saved_queries: number;
+        http_requests: number;
+        ai_kb_entries: number;
+      };
+    }>('/api/v1/system/storage'),
+
+  cleanupStorage: (payload: {
+    ai_schema_cache?: boolean;
+    logs?: boolean;
+    http_history?: boolean;
+    audit_logs_mode?: 'none' | 'keep_7d' | 'keep_30d' | 'all';
+    vacuum?: boolean;
+  }) =>
+    request<{
+      before_total_bytes: number;
+      after_total_bytes: number;
+      before_db_bytes: number;
+      after_db_bytes: number;
+      freed_bytes: number;
+      removed_schemas: number;
+      removed_logs: number;
+      removed_http: number;
+      removed_audits: number;
+      vacuumed: boolean;
+      stats: {
+        data_dir: string;
+        total_bytes: number;
+        db_bytes: number;
+        ai_schema_cache: { count: number; bytes: number };
+        logs: { count: number; bytes: number };
+        http_history: { count: number; bytes: number };
+        audit_logs: { count: number; bytes: number };
+        protected: {
+          connections: number;
+          saved_queries: number;
+          http_requests: number;
+          ai_kb_entries: number;
+        };
+      };
+    }>('/api/v1/system/storage/cleanup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   // AI CLI Assistant

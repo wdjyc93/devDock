@@ -574,11 +574,57 @@ func (s *Store) AppendAudit(entry AuditLog) {
 	)
 }
 
+type AuditLogFilter struct {
+	Module  string
+	Status  string
+	Keyword string
+	Days    int
+	Limit   int
+}
+
 func (s *Store) ListAuditLogs(limit int) ([]AuditLog, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
+	return s.ListAuditLogsFiltered(AuditLogFilter{Limit: limit})
+}
+
+func (s *Store) ListAuditLogsFiltered(filter AuditLogFilter) ([]AuditLog, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 150
 	}
-	rows, err := s.db.Query(`SELECT id, env_id, connection_id, module, action, summary, status, duration_ms, created_at FROM audit_logs ORDER BY created_at DESC LIMIT ?`, limit)
+	var clauses []string
+	var args []any
+
+	if mod := strings.ToLower(strings.TrimSpace(filter.Module)); mod != "" && mod != "all" {
+		if mod == "mq" {
+			clauses = append(clauses, `LOWER(module) IN ('kafka', 'rabbitmq', 'mq')`)
+		} else {
+			clauses = append(clauses, `LOWER(module) = ?`)
+			args = append(args, mod)
+		}
+	}
+	if st := strings.ToLower(strings.TrimSpace(filter.Status)); st != "" && st != "all" {
+		clauses = append(clauses, `LOWER(status) = ?`)
+		args = append(args, st)
+	}
+	if kw := strings.TrimSpace(filter.Keyword); kw != "" {
+		like := "%" + kw + "%"
+		clauses = append(clauses, `(summary LIKE ? OR action LIKE ? OR module LIKE ?)`)
+		args = append(args, like, like, like)
+	}
+	if filter.Days > 0 {
+		cutoff := time.Now().UTC().Add(-time.Duration(filter.Days) * 24 * time.Hour)
+		clauses = append(clauses, `created_at >= ?`)
+		args = append(args, cutoff)
+	}
+
+	query := `SELECT id, env_id, connection_id, module, action, summary, status, duration_ms, created_at FROM audit_logs`
+	if len(clauses) > 0 {
+		query += ` WHERE ` + strings.Join(clauses, ` AND `)
+	}
+	query += ` ORDER BY created_at DESC LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import type { Connection, ConnectionType, Environment, SSHTunnel } from '@/types';
 import { api } from '@/lib/api';
-import { useWorkspaceStore } from '@/stores/workspace';
+import { useWorkspaceStore, type ConfigurableNavItemId } from '@/stores/workspace';
 import { JumpServerModal } from './JumpServerModal';
 import { DBXImportModal } from './DBXImportModal';
 
@@ -181,12 +181,24 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
   }, [hasExpiringJumpServerToken]);
 
   const {
+    settings,
     openTab,
     openNewConnectionModal,
     openCloneConnectionModal,
     pushToast,
     confirmAction,
   } = useWorkspaceStore();
+
+  const hiddenNavSet = useMemo(
+    () => new Set<ConfigurableNavItemId>(settings.hiddenNavItems || []),
+    [settings.hiddenNavItems]
+  );
+
+  useEffect(() => {
+    if (typeFilter !== 'all' && hiddenNavSet.has(typeFilter)) {
+      setTypeFilter('all');
+    }
+  }, [typeFilter, hiddenNavSet]);
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -223,9 +235,17 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
   }, [tunnels]);
 
   const envScopedConnections = useMemo(() => {
-    if (!activeEnv) return connections;
-    return connections.filter((c) => c.env_id === activeEnv.id);
-  }, [connections, activeEnv]);
+    const byEnv = activeEnv ? connections.filter((c) => c.env_id === activeEnv.id) : connections;
+    if (hiddenNavSet.size === 0) return byEnv;
+    return byEnv.filter((c) => {
+      if (c.type === 'mysql' && hiddenNavSet.has('sql')) return false;
+      if (c.type === 'redis' && hiddenNavSet.has('redis')) return false;
+      if (c.type === 'es' && hiddenNavSet.has('es')) return false;
+      if ((c.type === 'kafka' || c.type === 'rabbitmq') && hiddenNavSet.has('mq')) return false;
+      if (c.type === 'ssh' && hiddenNavSet.has('ssh')) return false;
+      return true;
+    });
+  }, [connections, activeEnv, hiddenNavSet]);
 
   const typeCounts = useMemo(() => {
     const counts: Record<TypeFilterKey, number> = {
@@ -562,7 +582,9 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                 ['mq', 'MQ', 'Kafka / RabbitMQ'],
                 ['ssh', 'SSH', 'SSH / SFTP'],
               ] as const
-            ).map(([k, label, title]) => {
+            )
+              .filter(([k]) => k === 'all' || !hiddenNavSet.has(k))
+              .map(([k, label, title]) => {
               const count = typeCounts[k];
               const isSelected = typeFilter === k;
               return (

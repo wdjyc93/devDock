@@ -95,6 +95,8 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("DELETE /api/v1/system/shortcuts", s.handleDeleteShortcuts)
 	apiMux.HandleFunc("GET /api/v1/settings/ui", s.handleGetUISettings)
 	apiMux.HandleFunc("PUT /api/v1/settings/ui", s.handleSaveUISettings)
+	apiMux.HandleFunc("GET /api/v1/system/storage", s.handleGetStorageStats)
+	apiMux.HandleFunc("POST /api/v1/system/storage/cleanup", s.handleCleanupStorage)
 
 	// Projects & Environments
 	apiMux.HandleFunc("POST /api/v1/projects", s.handleCreateProject)
@@ -1377,8 +1379,16 @@ func (s *Server) handleDeleteQuery(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	list, err := s.store.ListAuditLogs(limit)
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	days, _ := strconv.Atoi(q.Get("days"))
+	list, err := s.store.ListAuditLogsFiltered(storage.AuditLogFilter{
+		Module:  q.Get("module"),
+		Status:  q.Get("status"),
+		Keyword: q.Get("keyword"),
+		Days:    days,
+		Limit:   limit,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
