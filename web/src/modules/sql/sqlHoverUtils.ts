@@ -61,6 +61,113 @@ export function buildFallbackDDL(
   return `CREATE TABLE \`${escapedTbl}\` (\n${lines.join(',\n')}\n)${tail};`;
 }
 
+function formatSQLOutsideQuotes(sql: string): string {
+  const clauseSet = new Set([
+    'SELECT',
+    'FROM',
+    'WHERE',
+    'GROUP BY',
+    'HAVING',
+    'ORDER BY',
+    'LIMIT',
+    'OFFSET',
+    'LEFT JOIN',
+    'RIGHT JOIN',
+    'INNER JOIN',
+    'CROSS JOIN',
+    'JOIN',
+    'UNION ALL',
+    'UNION',
+  ]);
+  const tokens: Array<{ text: string; isCode: boolean }> = [];
+  let i = 0;
+  let buf = '';
+  const flushCode = () => {
+    if (buf) {
+      tokens.push({ text: buf, isCode: true });
+      buf = '';
+    }
+  };
+  while (i < sql.length) {
+    const ch = sql[i];
+    if (ch === "'" || ch === '"' || ch === '`') {
+      flushCode();
+      const quote = ch;
+      let j = i + 1;
+      while (j < sql.length) {
+        if (sql[j] === '\\' && quote !== '`') {
+          j += 2;
+          continue;
+        }
+        if (sql[j] === quote) {
+          if (j + 1 < sql.length && sql[j + 1] === quote) {
+            j += 2;
+            continue;
+          }
+          j++;
+          break;
+        }
+        j++;
+      }
+      tokens.push({ text: sql.slice(i, j), isCode: false });
+      i = j;
+      continue;
+    }
+    buf += ch;
+    i++;
+  }
+  flushCode();
+
+  let out = '';
+  for (const tok of tokens) {
+    if (!tok.isCode) {
+      out += tok.text;
+      continue;
+    }
+    let seg = tok.text.replace(/\s+/g, ' ');
+    for (const kw of clauseSet) {
+      const re = new RegExp(`\\b${kw.replace(/ /g, '\\s+')}\\b`, 'gi');
+      seg = seg.replace(re, `\n${kw}`);
+    }
+    seg = seg.replace(/\b(AND|OR)\b/gi, '\n  $1');
+    out += seg;
+  }
+  return out.replace(/^\n+/, '').replace(/\n{2,}/g, '\n').trim();
+}
+
+/**
+ * Convert MySQL `SHOW CREATE VIEW` output into a clean, re-runnable
+ * `CREATE OR REPLACE VIEW ... AS ...` statement for viewing and editing.
+ */
+export function buildEditableViewSQL(
+  rawDDL: string,
+  viewName: string,
+  columns: SQLColumnInfo[] = []
+): string {
+  const escapedView = `\`${viewName.replace(/`/g, '``')}\``;
+  const trimmed = rawDDL.trim();
+  if (!trimmed) {
+    const colList =
+      columns.length > 0
+        ? columns.map((c) => `\`${c.name.replace(/`/g, '``')}\``).join(', ')
+        : '*';
+    return `-- 未能读取到视图原始定义（可能缺少 SHOW VIEW 权限）\nCREATE OR REPLACE VIEW ${escapedView} AS\nSELECT ${colList};`;
+  }
+
+  const match = trimmed.match(
+    /^CREATE\b[\s\S]*?\bVIEW\s+((?:`[^`]+`\.)?`[^`]+`|[a-zA-Z0-9_$.]+)(?:\s*\(([^)]+)\))?\s+AS\s+([\s\S]+)$/i
+  );
+  if (!match) {
+    return trimmed.endsWith(';') ? trimmed : `${trimmed};`;
+  }
+
+  const targetName = match[1];
+  const colAliases = match[2] ? ` (${match[2].trim()})` : '';
+  const body = match[3].trim().replace(/;+$/, '');
+  const formattedBody = body.includes('\n') ? body : formatSQLOutsideQuotes(body);
+  return `CREATE OR REPLACE VIEW ${targetName}${colAliases} AS\n${formattedBody};`;
+}
+
 export interface HoverSearchMatch {
   start: number;
   end: number;

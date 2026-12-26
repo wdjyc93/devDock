@@ -138,6 +138,7 @@ export interface SQLColumnInfo {
 
 export interface SQLTableSchema {
   table: string;
+  type?: 'TABLE' | 'VIEW';
   columns: SQLColumnInfo[];
   ddl: string;
 }

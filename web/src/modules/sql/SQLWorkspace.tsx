@@ -74,7 +74,7 @@ import {
   renderHighlightedText,
   type SQLHistoryEntry,
 } from './SQLHistoryDrawer';
-import { buildFallbackDDL, sanitizeHoverDDL } from './sqlHoverUtils';
+import { buildEditableViewSQL, buildFallbackDDL, sanitizeHoverDDL } from './sqlHoverUtils';
 import {
   buildCountQuerySQL,
   extractSQLIdentifierAtOffset,
@@ -105,12 +105,27 @@ const SYSTEM_DATABASES = new Set([
   'performance_schema',
   'sys',
   '__internal_schema',
+  '__tencentdb__',
   '_statistics_',
   'ndbinfo',
 ]);
 
 function isSystemDatabase(name: string): boolean {
   return SYSTEM_DATABASES.has(name.toLowerCase());
+}
+
+function formatCompactTableRows(rows: number): string {
+  if (rows < 1000) return String(rows);
+  if (rows < 100_000) {
+    return `${(rows / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  }
+  if (rows < 1_000_000) {
+    return `${Math.round(rows / 1000)}k`;
+  }
+  if (rows < 10_000_000) {
+    return `${(rows / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`;
+  }
+  return `${(rows / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
 }
 
 const MAX_ROW_OPTIONS = [100, 500, 1000, 2000, 5000, 10000];
@@ -327,6 +342,8 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const [treeWidth, setTreeWidth] = useState<number>(readSavedTreeWidth);
   const [resizingTree, setResizingTree] = useState(false);
   const [treeFilter, setTreeFilter] = useState('');
+  const [treeNonEmptyOnly, setTreeNonEmptyOnly] = useState(false);
+  const [treeSortByRows, setTreeSortByRows] = useState(false);
   const treeScrollRef = useRef<HTMLDivElement | null>(null);
   const [treeViewportHeight, setTreeViewportHeight] = useState(560);
   const [treeWindow, setTreeWindow] = useState<{ start: number; end: number }>({
@@ -1022,19 +1039,35 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
   // Split & filter objects for the Navicat-style tree
   const normalizedFilter = treeFilter.trim().toLowerCase();
-  const tableItems = useMemo(
-    () =>
-      tables.filter(
-        (t) =>
-          t.type !== 'VIEW' && (!normalizedFilter || t.name.toLowerCase().includes(normalizedFilter))
-      ),
-    [tables, normalizedFilter]
+  const totalBaseTableCount = useMemo(
+    () => tables.filter((t) => t.type !== 'VIEW').length,
+    [tables]
   );
+  const tableItems = useMemo(() => {
+    const filtered = tables.filter((t) => {
+      if (t.type === 'VIEW') return false;
+      if (treeNonEmptyOnly && !(typeof t.rows === 'number' && t.rows > 0)) return false;
+      if (!normalizedFilter) return true;
+      return (
+        t.name.toLowerCase().includes(normalizedFilter) ||
+        Boolean(t.comment && t.comment.toLowerCase().includes(normalizedFilter))
+      );
+    });
+    if (!treeSortByRows) return filtered;
+    return [...filtered].sort((a, b) => {
+      const diff = (b.rows ?? 0) - (a.rows ?? 0);
+      if (diff !== 0) return diff;
+      return a.name.localeCompare(b.name);
+    });
+  }, [tables, normalizedFilter, treeNonEmptyOnly, treeSortByRows]);
   const viewItems = useMemo(
     () =>
       tables.filter(
         (t) =>
-          t.type === 'VIEW' && (!normalizedFilter || t.name.toLowerCase().includes(normalizedFilter))
+          t.type === 'VIEW' &&
+          (!normalizedFilter ||
+            t.name.toLowerCase().includes(normalizedFilter) ||
+            Boolean(t.comment && t.comment.toLowerCase().includes(normalizedFilter)))
       ),
     [tables, normalizedFilter]
   );
@@ -1118,7 +1151,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           rows.push({
             kind: 'empty',
             key: `empty:${db}:tables`,
-            text: loadingMeta ? '加载中...' : '暂无数据表',
+            text: loadingMeta
+              ? '加载中...'
+              : treeNonEmptyOnly
+                ? '暂无非空数据表'
+                : '暂无数据表',
           });
         } else {
           for (const t of tableItems) {
@@ -1198,7 +1235,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     let y = 0;
     for (let i = 0; i < rows.length; i++) {
       offsets[i] = y;
-      y += rows[i].kind === 'db' ? 30 : 28;
+      y += rows[i].kind === 'db' ? 34 : 28;
     }
     offsets[rows.length] = y;
     return { rows, offsets, totalHeight: y };
@@ -1211,6 +1248,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     routineItems,
     queryItems,
     loadingMeta,
+    treeNonEmptyOnly,
   ]);
 
   const findTreeRowAtOffset = useCallback((offsets: number[], y: number): number => {
@@ -1921,6 +1959,28 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     runSQL(stmt, false, targetId);
   };
 
+  const handleOpenViewSQL = async (viewName: string) => {
+    const cacheKey = `${activeDB}::${viewName}`;
+    let schema: SQLTableSchema | undefined =
+      tableSchema && tableSchema.table === viewName
+        ? tableSchema
+        : tableSchemaCacheRef.current.get(cacheKey);
+    if (!schema || !schema.ddl) {
+      try {
+        schema = await api.sqlSchema(connection.id, activeDB, viewName);
+        tableSchemaCacheRef.current.set(cacheKey, schema);
+        if (schema.columns.length > 0) {
+          setColumnsByTable((prev) => ({ ...prev, [viewName]: schema!.columns }));
+        }
+      } catch (e) {
+        pushToast({ kind: 'error', title: '获取视图定义失败', detail: (e as Error).message });
+        return;
+      }
+    }
+    const editableSQL = buildEditableViewSQL(schema.ddl || '', viewName, schema.columns);
+    createNewQuerySubTab(editableSQL, `视图: ${viewName}`);
+  };
+
   const handleOpenSavedQuery = (q: SavedQuery) => {
     flushPendingSQLDraft();
     const alreadyOpen = subTabs.find((t) => t.savedQueryId === q.id);
@@ -2192,9 +2252,17 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         schema.getCachedTableColumns?.(tableName, targetDB) ||
         [];
 
+      const formatObjectDDL = (ddlText: string, objType?: 'TABLE' | 'VIEW', cols: SQLColumnInfo[] = []) => {
+        const isView = objType === 'VIEW' || /^\s*CREATE\b[\s\S]*?\bVIEW\b/i.test(ddlText);
+        if (isView) {
+          return buildEditableViewSQL(ddlText, tableName, cols);
+        }
+        return sanitizeHoverDDL(ddlText);
+      };
+
       const initialDdl = cachedSchema
         ? cachedSchema.ddl
-          ? sanitizeHoverDDL(cachedSchema.ddl)
+          ? formatObjectDDL(cachedSchema.ddl, cachedSchema.type || tableMeta?.type, cachedCols)
           : buildFallbackDDL(tableName, cachedCols, tableMeta?.comment)
         : cachedCols.length > 0
           ? buildFallbackDDL(tableName, cachedCols, tableMeta?.comment)
@@ -2206,7 +2274,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         database: targetDB,
         activeDB: curDB,
         tableName,
-        tableType: tableMeta?.type || 'TABLE',
+        tableType: cachedSchema?.type || tableMeta?.type || 'TABLE',
         engine: tableMeta?.engine,
         rows: tableMeta?.rows,
         comment: tableMeta?.comment,
@@ -2226,7 +2294,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           );
         }
         const finalDdl = fetched.ddl
-          ? sanitizeHoverDDL(fetched.ddl)
+          ? formatObjectDDL(fetched.ddl, fetched.type || tableMeta?.type, fetched.columns)
           : buildFallbackDDL(tableName, fetched.columns, tableMeta?.comment);
         setHoverCard({
           kind: 'table',
@@ -2234,7 +2302,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           database: targetDB,
           activeDB: curDB,
           tableName,
-          tableType: tableMeta?.type || 'TABLE',
+          tableType: fetched.type || tableMeta?.type || 'TABLE',
           engine: tableMeta?.engine,
           rows: tableMeta?.rows,
           comment: tableMeta?.comment,
@@ -3232,53 +3300,100 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         style={{ width: `${treeWidth}px` }}
         className="relative flex min-h-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-panel)] select-none"
       >
-        {/* Search & refresh bar */}
-        <div className="flex items-center gap-1.5 border-b border-[var(--border-subtle)] p-2">
-          <div className="flex h-6 flex-1 min-w-0 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 focus-within:border-[var(--accent)]">
-            <Search className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-            <input
-              type="text"
-              value={treeFilter}
-              onChange={(e) => setTreeFilter(e.target.value)}
-              placeholder="筛选库/表/视图/函数/查询"
-              className="w-full bg-transparent text-[11px] outline-none placeholder:text-[var(--text-muted)]"
-            />
-            {treeFilter && (
-              <button
-                type="button"
-                onClick={() => setTreeFilter('')}
-                className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
+        {/* Search, quick-filter pills & refresh bar */}
+        <div
+          className={`flex flex-col justify-center gap-2 border-b border-[var(--border-subtle)] px-2 ${
+            !isTableMode ? 'min-h-[73px]' : 'py-2'
+          }`}
+        >
+          <div className="flex items-center gap-1.5">
+            <div className="flex h-7 flex-1 min-w-0 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 focus-within:border-[var(--accent)] transition-colors">
+              <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+              <input
+                type="text"
+                value={treeFilter}
+                onChange={(e) => setTreeFilter(e.target.value)}
+                placeholder="筛选库 / 表 / 备注..."
+                className="w-full bg-transparent text-[11.5px] outline-none placeholder:text-[var(--text-muted)]"
+              />
+              {treeFilter && (
+                <button
+                  type="button"
+                  onClick={() => setTreeFilter('')}
+                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                updateSettings({ sqlHideSystemDatabases: !settings.sqlHideSystemDatabases })
+              }
+              title={
+                settings.sqlHideSystemDatabases
+                  ? '当前已隐藏系统库（点击显示 information_schema / mysql / __tencentdb__ 等）'
+                  : '当前正在显示系统库（点击隐藏）'
+              }
+              className={`flex h-7 shrink-0 items-center rounded-md border px-1.5 font-mono-code text-[11px] cursor-pointer transition-colors ${
+                !settings.sqlHideSystemDatabases
+                  ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              sys
+            </button>
+            <button
+              type="button"
+              onClick={loadMetadata}
+              title="刷新库对象元数据"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingMeta ? 'animate-spin' : ''}`} />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              updateSettings({ sqlHideSystemDatabases: !settings.sqlHideSystemDatabases })
-            }
-            title={
-              settings.sqlHideSystemDatabases
-                ? '当前已隐藏系统库（点击显示 information_schema / mysql / __internal_schema 等）'
-                : '当前正在显示系统库（点击隐藏）'
-            }
-            className={`flex h-6 shrink-0 items-center rounded border px-1.5 font-mono-code text-[11px] cursor-pointer transition-colors ${
-              !settings.sqlHideSystemDatabases
-                ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            sys
-          </button>
-          <button
-            type="button"
-            onClick={loadMetadata}
-            title="刷新库对象元数据"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingMeta ? 'animate-spin' : ''}`} />
-          </button>
+
+          <div className="flex items-center gap-1 text-[11px]">
+            <button
+              type="button"
+              onClick={() => {
+                setTreeNonEmptyOnly(false);
+                setTreeSortByRows(false);
+              }}
+              className={`inline-flex h-5 items-center rounded-full border px-2 font-medium transition-colors cursor-pointer ${
+                !treeNonEmptyOnly && !treeSortByRows
+                  ? 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              onClick={() => setTreeNonEmptyOnly((v) => !v)}
+              title="仅显示统计行数大于 0 的非空表"
+              className={`inline-flex h-5 items-center rounded-full border px-2 font-medium transition-colors cursor-pointer ${
+                treeNonEmptyOnly
+                  ? 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              仅非空
+            </button>
+            <button
+              type="button"
+              onClick={() => setTreeSortByRows((v) => !v)}
+              title="按表估算行数从高到低排序"
+              className={`inline-flex h-5 items-center rounded-full border px-2 font-medium transition-colors cursor-pointer ${
+                treeSortByRows
+                  ? 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              按行数↓
+            </button>
+          </div>
         </div>
 
         {/* Hierarchical Object Tree (Virtualized for large schemas) */}
@@ -3286,7 +3401,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           ref={treeScrollRef}
           onScroll={(e) => syncTreeWindow(e.currentTarget.scrollTop, treeViewportHeight)}
           style={{ contain: 'layout paint' }}
-          className="flex-1 min-h-0 overflow-y-auto px-1.5 py-1.5 text-xs"
+          className="flex-1 min-h-0 overflow-y-auto pl-2 pr-2.5 py-1.5 text-xs"
         >
           {treeFlatLayout.rows.length === 0 ? (
             <div className="px-2 py-3 text-center text-[11px] text-[var(--text-muted)] space-y-1.5">
@@ -3319,41 +3434,48 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                     {visibleRows.map((row) => {
                       if (row.kind === 'db') {
                         return (
-                          <div
-                            key={row.key}
-                            onClick={() => {
-                              if (row.isActiveDB) {
-                                toggleSection('db');
-                              } else {
-                                handleSelectDB(row.db);
-                              }
-                            }}
-                            title={row.isActiveDB ? `${row.db}（当前库）` : `点击切换并展开 ${row.db}`}
-                            className={`mb-[2px] flex h-[28px] items-center justify-between gap-1.5 rounded-md px-1.5 cursor-pointer ${
-                              row.isActiveDB
-                                ? 'bg-[var(--bg-hover)] font-medium text-[var(--text-primary)]'
-                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              {row.isExpanded ? (
-                                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                              ) : (
-                                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                          <div key={row.key} className="h-[34px] pb-[4px]">
+                            <div
+                              onClick={() => {
+                                if (row.isActiveDB) {
+                                  toggleSection('db');
+                                } else {
+                                  handleSelectDB(row.db);
+                                }
+                              }}
+                              title={row.isActiveDB ? `${row.db}（当前库）` : `点击切换并展开 ${row.db}`}
+                              className={`relative flex h-[30px] items-center justify-between gap-1.5 rounded-md px-1.5 cursor-pointer transition-colors ${
+                                row.isActiveDB
+                                  ? 'border border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-2.5 font-semibold text-[var(--text-primary)] shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
+                                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {row.isActiveDB && (
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r-full bg-[var(--ds-ssh)]"
+                                />
                               )}
-                              <SqlDatabaseIcon
-                                active={row.isActiveDB}
-                                className={`h-3.5 w-3.5 ${
-                                  row.isActiveDB ? 'text-[var(--ds-ssh)]' : 'text-[var(--text-muted)]'
-                                }`}
-                              />
-                              <span className="truncate font-mono-code text-[12px]">{row.db}</span>
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {row.isExpanded ? (
+                                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                ) : (
+                                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                )}
+                                <SqlDatabaseIcon
+                                  active={row.isActiveDB}
+                                  className={`h-3.5 w-3.5 ${
+                                    row.isActiveDB ? 'text-[var(--ds-ssh)]' : 'text-[var(--text-muted)]'
+                                  }`}
+                                />
+                                <span className="truncate font-mono-code text-[12px]">{row.db}</span>
+                              </div>
+                              {row.isSysDB && (
+                                <span className="shrink-0 rounded bg-[var(--bg-hover)] px-1 py-px font-mono-code text-[10px] text-[var(--text-muted)]">
+                                  sys
+                                </span>
+                              )}
                             </div>
-                            {row.isSysDB && (
-                              <span className="shrink-0 rounded bg-[var(--bg-canvas)] px-1 py-0.5 font-mono-code text-[11px] text-[var(--text-muted)]">
-                                sys
-                              </span>
-                            )}
                           </div>
                         );
                       }
@@ -3362,11 +3484,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                         return (
                           <div
                             key={row.key}
-                            className="ml-3 h-[28px] pb-[2px] border-l border-[var(--border-subtle)] pl-1.5"
+                            className="h-[28px] pb-[2px] pl-1.5"
                           >
                             <div
                               onClick={() => toggleSection(row.section)}
-                              className="group flex h-[26px] items-center justify-between rounded px-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                              className="group flex h-[26px] items-center justify-between rounded px-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                             >
                               <div className="flex items-center gap-1.5">
                                 {row.expanded ? (
@@ -3375,22 +3497,26 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                   <ChevronRight className="h-3 w-3 text-[var(--text-muted)]" />
                                 )}
                                 {row.section === 'tables' && (
-                                  <SqlTableIcon kind="folder" className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                  <SqlTableIcon kind="folder" className="h-3.5 w-3.5 text-[var(--accent)] opacity-85" />
                                 )}
                                 {row.section === 'views' && (
-                                  <SqlViewIcon kind="folder" className="h-3.5 w-3.5 text-[var(--ds-es)]" />
+                                  <SqlViewIcon kind="folder" className="h-3.5 w-3.5 text-[var(--ds-es)] opacity-85" />
                                 )}
                                 {row.section === 'functions' && (
-                                  <SqlFunctionIcon kind="folder" className="h-3.5 w-3.5 text-[var(--ds-ssh)]" />
+                                  <SqlFunctionIcon kind="folder" className="h-3.5 w-3.5 text-[var(--ds-ssh)] opacity-85" />
                                 )}
                                 {row.section === 'queries' && (
-                                  <SqlQueryIcon kind="folder" className="h-3.5 w-3.5 text-[var(--warning)]" />
+                                  <SqlQueryIcon kind="folder" className="h-3.5 w-3.5 text-[var(--warning)] opacity-85" />
                                 )}
                                 <span>{row.label}</span>
                               </div>
                               <div className="flex items-center gap-1">
-                                <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
-                                  {row.count}
+                                <span className="rounded bg-[var(--bg-canvas)] px-1.5 py-px font-mono-code text-[10.5px] font-normal text-[var(--text-muted)] tabular-nums">
+                                  {row.section === 'tables' &&
+                                  (treeNonEmptyOnly || Boolean(normalizedFilter)) &&
+                                  row.count !== totalBaseTableCount
+                                    ? `${row.count.toLocaleString()} / ${totalBaseTableCount.toLocaleString()}`
+                                    : row.count.toLocaleString()}
                                 </span>
                                 {row.section === 'queries' && (
                                   <button
@@ -3415,7 +3541,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                         return (
                           <div
                             key={row.key}
-                            className="ml-3 h-[28px] pb-[2px] border-l border-[var(--border-subtle)] pl-7 flex items-center text-[11px] text-[var(--text-muted)]"
+                            className="h-[28px] pb-[2px] pl-7 flex items-center text-[11px] text-[var(--text-muted)]"
                           >
                             {row.text}
                           </div>
@@ -3425,13 +3551,18 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                       if (row.kind === 'table') {
                         const t = row.table;
                         const isSel = selectedTable === t.name;
+                        const hasRows = typeof t.rows === 'number' && t.rows > 0;
+                        const isLargeTable = hasRows && (t.rows as number) >= 1_000_000;
+                        const tooltipParts = [t.name];
+                        if (t.comment) tooltipParts.push(t.comment);
+                        if (hasRows) tooltipParts.push(`约 ${(t.rows as number).toLocaleString()} 行`);
                         return (
                           <div
                             key={row.key}
-                            className="ml-3 h-[28px] pb-[2px] border-l border-[var(--border-subtle)] pl-[22px]"
+                            className="h-[28px] pb-[2px] pl-4"
                           >
                             <div
-                              title={`${t.name}（点击在预览页打开，不覆盖查询草稿；右键更多操作）`}
+                              title={`${tooltipParts.join(' · ')}（点击预览；右键更多操作）`}
                               onClick={() => handleTableClick(t.name, false)}
                               onContextMenu={(e) => {
                                 e.preventDefault();
@@ -3440,9 +3571,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                 const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 230));
                                 setTableCtxMenu({ name: t.name, isView: false, x, y });
                               }}
-                              className={`group relative flex h-[26px] items-center justify-between gap-2 rounded px-1.5 cursor-pointer ${
+                              className={`group relative flex h-[26px] items-center justify-between gap-1.5 rounded px-1.5 cursor-pointer ${
                                 isSel
-                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
+                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium ring-1 ring-[var(--accent)]/20'
                                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                               }`}
                             >
@@ -3455,14 +3586,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                       : 'text-[var(--ds-mysql)] opacity-75 group-hover:opacity-100'
                                   }`}
                                 />
-                                <span className="truncate font-mono-code text-[11px]">{t.name}</span>
+                                <span className="truncate font-mono-code text-[11.5px]">{t.name}</span>
                               </div>
-                              <div className="relative flex h-5 shrink-0 items-center justify-end min-w-[20px]">
-                                {typeof t.rows === 'number' && t.rows > 0 && (
-                                  <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums group-hover:opacity-0 group-focus-within:opacity-0">
-                                    {t.rows}
-                                  </span>
-                                )}
+                              <div className="flex shrink-0 items-center gap-1">
                                 <button
                                   type="button"
                                   title="查看表结构与 DDL"
@@ -3471,10 +3597,21 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                     e.stopPropagation();
                                     handleTableClick(t.name, true);
                                   }}
-                                  className="absolute right-0 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] cursor-pointer"
+                                  className="hidden h-5 w-5 items-center justify-center rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-muted)] shadow-2xs group-hover:inline-flex group-focus-within:inline-flex hover:border-[var(--accent)]/40 hover:text-[var(--accent)] cursor-pointer"
                                 >
                                   <FileCode2 className="h-3 w-3" />
                                 </button>
+                                {hasRows && (
+                                  <span
+                                    className={`rounded px-1.5 py-px font-mono-code text-[10.5px] tabular-nums leading-4 ${
+                                      isLargeTable
+                                        ? 'bg-[var(--warning-soft)] text-[var(--warning)] font-medium'
+                                        : 'bg-[var(--bg-canvas)] text-[var(--text-muted)]'
+                                    }`}
+                                  >
+                                    {formatCompactTableRows(t.rows as number)}
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -3487,7 +3624,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                         return (
                           <div
                             key={row.key}
-                            className="ml-3 h-[28px] pb-[2px] border-l border-[var(--border-subtle)] pl-[22px]"
+                            className="h-[28px] pb-[2px] pl-4"
                           >
                             <div
                               title={`${v.name}（点击在预览页打开，右键更多操作）`}
@@ -3496,12 +3633,12 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                 e.preventDefault();
                                 e.stopPropagation();
                                 const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 200));
-                                const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 210));
+                                const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 245));
                                 setTableCtxMenu({ name: v.name, isView: true, x, y });
                               }}
-                              className={`group relative flex h-[26px] items-center justify-between gap-2 rounded px-1.5 cursor-pointer ${
+                              className={`group relative flex h-[26px] items-center justify-between gap-1.5 rounded px-1.5 cursor-pointer ${
                                 isSel
-                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
+                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium ring-1 ring-[var(--accent)]/20'
                                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                               }`}
                             >
@@ -3514,7 +3651,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                       : 'text-[var(--ds-es)] opacity-75 group-hover:opacity-100'
                                   }`}
                                 />
-                                <span className="truncate font-mono-code text-[11px]">{v.name}</span>
+                                <span className="truncate font-mono-code text-[11.5px]">{v.name}</span>
                               </div>
                               <button
                                 type="button"
@@ -3538,7 +3675,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                         return (
                           <div
                             key={row.key}
-                            className="ml-3 h-[28px] pb-[2px] border-l border-[var(--border-subtle)] pl-[22px]"
+                            className="h-[28px] pb-[2px] pl-4"
                           >
                             <div
                               onClick={() => handleRoutineClick(r)}
@@ -3547,9 +3684,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                             >
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <SqlFunctionIcon className="h-3.5 w-3.5 text-[var(--ds-ssh)] opacity-75 group-hover:opacity-100" />
-                                <span className="truncate font-mono-code text-[11px]">{r.name}</span>
+                                <span className="truncate font-mono-code text-[11.5px]">{r.name}</span>
                               </div>
-                              <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                              <span className="text-[10.5px] text-[var(--text-muted)] shrink-0">
                                 {r.type === 'PROCEDURE' ? 'PROC' : 'FN'}
                               </span>
                             </div>
@@ -3562,7 +3699,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                       return (
                         <div
                           key={row.key}
-                          className="ml-3 h-[28px] pb-[2px] border-l border-[var(--border-subtle)] pl-[22px]"
+                          className="h-[28px] pb-[2px] pl-4"
                         >
                           <div
                             onClick={() => handleOpenSavedQuery(q)}
@@ -3581,7 +3718,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                                     : 'text-[var(--warning)] opacity-80 group-hover:opacity-100'
                                 }`}
                               />
-                              <span className="truncate text-[11px]">{q.title}</span>
+                              <span className="truncate text-[11.5px]">{q.title}</span>
                             </div>
                             <button
                               type="button"
@@ -4473,24 +4610,58 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                     ))}
                   </tbody>
                 </table>
-                {tableSchema.ddl && (
-                  <div>
-                    <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
-                      <span>建表 DDL</span>
-                      <button
-                        type="button"
-                        onClick={() => copyText(tableSchema.ddl || '', '已复制建表 DDL')}
-                        className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                {tableSchema.ddl && (() => {
+                  const isSchemaView =
+                    tableSchema.type === 'VIEW' ||
+                    tables.find((t) => t.name === tableSchema.table)?.type === 'VIEW' ||
+                    /^\s*CREATE\b[\s\S]*?\bVIEW\b/i.test(tableSchema.ddl);
+                  const displayDDL = isSchemaView
+                    ? buildEditableViewSQL(
+                        tableSchema.ddl,
+                        tableSchema.table,
+                        tableSchema.columns
+                      )
+                    : tableSchema.ddl;
+                  return (
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+                        <span>{isSchemaView ? '视图定义 SQL (VIEW)' : '建表 DDL'}</span>
+                        <div className="flex items-center gap-1.5">
+                          {isSchemaView && (
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenViewSQL(tableSchema.table)}
+                              className="inline-flex items-center gap-1 rounded border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)]/55 cursor-pointer"
+                            >
+                              <FileCode2 className="h-2.5 w-2.5" />
+                              在编辑器中查看 / 编辑
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              copyText(
+                                displayDDL,
+                                isSchemaView ? '已复制视图定义 SQL' : '已复制建表 DDL'
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            <Copy className="h-2.5 w-2.5" />
+                            {isSchemaView ? '复制 SQL' : '复制 DDL'}
+                          </button>
+                        </div>
+                      </div>
+                      <pre
+                        className={`rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3 font-mono-code text-xs overflow-auto ${
+                          isSchemaView ? 'whitespace-pre-wrap break-words' : ''
+                        }`}
                       >
-                        <Copy className="h-2.5 w-2.5" />
-                        复制 DDL
-                      </button>
+                        {displayDDL}
+                      </pre>
                     </div>
-                    <pre className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3 font-mono-code text-xs overflow-auto">
-                      {tableSchema.ddl}
-                    </pre>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             ) : (
               <div className="p-8 text-center text-xs text-[var(--text-muted)]">
@@ -4750,8 +4921,22 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <FileCode2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-            <span>查看表结构 / DDL</span>
+            <span>{tableCtxMenu.isView ? '查看视图字段 / 定义' : '查看表结构 / DDL'}</span>
           </button>
+          {tableCtxMenu.isView && (
+            <button
+              type="button"
+              onClick={() => {
+                const name = tableCtxMenu.name;
+                setTableCtxMenu(null);
+                void handleOpenViewSQL(name);
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <FileCode2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>在编辑器中查看 / 编辑 SQL</span>
+            </button>
+          )}
           <div className="my-1 border-t border-[var(--border-subtle)]" />
           <button
             type="button"

@@ -36,6 +36,7 @@ type ColumnInfo struct {
 
 type TableSchema struct {
 	Table   string       `json:"table"`
+	Type    string       `json:"type,omitempty"` // TABLE | VIEW
 	Columns []ColumnInfo `json:"columns"`
 	DDL     string       `json:"ddl"`
 }
@@ -300,7 +301,15 @@ func (m *Manager) GetTableSchema(ctx context.Context, conn storage.Connection, s
 	if database == "" {
 		database = conn.Config.Database
 	}
-	schema := TableSchema{Table: table, Columns: []ColumnInfo{}}
+	schema := TableSchema{Table: table, Type: "TABLE", Columns: []ColumnInfo{}}
+	if database != "" {
+		var rawType string
+		if err := db.QueryRowContext(ctx, `SELECT table_type FROM information_schema.tables WHERE table_schema = ? AND table_name = ? LIMIT 1`, database, table).Scan(&rawType); err == nil {
+			if strings.Contains(strings.ToUpper(rawType), "VIEW") {
+				schema.Type = "VIEW"
+			}
+		}
+	}
 	rows, err := db.QueryContext(ctx, `SELECT column_name, column_type, is_nullable, column_key, COALESCE(column_default, ''), COALESCE(column_comment, '') FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position`, database, table)
 	if err != nil {
 		return TableSchema{}, err
@@ -315,16 +324,59 @@ func (m *Manager) GetTableSchema(ctx context.Context, conn storage.Connection, s
 			schema.Columns = append(schema.Columns, c)
 		}
 	}
-	var tblName, createSQL string
 	escapedTable := strings.ReplaceAll(table, "`", "``")
+	var qualifiedName string
 	if database != "" {
 		escapedDB := strings.ReplaceAll(database, "`", "``")
-		_ = db.QueryRowContext(ctx, fmt.Sprintf("SHOW CREATE TABLE `%s`.`%s`", escapedDB, escapedTable)).Scan(&tblName, &createSQL)
+		qualifiedName = fmt.Sprintf("`%s`.`%s`", escapedDB, escapedTable)
 	} else {
-		_ = db.QueryRowContext(ctx, fmt.Sprintf("SHOW CREATE TABLE `%s`", escapedTable)).Scan(&tblName, &createSQL)
+		qualifiedName = fmt.Sprintf("`%s`", escapedTable)
+	}
+
+	// SHOW CREATE TABLE returns 2 columns for base tables and 4 columns for views;
+	// scan dynamically so view definitions are never dropped.
+	createSQL, secondColName := scanCreateSQL(ctx, db, fmt.Sprintf("SHOW CREATE TABLE %s", qualifiedName))
+	if strings.Contains(strings.ToUpper(secondColName), "VIEW") {
+		schema.Type = "VIEW"
+	}
+	if createSQL == "" && schema.Type == "VIEW" {
+		createSQL, _ = scanCreateSQL(ctx, db, fmt.Sprintf("SHOW CREATE VIEW %s", qualifiedName))
+	}
+	if createSQL == "" && schema.Type == "VIEW" && database != "" {
+		var viewDef string
+		if err := db.QueryRowContext(ctx, `SELECT COALESCE(VIEW_DEFINITION, '') FROM information_schema.views WHERE table_schema = ? AND table_name = ? LIMIT 1`, database, table).Scan(&viewDef); err == nil {
+			viewDef = strings.TrimSpace(viewDef)
+			if viewDef != "" {
+				createSQL = fmt.Sprintf("CREATE OR REPLACE VIEW `%s` AS\n%s", escapedTable, viewDef)
+			}
+		}
 	}
 	schema.DDL = createSQL
 	return schema, nil
+}
+
+func scanCreateSQL(ctx context.Context, db *sql.DB, query string) (string, string) {
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return "", ""
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil || len(cols) < 2 {
+		return "", ""
+	}
+	if !rows.Next() {
+		return "", cols[1]
+	}
+	raw := make([]sql.RawBytes, len(cols))
+	dest := make([]any, len(cols))
+	for i := range raw {
+		dest[i] = &raw[i]
+	}
+	if err := rows.Scan(dest...); err != nil {
+		return "", cols[1]
+	}
+	return string(raw[1]), cols[1]
 }
 
 // ListRoutines lists MySQL stored functions and procedures for a database.
