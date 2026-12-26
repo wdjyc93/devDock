@@ -543,6 +543,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     col: string;
     dir: 'asc' | 'desc';
   } | null>(null);
+  const [colWidths, setColWidths] = useState<Record<string, number>>({});
+  const resultTableRef = useRef<HTMLTableElement | null>(null);
+  const resizingColJustEndedAtRef = useRef(0);
   const [countingTotalTabId, setCountingTotalTabId] = useState<string | null>(null);
   const [dbPickerOpen, setDbPickerOpen] = useState(false);
   const [dbPickerFilter, setDbPickerFilter] = useState('');
@@ -2966,6 +2969,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   };
 
   const toggleColumnSort = (col: string) => {
+    if (Date.now() - resizingColJustEndedAtRef.current < 200) return;
     setResultSort((prev) => {
       if (!prev || prev.col !== col) return { col, dir: 'asc' };
       if (prev.dir === 'asc') return { col, dir: 'desc' };
@@ -2973,17 +2977,101 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     });
   };
 
+  useEffect(() => {
+    if (resultTableRef.current) {
+      resultTableRef.current.removeAttribute('style');
+    }
+  }, [execResult]);
+
+  const startResultColResize = (
+    col: string,
+    idx: number,
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const thEl = e.currentTarget.parentElement as HTMLElement | null;
+    const tableEl = resultTableRef.current;
+    if (!thEl || !tableEl) return;
+
+    const startX = e.clientX;
+    const startW = Math.round(thEl.getBoundingClientRect().width);
+    let latestW = startW;
+    let moved = false;
+
+    const handleEl = e.currentTarget;
+    handleEl.dataset.resizing = '1';
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (Math.abs(dx) >= 2) moved = true;
+      latestW = Math.min(900, Math.max(60, Math.round(startW + dx)));
+      tableEl.style.setProperty(`--col-w-${idx}`, `${latestW}px`);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      delete handleEl.dataset.resizing;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      if (moved) {
+        resizingColJustEndedAtRef.current = Date.now();
+        setColWidths((prev) => (prev[col] === latestW ? prev : { ...prev, [col]: latestW }));
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const autoFitResultColWidth = (
+    col: string,
+    idx: number,
+    e: React.MouseEvent<HTMLDivElement>
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const thEl = e.currentTarget.parentElement as HTMLElement | null;
+    const tableEl = resultTableRef.current;
+    if (!thEl || !tableEl) return;
+
+    tableEl.style.setProperty(`--col-w-${idx}`, 'max-content');
+    const measured = Math.min(560, Math.max(84, Math.ceil(thEl.getBoundingClientRect().width) + 6));
+    tableEl.style.setProperty(`--col-w-${idx}`, `${measured}px`);
+    resizingColJustEndedAtRef.current = Date.now();
+    setColWidths((prev) => ({ ...prev, [col]: measured }));
+  };
+
   const resultTableActionsRef = useRef({
     toggleColumnSort,
     copyText,
     handleSelectResultRow,
     handleResultRowContextMenu,
+    startResultColResize,
+    autoFitResultColWidth,
   });
   resultTableActionsRef.current = {
     toggleColumnSort,
     copyText,
     handleSelectResultRow,
     handleResultRowContextMenu,
+    startResultColResize,
+    autoFitResultColWidth,
+  };
+
+  const getColWidthStyle = (col: string, idx: number): React.CSSProperties => {
+    const customW = colWidths[col];
+    const fallbackW = customW ? `${customW}px` : undefined;
+    return {
+      width: `var(--col-w-${idx}, ${fallbackW ?? 'auto'})`,
+      minWidth: `var(--col-w-${idx}, ${fallbackW ?? '84px'})`,
+      maxWidth: `var(--col-w-${idx}, ${fallbackW ?? '200px'})`,
+    };
   };
 
   const resultTableNode = useMemo(() => {
@@ -2993,6 +3081,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     );
     return (
       <table
+        ref={resultTableRef}
         className={`${
           processedRows.length === 0 ? 'w-full' : 'w-auto'
         } border-collapse text-left font-mono-code text-xs`}
@@ -3032,13 +3121,14 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               return (
                 <th
                   key={`h-${col}-${idx}`}
+                  style={getColWidthStyle(col, idx)}
                   title={
                     colComment
-                      ? `${col} (${colTypeLabel || '字段'})：${colComment}\n点击字段名复制 · 点击空白处排序`
-                      : `点击字段名复制 · 点击空白处按 ${col} 排序`
+                      ? `${col} (${colTypeLabel || '字段'})：${colComment}\n点击字段名复制 · 点击空白处排序 · 拖拽右边缘调整列宽`
+                      : `点击字段名复制 · 点击空白处按 ${col} 排序 · 拖拽右边缘调整列宽`
                   }
                   onClick={() => resultTableActionsRef.current.toggleColumnSort(col)}
-                  className="group min-w-[84px] max-w-[200px] border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2.5 py-1 text-left align-middle font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none"
+                  className="group relative border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2.5 py-1 text-left align-middle font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none"
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="inline-flex items-center gap-1 min-w-0">
@@ -3054,7 +3144,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                           e.stopPropagation();
                           resultTableActionsRef.current.copyText(col, `已复制字段名：${col}`);
                         }}
-                        className="font-semibold leading-tight text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                        className="truncate font-semibold leading-tight text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
                       >
                         {col}
                       </button>
@@ -3069,13 +3159,26 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                   </div>
                   {colTypeLabel && (
                     <div
-                      className={`mt-0.5 font-mono-code text-[10.5px] font-normal leading-none ${getSQLTypeTextClass(
+                      className={`mt-0.5 truncate font-mono-code text-[10.5px] font-normal leading-none ${getSQLTypeTextClass(
                         colTypeLabel
                       )}`}
                     >
                       {colTypeLabel}
                     </div>
                   )}
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    title="左右拖拽调整列宽（双击自适应内容宽度）"
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) =>
+                      resultTableActionsRef.current.startResultColResize(col, idx, e)
+                    }
+                    onDoubleClick={(e) =>
+                      resultTableActionsRef.current.autoFitResultColWidth(col, idx, e)
+                    }
+                    className="absolute top-0 right-0 bottom-0 z-20 w-1.5 cursor-col-resize touch-none transition-colors hover:bg-[var(--accent)]/60 data-[resizing=1]:bg-[var(--accent)]"
+                  />
                 </th>
               );
             })}
@@ -3088,13 +3191,27 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 return (
                   <th
                     key={`c-${col}-${idx}`}
+                    style={getColWidthStyle(col, idx)}
                     title={colComment || undefined}
                     onClick={() => resultTableActionsRef.current.toggleColumnSort(col)}
-                    className="border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-left font-sans text-[11px] font-normal leading-snug text-[var(--text-muted)] cursor-pointer hover:bg-[var(--bg-hover)]/60 select-none"
+                    className="relative border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-left font-sans text-[11px] font-normal leading-snug text-[var(--text-muted)] cursor-pointer hover:bg-[var(--bg-hover)]/60 select-none"
                   >
-                    <div className="max-w-[150px] truncate">
+                    <div className="truncate">
                       {colComment || '\u00A0'}
                     </div>
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      title="左右拖拽调整列宽（双击自适应内容宽度）"
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) =>
+                        resultTableActionsRef.current.startResultColResize(col, idx, e)
+                      }
+                      onDoubleClick={(e) =>
+                        resultTableActionsRef.current.autoFitResultColWidth(col, idx, e)
+                      }
+                      className="absolute top-0 right-0 bottom-0 z-20 w-1.5 cursor-col-resize touch-none transition-colors hover:bg-[var(--accent)]/60 data-[resizing=1]:bg-[var(--accent)]"
+                    />
                   </th>
                 );
               })}
@@ -3153,7 +3270,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                   >
                     {displayIdx + 1}
                   </td>
-                  {execResult.columns.map((col) => {
+                  {execResult.columns.map((col, idx) => {
                     const val = row[col];
                     const isNull = val === null || val === undefined;
                     const display = isNull ? 'NULL' : String(val);
@@ -3162,6 +3279,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                     return (
                       <td
                         key={col}
+                        style={getColWidthStyle(col, idx)}
                         onClick={(e) =>
                           resultTableActionsRef.current.handleSelectResultRow(
                             originalIdx,
@@ -3186,7 +3304,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                             `已复制单元格值：${preview}`
                           );
                         }}
-                        className={`max-w-[200px] truncate border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-left cursor-pointer tabular-nums select-none ${
+                        className={`truncate border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-left cursor-pointer tabular-nums select-none ${
                           isNull
                             ? isSel
                               ? 'italic bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
@@ -3213,6 +3331,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     processedRows,
     resultColumnMetas,
     resultSort,
+    colWidths,
     selectedRowsSet,
     selectedCell,
     resultFilter,
