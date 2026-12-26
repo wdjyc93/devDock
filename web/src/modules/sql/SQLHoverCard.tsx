@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as monaco from 'monaco-editor';
 import { ChevronDown, ChevronUp, Copy, Pin, Search, X } from 'lucide-react';
 import type { SQLColumnInfo } from '@/types';
@@ -85,6 +85,9 @@ const SQLDDLSearchBody: React.FC<SQLDDLSearchBodyProps> = ({
     matchGroupsRef.current = [];
   }, [resetKey]);
 
+  const onColorizedRef = useRef(onColorized);
+  onColorizedRef.current = onColorized;
+
   useEffect(() => {
     if (!ddl) {
       setColorizedHtml('');
@@ -96,7 +99,7 @@ const SQLDDLSearchBody: React.FC<SQLDDLSearchBodyProps> = ({
       .then((html) => {
         if (!cancelled) {
           setColorizedHtml(html);
-          onColorized?.();
+          onColorizedRef.current?.();
         }
       })
       .catch(() => {
@@ -105,7 +108,7 @@ const SQLDDLSearchBody: React.FC<SQLDDLSearchBodyProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [ddl, onColorized]);
+  }, [ddl]);
 
   useEffect(() => {
     const container = ddlContainerRef.current;
@@ -301,6 +304,9 @@ export const SQLHoverCard: React.FC<SQLHoverCardProps> = ({
 }) => {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [layoutTick, setLayoutTick] = useState(0);
+  const handleColorized = useCallback(() => {
+    setLayoutTick((v) => v + 1);
+  }, []);
 
   const [pos, setPos] = useState<{ left: number; top: number; maxDdlHeight: number }>({
     left: target.anchorRect.left,
@@ -322,15 +328,25 @@ export const SQLHoverCard: React.FC<SQLHoverCardProps> = ({
     const spaceAbove = target.anchorRect.top - gap - margin;
     const placeAbove = spaceBelow < 220 && spaceAbove > spaceBelow;
 
+    const updatePos = (next: { left: number; top: number; maxDdlHeight: number }) => {
+      setPos((prev) =>
+        prev.left === next.left &&
+        prev.top === next.top &&
+        prev.maxDdlHeight === next.maxDdlHeight
+          ? prev
+          : next
+      );
+    };
+
     if (placeAbove) {
       const cardHeight = Math.min(card?.offsetHeight || 360, spaceAbove);
       const top = Math.max(margin, target.anchorRect.top - gap - cardHeight);
       const maxDdlHeight = Math.max(140, Math.min(360, spaceAbove - 135));
-      setPos({ left, top, maxDdlHeight });
+      updatePos({ left, top, maxDdlHeight });
     } else {
       const top = Math.max(margin, target.anchorRect.bottom + gap);
       const maxDdlHeight = Math.max(140, Math.min(380, spaceBelow - 135));
-      setPos({ left, top, maxDdlHeight });
+      updatePos({ left, top, maxDdlHeight });
     }
   }, [
     target.anchorRect.left,
@@ -451,7 +467,7 @@ export const SQLHoverCard: React.FC<SQLHoverCardProps> = ({
         maxDdlHeight={pos.maxDdlHeight}
         editorFontSize={editorFontSize}
         editorFontFamily={editorFontFamily}
-        onColorized={() => setLayoutTick((v) => v + 1)}
+        onColorized={handleColorized}
         onSearchFocusChange={onSearchFocusChange}
         onRequestClose={onClose}
       />

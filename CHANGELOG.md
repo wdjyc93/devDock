@@ -2,6 +2,13 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.42 (2026-12-26)
+
+- **修复 SQL 表结构悬浮预览卡片导致的页面卡死问题**：
+  - 修复 `SQLHoverCard` 每次渲染传入内联 `onColorized` 回调并被 `SQLDDLSearchBody` 列入 `useEffect` 依赖，导致 `monaco.editor.colorize` 在 Promise 微任务中无限重跑、前端渲染进程 CPU 占满无响应的死循环 Bug；改用 `ref` + `useCallback` 并对浮窗位置更新增加值比较。
+- **JumpServer 可复用连接令牌历史配置默认开启**：
+  - 将 `Config.PreferReusable` 调整为可区分「未配置」与「显式关闭」的布尔指针，使升级前的历史 JumpServer 接入配置默认优先申请可复用令牌（服务端禁用时自动降级为普通令牌）。
+
 ## v0.2.41 (2026-12-26)
 
 - **SQL 查询结果表格支持列宽拖拽与双击自适应**：
