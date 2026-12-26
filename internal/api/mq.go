@@ -25,7 +25,7 @@ func (s *Server) enforceMQWriteGuard(
 ) bool {
 	env, _ := s.store.GetEnvironment(conn.EnvID)
 	readOnly := env.ReadOnlyDefault || conn.Config.ReadOnly
-	decision := guard.CheckMQ(env.Level, readOnly, summary, dangerous)
+	decision := guard.RefineReadOnlyDecision(guard.CheckMQ(env.Level, readOnly, summary, dangerous), env.ReadOnlyDefault, conn.Config.ReadOnly, conn.Name)
 	if decision.Action == guard.ActionBlock {
 		s.store.AppendAudit(storage.AuditLog{
 			EnvID:        conn.EnvID,

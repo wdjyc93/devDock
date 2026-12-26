@@ -4,20 +4,32 @@ import {
   CheckCircle2,
   Code2,
   Copy,
+  Database,
+  FileEdit,
+  Globe,
+  History,
   Info,
+  MessageSquare,
   Palette,
+  PanelLeft,
   RefreshCw,
   RotateCcw,
+  SearchCode,
   Sparkles,
+  Terminal,
+  Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import type { AIProviderId, AIProviderInfo, ShortcutsStatus } from '@/types';
 import { api } from '@/lib/api';
 import { IS_WINDOWS } from '@/lib/platform';
 import {
+  CONFIGURABLE_NAV_ITEM_IDS,
   DEFAULT_SETTINGS,
   useWorkspaceStore,
   type AccentPresetId,
+  type ConfigurableNavItemId,
   type ThemePresetId,
 } from '@/stores/workspace';
 
@@ -26,7 +38,7 @@ interface SettingsModalProps {
   version?: string;
 }
 
-type SettingsTab = 'appearance' | 'sql' | 'ai' | 'about';
+type SettingsTab = 'appearance' | 'navigation' | 'sql' | 'ai' | 'about';
 
 const SQL_LIMIT_OPTIONS = [100, 500, 1000, 2000, 5000, 10000];
 
@@ -149,6 +161,35 @@ const ACCENT_PRESETS: Array<{
   { id: 'emerald', label: '极客翡翠', swatch: '#10b981' },
   { id: 'violet', label: '暮光极紫', swatch: '#8b5cf6' },
   { id: 'amber', label: '琥珀暖橙', swatch: '#f59e0b' },
+];
+
+const NAV_MENU_OPTIONS: Array<{
+  id: ConfigurableNavItemId;
+  name: string;
+  desc: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  iconColorClass: string;
+}> = [
+  { id: 'sql', name: '数据库 (SQL)', desc: 'MySQL / Doris 查询与表结构', icon: Database, iconColorClass: 'text-blue-400' },
+  { id: 'redis', name: 'Redis 缓存', desc: 'Key 浏览、TTL 与命令终端', icon: Zap, iconColorClass: 'text-orange-400' },
+  { id: 'es', name: 'ES / OpenSearch', desc: '索引查看与 DSL 调试', icon: SearchCode, iconColorClass: 'text-teal-400' },
+  { id: 'mq', name: '消息队列 (MQ)', desc: 'Kafka / RabbitMQ 消费与生产', icon: MessageSquare, iconColorClass: 'text-amber-400' },
+  { id: 'ssh', name: 'SSH 终端', desc: '远程终端与 SFTP 文件管理', icon: Terminal, iconColorClass: 'text-emerald-400' },
+  { id: 'http', name: 'HTTP / API 调试', desc: '接口请求、环境变量与 cURL', icon: Globe, iconColorClass: 'text-violet-400' },
+  { id: 'editor', name: '文本编辑器', desc: '临时草稿本与 Markdown 预览', icon: FileEdit, iconColorClass: 'text-sky-300' },
+  { id: 'devtools', name: '开发小工具箱', desc: 'JSON / 时间戳 / 编解码 / Diff', icon: Wrench, iconColorClass: 'text-slate-400' },
+  { id: 'audit', name: '安全审计日志', desc: '底部区 · 操作记录与拦截日志', icon: History, iconColorClass: 'text-slate-400' },
+];
+
+const NAV_MENU_PRESETS: Array<{
+  id: string;
+  label: string;
+  enabled: ConfigurableNavItemId[];
+}> = [
+  { id: 'all', label: '全部显示', enabled: [...CONFIGURABLE_NAV_ITEM_IDS] },
+  { id: 'data', label: '数据开发', enabled: ['sql', 'es', 'editor', 'devtools', 'audit'] },
+  { id: 'backend', label: '后端常用', enabled: ['sql', 'redis', 'es', 'mq', 'http', 'audit'] },
+  { id: 'minimal', label: '极简 SQL', enabled: ['sql', 'editor'] },
 ];
 
 const AGY_WIN_INSTALL_CMD = 'irm https://antigravity.google/cli/install.ps1 | iex';
@@ -277,10 +318,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
 
   const navItems: { id: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'appearance', label: '外观与字体', icon: Palette },
+    { id: 'navigation', label: '导航菜单', icon: PanelLeft },
     { id: 'sql', label: 'SQL 编辑器', icon: Code2 },
     { id: 'ai', label: 'AI 助手 (CLI)', icon: Sparkles },
     { id: 'about', label: '关于与更新', icon: Info },
   ];
+
+  const hiddenNavSet = new Set<ConfigurableNavItemId>(settings.hiddenNavItems || []);
+  const visibleNavCount = CONFIGURABLE_NAV_ITEM_IDS.length - hiddenNavSet.size;
+
+  const toggleNavItem = (id: ConfigurableNavItemId) => {
+    const next = new Set<ConfigurableNavItemId>(settings.hiddenNavItems || []);
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      next.add(id);
+    }
+    updateSettings({ hiddenNavItems: Array.from(next) });
+  };
+
+  const applyNavPreset = (enabledIds: ConfigurableNavItemId[]) => {
+    const enabledSet = new Set<ConfigurableNavItemId>(enabledIds);
+    const hidden = CONFIGURABLE_NAV_ITEM_IDS.filter((id) => !enabledSet.has(id));
+    updateSettings({ hiddenNavItems: hidden });
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
@@ -478,6 +539,102 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                     className="h-4 w-4 accent-[var(--accent)] cursor-pointer shrink-0"
                   />
                 </label>
+              </div>
+            )}
+
+            {activeTab === 'navigation' && (
+              <div className="space-y-4">
+                <div>
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">
+                    左侧导航菜单显示
+                  </div>
+                  <div className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                    勾选需要常驻最左侧导航栏的功能入口；隐藏后不会删除已有连接，仍可从「连接中心」或 ⌘K 全局搜索随时打开。
+                  </div>
+                </div>
+
+                {/* Presets & Counter */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-[var(--text-muted)]">快捷预设：</span>
+                    {NAV_MENU_PRESETS.map((preset) => {
+                      const presetHidden = CONFIGURABLE_NAV_ITEM_IDS.filter(
+                        (id) => !preset.enabled.includes(id)
+                      );
+                      const isActive =
+                        presetHidden.length === hiddenNavSet.size &&
+                        presetHidden.every((id) => hiddenNavSet.has(id));
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => applyNavPreset(preset.enabled)}
+                          className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer ${
+                            isActive
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
+                    已显示 {visibleNavCount} / {CONFIGURABLE_NAV_ITEM_IDS.length}
+                  </span>
+                </div>
+
+                {/* Toggle Cards Grid */}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {NAV_MENU_OPTIONS.map((opt) => {
+                    const Icon = opt.icon;
+                    const enabled = !hiddenNavSet.has(opt.id);
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="switch"
+                        aria-checked={enabled}
+                        onClick={() => toggleNavItem(opt.id)}
+                        className={`flex items-center justify-between gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-all cursor-pointer ${
+                          enabled
+                            ? 'border-[var(--accent)]/60 bg-[var(--bg-panel)] shadow-xs'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 opacity-65 hover:opacity-100'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                            <Icon className={`h-3.5 w-3.5 ${opt.iconColorClass}`} strokeWidth={1.9} />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-medium text-[var(--text-primary)]">
+                              {opt.name}
+                            </div>
+                            <div className="truncate text-[11px] text-[var(--text-muted)]">
+                              {opt.desc}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                            enabled ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                              enabled ? 'translate-x-4' : 'translate-x-1'
+                            }`}
+                          />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="rounded-lg border border-dashed border-[var(--border-subtle)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
+                  固定保留项：顶部 <span className="font-medium text-[var(--text-secondary)]">中心（连接中心）</span> 与底部 <span className="font-medium text-[var(--text-secondary)]">设置</span>，确保随时可找回全部资源与重新配置。
+                </div>
               </div>
             )}
 

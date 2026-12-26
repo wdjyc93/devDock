@@ -381,6 +381,15 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  getUISettings: () =>
+    request<{ exists: boolean; settings: Record<string, unknown> }>('/api/v1/settings/ui'),
+
+  saveUISettings: (settings: Record<string, unknown>) =>
+    request<{ ok: boolean }>('/api/v1/settings/ui', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    }),
+
   // AI CLI Assistant
   aiProviders: (customPaths?: Record<string, string>) => {
     const qs = customPaths && Object.keys(customPaths).length > 0

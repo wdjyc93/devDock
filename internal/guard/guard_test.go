@@ -70,3 +70,40 @@ func TestCheckMQ(t *testing.T) {
 		t.Fatalf("expected dev MQ write allow, got %+v", d)
 	}
 }
+
+func TestRefineReadOnlyDecision(t *testing.T) {
+	base := CheckSQL("prod", true, "UPDATE t SET a = 1 WHERE id = 1")
+	connOnly := RefineReadOnlyDecision(base, false, true, "腾讯云_数仓")
+	if connOnly.Action != ActionBlock {
+		t.Fatalf("expected block, got %+v", connOnly)
+	}
+	if connOnly.Reason == base.Reason || !containsString(connOnly.Reason, "当前连接「腾讯云_数仓」已开启连接级只读保护") || !containsString(connOnly.Reason, "连接中心") {
+		t.Fatalf("expected connection-level readonly message, got %q", connOnly.Reason)
+	}
+	if containsString(connOnly.Reason, "顶栏解除只读锁") {
+		t.Fatalf("should not mention top-bar env lock when envReadOnly is false, got %q", connOnly.Reason)
+	}
+
+	both := RefineReadOnlyDecision(base, true, true, "腾讯云_数仓")
+	if !containsString(both.Reason, "顶栏解除只读锁") || !containsString(both.Reason, "连接级只读保护") {
+		t.Fatalf("expected both env and connection hints, got %q", both.Reason)
+	}
+
+	envOnly := RefineReadOnlyDecision(base, true, false, "腾讯云_数仓")
+	if envOnly.Reason != base.Reason {
+		t.Fatalf("expected env-only reason unchanged, got %q", envOnly.Reason)
+	}
+}
+
+func containsString(s, sub string) bool {
+	return len(sub) == 0 || (len(s) >= len(sub) && indexOf(s, sub) >= 0)
+}
+
+func indexOf(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}

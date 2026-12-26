@@ -13,7 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { Connection, PrimarySection } from '@/types';
-import { useWorkspaceStore } from '@/stores/workspace';
+import { useWorkspaceStore, type ConfigurableNavItemId } from '@/stores/workspace';
 
 interface ActivityBarProps {
   connections?: Connection[];
@@ -51,8 +51,17 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
     openTab,
     setActiveTab,
     tabs,
+    settings,
     openSettingsModal,
   } = useWorkspaceStore();
+
+  const hiddenNavSet = new Set<ConfigurableNavItemId>(settings.hiddenNavItems || []);
+  const visibleTopItems = TOP_ITEMS.filter(
+    (item) => item.id === 'hub' || !hiddenNavSet.has(item.id as ConfigurableNavItemId)
+  );
+  const visibleBottomItems = BOTTOM_ITEMS.filter(
+    (item) => !hiddenNavSet.has(item.id as ConfigurableNavItemId)
+  );
 
   const handleSelect = (item: NavItem) => {
     setActiveSection(item.id);
@@ -145,9 +154,9 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
 
   return (
     <aside className="flex w-16 shrink-0 flex-col items-center justify-between border-r border-[var(--chrome-border)] bg-[var(--chrome-bg)] px-1.5 py-2 overflow-y-auto select-none">
-      <div className="flex w-full flex-col items-center gap-1">{TOP_ITEMS.map(renderBtn)}</div>
+      <div className="flex w-full flex-col items-center gap-1">{visibleTopItems.map(renderBtn)}</div>
       <div className="mt-2 flex w-full flex-col items-center gap-1 border-t border-[var(--chrome-border)] pt-2">
-        {BOTTOM_ITEMS.map(renderBtn)}
+        {visibleBottomItems.map(renderBtn)}
         <button
           type="button"
           title="偏好设置"

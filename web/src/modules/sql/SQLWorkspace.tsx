@@ -3384,7 +3384,21 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     }
   }, [countInfo, countingTotalTabId, activeViewId, isTableMode, activeTableDB, activeDB, connection.id, pushToast]);
 
-  const isReadOnly = Boolean(env?.read_only_default || connection.config.read_only);
+  const envReadOnly = Boolean(env?.read_only_default);
+  const connReadOnly = Boolean(connection.config.read_only);
+  const isReadOnly = envReadOnly || connReadOnly;
+  const readOnlyBadgeLabel =
+    envReadOnly && connReadOnly
+      ? '环境+连接只读'
+      : connReadOnly
+        ? '连接只读'
+        : '环境只读';
+  const readOnlyBadgeTitle =
+    envReadOnly && connReadOnly
+      ? '当前环境与该连接均已开启只读保护，写操作会被拦截；如需执行需同时在顶栏解除只读锁，并在「连接中心」编辑该连接取消只读保护'
+      : connReadOnly
+        ? `当前连接「${connection.name}」已开启连接级只读保护，写操作会被拦截；如需执行请前往「连接中心」编辑该连接取消只读保护`
+        : '当前环境已开启只读保护锁，写操作与高危语句会被自动拦截；如需执行请先在顶栏解除只读锁';
 
   useEffect(() => {
     if (!dbPickerOpen) return;
@@ -4150,10 +4164,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
             {isReadOnly && (
               <span
-                title="当前环境为只读保护模式，写操作与高危语句会被自动拦截"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[var(--danger-soft)] text-[var(--danger)]"
+                title={readOnlyBadgeTitle}
+                className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--danger-soft)] px-2 text-[11px] font-medium text-[var(--danger)] select-none"
               >
-                <ShieldAlert className="h-3.5 w-3.5" />
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                <span>{readOnlyBadgeLabel}</span>
               </span>
             )}
           </div>

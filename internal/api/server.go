@@ -93,6 +93,8 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/v1/system/shortcuts", s.handleGetShortcuts)
 	apiMux.HandleFunc("POST /api/v1/system/shortcuts", s.handleCreateShortcuts)
 	apiMux.HandleFunc("DELETE /api/v1/system/shortcuts", s.handleDeleteShortcuts)
+	apiMux.HandleFunc("GET /api/v1/settings/ui", s.handleGetUISettings)
+	apiMux.HandleFunc("PUT /api/v1/settings/ui", s.handleSaveUISettings)
 
 	// Projects & Environments
 	apiMux.HandleFunc("POST /api/v1/projects", s.handleCreateProject)
@@ -916,6 +918,7 @@ func (s *Server) handleSQLExecute(w http.ResponseWriter, r *http.Request) {
 	if len(stmts) > 1 && decision.Action == guard.ActionRequireConfirm {
 		decision.Reason = "批量 SQL（共 " + strconv.Itoa(len(stmts)) + " 条语句）：" + decision.Reason
 	}
+	decision = guard.RefineReadOnlyDecision(decision, env.ReadOnlyDefault, conn.Config.ReadOnly, conn.Name)
 	if decision.Action == guard.ActionBlock {
 		s.store.AppendAudit(storage.AuditLog{
 			EnvID:        conn.EnvID,
@@ -1050,7 +1053,7 @@ func (s *Server) handleRedisSetKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	readOnly := env.ReadOnlyDefault || conn.Config.ReadOnly
-	decision := guard.CheckRedis(env.Level, readOnly, "SET")
+	decision := guard.RefineReadOnlyDecision(guard.CheckRedis(env.Level, readOnly, "SET"), env.ReadOnlyDefault, conn.Config.ReadOnly, conn.Name)
 	if decision.Action == guard.ActionBlock {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": decision.Reason, "guard": decision})
 		return
@@ -1087,7 +1090,7 @@ func (s *Server) handleRedisDeleteKey(w http.ResponseWriter, r *http.Request) {
 	confirmed := r.URL.Query().Get("confirmed") == "true"
 
 	readOnly := env.ReadOnlyDefault || conn.Config.ReadOnly
-	decision := guard.CheckRedis(env.Level, readOnly, "DEL")
+	decision := guard.RefineReadOnlyDecision(guard.CheckRedis(env.Level, readOnly, "DEL"), env.ReadOnlyDefault, conn.Config.ReadOnly, conn.Name)
 	if decision.Action == guard.ActionBlock {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": decision.Reason, "guard": decision})
 		return
@@ -1123,7 +1126,7 @@ func (s *Server) handleRedisUpdateTTL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	readOnly := env.ReadOnlyDefault || conn.Config.ReadOnly
-	decision := guard.CheckRedis(env.Level, readOnly, "EXPIRE")
+	decision := guard.RefineReadOnlyDecision(guard.CheckRedis(env.Level, readOnly, "EXPIRE"), env.ReadOnlyDefault, conn.Config.ReadOnly, conn.Name)
 	if decision.Action == guard.ActionBlock {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": decision.Reason, "guard": decision})
 		return
@@ -1164,7 +1167,7 @@ func (s *Server) handleRedisCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	readOnly := env.ReadOnlyDefault || conn.Config.ReadOnly
-	decision := guard.CheckRedis(env.Level, readOnly, args[0])
+	decision := guard.RefineReadOnlyDecision(guard.CheckRedis(env.Level, readOnly, args[0]), env.ReadOnlyDefault, conn.Config.ReadOnly, conn.Name)
 	if decision.Action == guard.ActionBlock {
 		s.store.AppendAudit(storage.AuditLog{
 			EnvID:        conn.EnvID,
@@ -1265,7 +1268,7 @@ func (s *Server) handleESExecute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	readOnly := env.ReadOnlyDefault || conn.Config.ReadOnly
-	decision := guard.CheckES(env.Level, readOnly, body.Method, body.Path)
+	decision := guard.RefineReadOnlyDecision(guard.CheckES(env.Level, readOnly, body.Method, body.Path), env.ReadOnlyDefault, conn.Config.ReadOnly, conn.Name)
 	summary := strings.ToUpper(strings.TrimSpace(body.Method)) + " " + strings.TrimSpace(body.Path)
 
 	if decision.Action == guard.ActionBlock {

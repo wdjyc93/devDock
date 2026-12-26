@@ -135,7 +135,12 @@ export const App: React.FC = () => {
     openTab,
     openNewConnectionModal,
     enqueueEditorFiles,
+    hydrateSettingsFromServer,
   } = useWorkspaceStore();
+
+  useEffect(() => {
+    void hydrateSettingsFromServer();
+  }, [hydrateSettingsFromServer]);
 
   useEffect(() => {
     registerJumpServerRefreshedListener(() => {

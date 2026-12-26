@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { api } from '@/lib/api';
 import { syncDevDockMonacoTheme, type DevDockThemePreset } from '@/lib/monacoTheme';
 import { postNativeWindowMessage } from '@/lib/platform';
 import type {
@@ -15,6 +16,28 @@ export type ThemePresetId = DevDockThemePreset;
 export type AccentPresetId = 'blue' | 'emerald' | 'violet' | 'amber';
 export type AISendWhileBusyMode = 'interrupt' | 'queue';
 export type AISpeedMode = 'fast' | 'balanced' | 'deep' | 'custom';
+export type ConfigurableNavItemId =
+  | 'sql'
+  | 'redis'
+  | 'es'
+  | 'mq'
+  | 'ssh'
+  | 'http'
+  | 'editor'
+  | 'devtools'
+  | 'audit';
+
+export const CONFIGURABLE_NAV_ITEM_IDS: readonly ConfigurableNavItemId[] = [
+  'sql',
+  'redis',
+  'es',
+  'mq',
+  'ssh',
+  'http',
+  'editor',
+  'devtools',
+  'audit',
+] as const;
 
 export interface AppSettings {
   theme: 'dark' | 'light';
@@ -29,6 +52,7 @@ export interface AppSettings {
   sqlHideSystemDatabases: boolean;
   autoCollapseSidebarInWorkspace: boolean;
   autoCheckUpdate: boolean;
+  hiddenNavItems: ConfigurableNavItemId[];
   aiProvider: AIProviderId;
   aiSpeedMode: AISpeedMode;
   aiModel: string;
@@ -51,6 +75,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sqlHideSystemDatabases: true,
   autoCollapseSidebarInWorkspace: true,
   autoCheckUpdate: true,
+  hiddenNavItems: [],
   aiProvider: 'auto',
   aiSpeedMode: 'fast',
   aiModel: '',
@@ -60,101 +85,132 @@ export const DEFAULT_SETTINGS: AppSettings = {
   aiSendWhileBusy: 'interrupt',
 };
 
+function normalizeSettings(parsed: Partial<AppSettings> | null | undefined): AppSettings {
+  if (!parsed || typeof parsed !== 'object') return DEFAULT_SETTINGS;
+  const resolvedPreset: ThemePresetId =
+    parsed.themePreset &&
+    ['obsidian', 'daylight', 'graphite', 'aurora'].includes(parsed.themePreset)
+      ? parsed.themePreset
+      : parsed.theme === 'light'
+        ? 'daylight'
+        : 'obsidian';
+  const resolvedTheme: 'dark' | 'light' = resolvedPreset === 'daylight' ? 'light' : 'dark';
+  const resolvedAccent: AccentPresetId =
+    parsed.accentPreset && ['blue', 'emerald', 'violet', 'amber'].includes(parsed.accentPreset)
+      ? parsed.accentPreset
+      : 'blue';
+  return {
+    theme: resolvedTheme,
+    themePreset: resolvedPreset,
+    accentPreset: resolvedAccent,
+    uiFontSize:
+      typeof parsed.uiFontSize === 'number' && parsed.uiFontSize >= 11 && parsed.uiFontSize <= 20
+        ? parsed.uiFontSize
+        : DEFAULT_SETTINGS.uiFontSize,
+    editorFontSize:
+      typeof parsed.editorFontSize === 'number' &&
+      parsed.editorFontSize >= 11 &&
+      parsed.editorFontSize <= 22
+        ? parsed.editorFontSize
+        : DEFAULT_SETTINGS.editorFontSize,
+    editorFontFamily:
+      typeof parsed.editorFontFamily === 'string' && parsed.editorFontFamily.trim()
+        ? parsed.editorFontFamily.trim()
+        : DEFAULT_SETTINGS.editorFontFamily,
+    sqlDefaultLimit:
+      typeof parsed.sqlDefaultLimit === 'number' &&
+      [100, 500, 1000, 2000, 5000, 10000].includes(parsed.sqlDefaultLimit)
+        ? parsed.sqlDefaultLimit
+        : DEFAULT_SETTINGS.sqlDefaultLimit,
+    sqlLineNumbers:
+      typeof parsed.sqlLineNumbers === 'boolean'
+        ? parsed.sqlLineNumbers
+        : DEFAULT_SETTINGS.sqlLineNumbers,
+    sqlWordWrap:
+      typeof parsed.sqlWordWrap === 'boolean'
+        ? parsed.sqlWordWrap
+        : DEFAULT_SETTINGS.sqlWordWrap,
+    sqlHideSystemDatabases:
+      typeof parsed.sqlHideSystemDatabases === 'boolean'
+        ? parsed.sqlHideSystemDatabases
+        : DEFAULT_SETTINGS.sqlHideSystemDatabases,
+    autoCollapseSidebarInWorkspace:
+      typeof parsed.autoCollapseSidebarInWorkspace === 'boolean'
+        ? parsed.autoCollapseSidebarInWorkspace
+        : DEFAULT_SETTINGS.autoCollapseSidebarInWorkspace,
+    autoCheckUpdate:
+      typeof parsed.autoCheckUpdate === 'boolean'
+        ? parsed.autoCheckUpdate
+        : DEFAULT_SETTINGS.autoCheckUpdate,
+    hiddenNavItems: Array.isArray(parsed.hiddenNavItems)
+      ? Array.from(
+          new Set(
+            parsed.hiddenNavItems.filter((id): id is ConfigurableNavItemId =>
+              (CONFIGURABLE_NAV_ITEM_IDS as readonly string[]).includes(id)
+            )
+          )
+        )
+      : DEFAULT_SETTINGS.hiddenNavItems,
+    aiProvider:
+      parsed.aiProvider &&
+      ['auto', 'agy', 'claude', 'codex', 'gemini', 'ollama'].includes(parsed.aiProvider)
+        ? parsed.aiProvider
+        : DEFAULT_SETTINGS.aiProvider,
+    aiSpeedMode:
+      parsed.aiSpeedMode &&
+      ['fast', 'balanced', 'deep', 'custom'].includes(parsed.aiSpeedMode)
+        ? parsed.aiSpeedMode
+        : typeof parsed.aiModel === 'string' && parsed.aiModel.trim()
+          ? 'custom'
+          : 'fast',
+    aiModel: typeof parsed.aiModel === 'string' ? parsed.aiModel.trim() : '',
+    aiEffort:
+      parsed.aiEffort && ['low', 'medium', 'high'].includes(parsed.aiEffort)
+        ? parsed.aiEffort
+        : '',
+    aiCustomPaths:
+      parsed.aiCustomPaths && typeof parsed.aiCustomPaths === 'object'
+        ? parsed.aiCustomPaths
+        : {},
+    aiCustomInstruction:
+      typeof parsed.aiCustomInstruction === 'string' ? parsed.aiCustomInstruction : '',
+    aiSendWhileBusy: parsed.aiSendWhileBusy === 'queue' ? 'queue' : 'interrupt',
+  };
+}
+
 function loadSavedSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    const resolvedPreset: ThemePresetId =
-      parsed.themePreset &&
-      ['obsidian', 'daylight', 'graphite', 'aurora'].includes(parsed.themePreset)
-        ? parsed.themePreset
-        : parsed.theme === 'light'
-          ? 'daylight'
-          : 'obsidian';
-    const resolvedTheme: 'dark' | 'light' = resolvedPreset === 'daylight' ? 'light' : 'dark';
-    const resolvedAccent: AccentPresetId =
-      parsed.accentPreset && ['blue', 'emerald', 'violet', 'amber'].includes(parsed.accentPreset)
-        ? parsed.accentPreset
-        : 'blue';
-    return {
-      theme: resolvedTheme,
-      themePreset: resolvedPreset,
-      accentPreset: resolvedAccent,
-      uiFontSize:
-        typeof parsed.uiFontSize === 'number' && parsed.uiFontSize >= 11 && parsed.uiFontSize <= 20
-          ? parsed.uiFontSize
-          : DEFAULT_SETTINGS.uiFontSize,
-      editorFontSize:
-        typeof parsed.editorFontSize === 'number' &&
-        parsed.editorFontSize >= 11 &&
-        parsed.editorFontSize <= 22
-          ? parsed.editorFontSize
-          : DEFAULT_SETTINGS.editorFontSize,
-      editorFontFamily:
-        typeof parsed.editorFontFamily === 'string' && parsed.editorFontFamily.trim()
-          ? parsed.editorFontFamily.trim()
-          : DEFAULT_SETTINGS.editorFontFamily,
-      sqlDefaultLimit:
-        typeof parsed.sqlDefaultLimit === 'number' &&
-        [100, 500, 1000, 2000, 5000, 10000].includes(parsed.sqlDefaultLimit)
-          ? parsed.sqlDefaultLimit
-          : DEFAULT_SETTINGS.sqlDefaultLimit,
-      sqlLineNumbers:
-        typeof parsed.sqlLineNumbers === 'boolean'
-          ? parsed.sqlLineNumbers
-          : DEFAULT_SETTINGS.sqlLineNumbers,
-      sqlWordWrap:
-        typeof parsed.sqlWordWrap === 'boolean'
-          ? parsed.sqlWordWrap
-          : DEFAULT_SETTINGS.sqlWordWrap,
-      sqlHideSystemDatabases:
-        typeof parsed.sqlHideSystemDatabases === 'boolean'
-          ? parsed.sqlHideSystemDatabases
-          : DEFAULT_SETTINGS.sqlHideSystemDatabases,
-      autoCollapseSidebarInWorkspace:
-        typeof parsed.autoCollapseSidebarInWorkspace === 'boolean'
-          ? parsed.autoCollapseSidebarInWorkspace
-          : DEFAULT_SETTINGS.autoCollapseSidebarInWorkspace,
-      autoCheckUpdate:
-        typeof parsed.autoCheckUpdate === 'boolean'
-          ? parsed.autoCheckUpdate
-          : DEFAULT_SETTINGS.autoCheckUpdate,
-      aiProvider:
-        parsed.aiProvider &&
-        ['auto', 'agy', 'claude', 'codex', 'gemini', 'ollama'].includes(parsed.aiProvider)
-          ? parsed.aiProvider
-          : DEFAULT_SETTINGS.aiProvider,
-      aiSpeedMode:
-        parsed.aiSpeedMode &&
-        ['fast', 'balanced', 'deep', 'custom'].includes(parsed.aiSpeedMode)
-          ? parsed.aiSpeedMode
-          : typeof parsed.aiModel === 'string' && parsed.aiModel.trim()
-            ? 'custom'
-            : 'fast',
-      aiModel: typeof parsed.aiModel === 'string' ? parsed.aiModel.trim() : '',
-      aiEffort:
-        parsed.aiEffort && ['low', 'medium', 'high'].includes(parsed.aiEffort)
-          ? parsed.aiEffort
-          : '',
-      aiCustomPaths:
-        parsed.aiCustomPaths && typeof parsed.aiCustomPaths === 'object'
-          ? parsed.aiCustomPaths
-          : {},
-      aiCustomInstruction:
-        typeof parsed.aiCustomInstruction === 'string' ? parsed.aiCustomInstruction : '',
-      aiSendWhileBusy: parsed.aiSendWhileBusy === 'queue' ? 'queue' : 'interrupt',
-    };
+    return normalizeSettings(JSON.parse(raw) as Partial<AppSettings>);
   } catch {
     return DEFAULT_SETTINGS;
   }
 }
 
-function saveSettings(settings: AppSettings) {
+let pendingServerSaveTimer: number | null = null;
+
+function persistSettingsToServer(settings: AppSettings) {
+  if (typeof window === 'undefined') return;
+  if (pendingServerSaveTimer !== null) {
+    window.clearTimeout(pendingServerSaveTimer);
+  }
+  pendingServerSaveTimer = window.setTimeout(() => {
+    pendingServerSaveTimer = null;
+    void api.saveUISettings(settings as unknown as Record<string, unknown>).catch(() => {
+      // ignore transient network errors; localStorage still holds the latest state
+    });
+  }, 180);
+}
+
+function saveSettings(settings: AppSettings, syncServer = true) {
   try {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
   } catch {
     // ignore
+  }
+  if (syncServer) {
+    persistSettingsToServer(settings);
   }
 }
 
@@ -241,6 +297,7 @@ interface WorkspaceState {
   toggleTheme: () => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   resetSettings: () => void;
+  hydrateSettingsFromServer: () => Promise<void>;
   openSettingsModal: () => void;
   closeSettingsModal: () => void;
   triggerUpdateCheck: () => void;
@@ -368,6 +425,26 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     applyVisualSettings(DEFAULT_SETTINGS);
     saveSettings(DEFAULT_SETTINGS);
     set({ theme: DEFAULT_SETTINGS.theme, settings: DEFAULT_SETTINGS });
+  },
+
+  hydrateSettingsFromServer: async () => {
+    try {
+      const res = await api.getUISettings();
+      if (res.exists && res.settings && Object.keys(res.settings).length > 0) {
+        const nextSettings = normalizeSettings(res.settings as Partial<AppSettings>);
+        applyVisualSettings(nextSettings);
+        saveSettings(nextSettings, false);
+        set({ theme: nextSettings.theme, settings: nextSettings });
+        return;
+      }
+      // First upgrade to backend-persisted settings: migrate any existing localStorage settings to DB.
+      const hasLocal = typeof localStorage !== 'undefined' && Boolean(localStorage.getItem(SETTINGS_STORAGE_KEY));
+      if (hasLocal) {
+        void api.saveUISettings(get().settings as unknown as Record<string, unknown>).catch(() => {});
+      }
+    } catch {
+      // ignore if server is unreachable during boot
+    }
   },
 
   openSettingsModal: () => set({ settingsModalOpen: true }),

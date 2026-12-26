@@ -300,6 +300,33 @@ func riskOf(dangerousReason string) string {
 	return "write"
 }
 
+// RefineReadOnlyDecision rewrites a read-only block reason so users can distinguish
+// between the top-bar environment read-only lock and a per-connection read-only flag.
+func RefineReadOnlyDecision(d Decision, envReadOnly, connReadOnly bool, connName string) Decision {
+	if d.Action != ActionBlock || !connReadOnly {
+		return d
+	}
+	label := "当前连接"
+	if name := strings.TrimSpace(connName); name != "" {
+		label = "当前连接「" + name + "」"
+	}
+	if !envReadOnly {
+		r := d.Reason
+		r = strings.ReplaceAll(r, "当前环境已开启只读保护锁", label+"已开启连接级只读保护")
+		r = strings.ReplaceAll(r, "当前环境处于只读保护模式", label+"处于连接级只读保护模式")
+		r = strings.ReplaceAll(r, "如需执行请先在顶栏解除只读锁", "如需执行请前往「连接中心」编辑该连接取消「只读保护」")
+		if !strings.Contains(r, "连接中心") {
+			r += "；如需执行请前往「连接中心」编辑该连接取消「只读保护」"
+		}
+		d.Reason = r
+		return d
+	}
+	if !strings.Contains(d.Reason, "连接级只读保护") {
+		d.Reason += "（同时" + label + "也开启了连接级只读保护）"
+	}
+	return d
+}
+
 // CheckHTTP evaluates HTTP method safety against environment read-only lock and level.
 func CheckHTTP(envLevel string, readOnly bool, method string) Decision {
 	m := strings.ToUpper(strings.TrimSpace(method))
