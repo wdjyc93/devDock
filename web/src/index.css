@@ -47,6 +47,8 @@
   --ds-kafka-soft: rgba(217, 119, 6, 0.1);
   --ds-rabbitmq: #ea580c;
   --ds-rabbitmq-soft: rgba(234, 88, 12, 0.1);
+  --ds-diary: #db2777;
+  --ds-diary-soft: rgba(219, 39, 119, 0.1);
 
   /* Plan B: High-contrast dark chrome dock around bright workspace */
   --chrome-bg: #0f172a;
@@ -137,6 +139,8 @@
   --ds-kafka-soft: rgba(245, 180, 73, 0.14);
   --ds-rabbitmq: #fb923c;
   --ds-rabbitmq-soft: rgba(251, 146, 60, 0.14);
+  --ds-diary: #f472b6;
+  --ds-diary-soft: rgba(244, 114, 182, 0.15);
 
   --chrome-bg: #080b10;
   --chrome-border: rgba(255, 255, 255, 0.08);
@@ -187,6 +191,8 @@
   --ds-kafka-soft: rgba(234, 179, 84, 0.16);
   --ds-rabbitmq: #f08f54;
   --ds-rabbitmq-soft: rgba(240, 143, 84, 0.16);
+  --ds-diary: #f472b6;
+  --ds-diary-soft: rgba(244, 114, 182, 0.16);
 
   --chrome-bg: #14171c;
   --chrome-border: rgba(255, 255, 255, 0.09);
@@ -237,6 +243,8 @@
   --ds-kafka-soft: rgba(251, 191, 36, 0.14);
   --ds-rabbitmq: #fb923c;
   --ds-rabbitmq-soft: rgba(251, 146, 60, 0.14);
+  --ds-diary: #f472b6;
+  --ds-diary-soft: rgba(244, 114, 182, 0.15);
 
   --chrome-bg: #050a14;
   --chrome-border: rgba(148, 184, 235, 0.12);
@@ -294,6 +302,8 @@
   --ds-kafka-soft: rgba(251, 191, 36, 0.14);
   --ds-rabbitmq: #f97316;
   --ds-rabbitmq-soft: rgba(249, 115, 22, 0.14);
+  --ds-diary: #f472b6;
+  --ds-diary-soft: rgba(244, 114, 182, 0.15);
 
   --chrome-bg: #070b14;
   --chrome-border: rgba(148, 186, 242, 0.12);

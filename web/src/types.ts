@@ -231,6 +231,7 @@ export type PrimarySection =
   | 'mq'
   | 'http'
   | 'editor'
+  | 'diary'
   | 'devtools'
   | 'tunnels'
   | 'audit';
@@ -336,7 +337,7 @@ export interface ShortcutsStatus {
 export interface WorkspaceTab {
   id: string;
   title: string;
-  kind: 'hub' | 'sql' | 'redis' | 'es' | 'ssh' | 'kafka' | 'rabbitmq' | 'http' | 'editor' | 'devtools' | 'tunnels' | 'audit';
+  kind: 'hub' | 'sql' | 'redis' | 'es' | 'ssh' | 'kafka' | 'rabbitmq' | 'http' | 'editor' | 'diary' | 'devtools' | 'tunnels' | 'audit';
   connectionId?: string;
   tunnelId?: string;
   toolId?: string;
@@ -469,7 +470,7 @@ export interface AIImageAttachment {
 }
 
 export interface AIContextPayload {
-  source: 'sql' | 'es' | 'redis' | 'ssh' | 'editor' | 'general';
+  source: 'sql' | 'es' | 'redis' | 'ssh' | 'editor' | 'diary' | 'general';
   label: string;
   text: string;
   resolveFullText?: () => string;
@@ -839,4 +840,159 @@ export interface DBXImportResult {
   skipped: string[];
   tunnels_created: number;
   without_password_count: number;
+}
+
+// --- Diary Module Types ---
+
+export type DiaryScopeType = 'daily' | 'weekly' | 'monthly';
+
+export interface DiaryEntry {
+  id: string;
+  scope_type: DiaryScopeType;
+  scope_key: string;
+  entry_date: string;
+  title: string;
+  content: string;
+  is_private: boolean;
+  locked: boolean;
+  mood: string;
+  weather: string;
+  project_id: string;
+  pinned: boolean;
+  tags: string[];
+  word_count: number;
+  todo_total: number;
+  todo_done: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DiaryEntrySummary {
+  id: string;
+  scope_type: DiaryScopeType;
+  scope_key: string;
+  entry_date: string;
+  title: string;
+  excerpt: string;
+  is_private: boolean;
+  locked: boolean;
+  mood: string;
+  weather: string;
+  project_id: string;
+  pinned: boolean;
+  tags: string[];
+  word_count: number;
+  todo_total: number;
+  todo_done: number;
+  moment_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DiaryMoment {
+  id: string;
+  entry_date: string;
+  content: string;
+  tags: string[];
+  source_module: string;
+  meta?: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DiaryTemplate {
+  id: string;
+  name: string;
+  scope_type: DiaryScopeType;
+  description: string;
+  content: string;
+  is_builtin: boolean;
+  sort_order: number;
+  updated_at: string;
+}
+
+export interface DiaryTagStat {
+  tag: string;
+  count: number;
+}
+
+export interface DiaryCalendarDay {
+  date: string;
+  has_entry: boolean;
+  is_private: boolean;
+  mood?: string;
+  word_count: number;
+  todo_total: number;
+  todo_done: number;
+  moment_count: number;
+  level: number;
+}
+
+export interface DiaryStats {
+  total_entries: number;
+  total_daily: number;
+  total_weekly: number;
+  total_moments: number;
+  total_words: number;
+  month_entries: number;
+  current_streak: number;
+  longest_streak: number;
+  heatmap: DiaryCalendarDay[];
+}
+
+export interface DiaryGetEntryResponse {
+  exists: boolean;
+  entry?: DiaryEntry;
+  scope_type?: DiaryScopeType;
+  scope_key?: string;
+  entry_date?: string;
+  moments: DiaryMoment[];
+  on_this_day: DiaryEntrySummary[];
+}
+
+export interface DiaryWorkContext {
+  date: string;
+  moments: DiaryMoment[];
+  audit_items: Array<{
+    time: string;
+    module: string;
+    action: string;
+    summary: string;
+    status: string;
+    duration_ms: number;
+  }>;
+  http_items: Array<{
+    time: string;
+    method: string;
+    endpoint: string;
+    status_code: number;
+    duration_ms: number;
+  }>;
+  audit_total: number;
+  http_total: number;
+  prompt_block: string;
+}
+
+export interface DiaryWeeklySourceResponse {
+  week_key: string;
+  from: string;
+  to: string;
+  entry_count: number;
+  prompt_text: string;
+}
+
+export interface DiaryLockStatus {
+  configured: boolean;
+  unlocked: boolean;
+  expires_at?: string;
+  timeout_minutes: number;
+}
+
+export interface DiarySettingsResponse {
+  mirror_enabled: boolean;
+  mirror_dir: string;
+  lock_configured: boolean;
+  lock_unlocked: boolean;
+  lock_expires_at?: string;
+  timeout_minutes: number;
 }

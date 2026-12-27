@@ -18,6 +18,7 @@ type ProtectedDataStat struct {
 	SavedQueries int64 `json:"saved_queries"`
 	HTTPRequests int64 `json:"http_requests"`
 	AIKBEntries  int64 `json:"ai_kb_entries"`
+	DiaryEntries int64 `json:"diary_entries"`
 }
 
 type StorageStats struct {
@@ -94,6 +95,7 @@ func (s *Store) GetStorageStats() (StorageStats, error) {
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM saved_queries`).Scan(&stats.Protected.SavedQueries)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM http_requests`).Scan(&stats.Protected.HTTPRequests)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ai_kb_entries`).Scan(&stats.Protected.AIKBEntries)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM diary_entries`).Scan(&stats.Protected.DiaryEntries)
 
 	return stats, nil
 }

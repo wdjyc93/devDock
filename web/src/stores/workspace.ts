@@ -25,6 +25,7 @@ export type ConfigurableNavItemId =
   | 'ssh'
   | 'http'
   | 'editor'
+  | 'diary'
   | 'devtools'
   | 'audit';
 
@@ -36,6 +37,7 @@ export const CONFIGURABLE_NAV_ITEM_IDS: readonly ConfigurableNavItemId[] = [
   'ssh',
   'http',
   'editor',
+  'diary',
   'devtools',
   'audit',
 ] as const;
@@ -290,6 +292,9 @@ interface WorkspaceState {
   editingConnectionId: string | null;
   cloningConnectionId: string | null;
   settingsModalOpen: boolean;
+  quickMomentModalOpen: boolean;
+  quickMomentDraft: string;
+  quickMomentSource: string;
   updateCheckTrigger: number;
   pendingEditorFiles: PendingEditorFile[];
 
@@ -313,6 +318,8 @@ interface WorkspaceState {
   hydrateSettingsFromServer: () => Promise<void>;
   openSettingsModal: () => void;
   closeSettingsModal: () => void;
+  openQuickMomentModal: (draft?: string, source?: string) => void;
+  closeQuickMomentModal: () => void;
   triggerUpdateCheck: () => void;
   enqueueEditorFiles: (files: PendingEditorFile[]) => void;
   clearPendingEditorFiles: () => void;
@@ -384,6 +391,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   editingConnectionId: null,
   cloningConnectionId: null,
   settingsModalOpen: false,
+  quickMomentModalOpen: false,
+  quickMomentDraft: '',
+  quickMomentSource: '',
   updateCheckTrigger: 0,
   pendingEditorFiles: [],
 
@@ -464,6 +474,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   openSettingsModal: () => set({ settingsModalOpen: true }),
   closeSettingsModal: () => set({ settingsModalOpen: false }),
+  openQuickMomentModal: (draft = '', source = '') =>
+    set({ quickMomentModalOpen: true, quickMomentDraft: draft, quickMomentSource: source }),
+  closeQuickMomentModal: () =>
+    set({ quickMomentModalOpen: false, quickMomentDraft: '', quickMomentSource: '' }),
   triggerUpdateCheck: () => set((s) => ({ updateCheckTrigger: s.updateCheckTrigger + 1 })),
   enqueueEditorFiles: (files) =>
     set((s) => ({ pendingEditorFiles: [...s.pendingEditorFiles, ...files] })),

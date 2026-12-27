@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  BookOpen,
   Database,
   FileEdit,
   Globe,
@@ -33,6 +34,7 @@ import { MonacoContextMenuHost } from '@/components/MonacoContextMenuHost';
 import { SettingsModal } from '@/components/SettingsModal';
 import { ConnectionHub } from '@/modules/connections/ConnectionHub';
 import { ConnectionModal } from '@/modules/connections/ConnectionModal';
+import { QuickMomentModal } from '@/modules/diary/QuickMomentModal';
 
 const SQLWorkspace = lazy(() =>
   import('@/modules/sql/SQLWorkspace').then((m) => ({ default: m.SQLWorkspace }))
@@ -57,6 +59,9 @@ const HTTPWorkspace = lazy(() =>
 );
 const TextEditorWorkspace = lazy(() =>
   import('@/modules/editor/TextEditorWorkspace').then((m) => ({ default: m.TextEditorWorkspace }))
+);
+const DiaryWorkspace = lazy(() =>
+  import('@/modules/diary/DiaryWorkspace').then((m) => ({ default: m.DiaryWorkspace }))
 );
 const DevToolsWorkspace = lazy(() =>
   import('@/modules/devtools/DevToolsWorkspace').then((m) => ({ default: m.DevToolsWorkspace }))
@@ -262,6 +267,8 @@ export const App: React.FC = () => {
         return <Globe className="h-3.5 w-3.5 text-[var(--ds-http)] shrink-0" strokeWidth={1.85} />;
       case 'editor':
         return <FileEdit className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" strokeWidth={1.85} />;
+      case 'diary':
+        return <BookOpen className="h-3.5 w-3.5 text-[var(--ds-diary)] shrink-0" strokeWidth={1.85} />;
       case 'devtools':
         return <Wrench className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.85} />;
       case 'tunnels':
@@ -290,6 +297,8 @@ export const App: React.FC = () => {
         return 'var(--ds-ssh)';
       case 'http':
         return 'var(--ds-http)';
+      case 'diary':
+        return 'var(--ds-diary)';
       case 'tunnels':
         return 'var(--success)';
       default:
@@ -380,6 +389,9 @@ export const App: React.FC = () => {
     }
     if (tab.kind === 'editor') {
       return <TextEditorWorkspace />;
+    }
+    if (tab.kind === 'diary') {
+      return <DiaryWorkspace projects={data.projects} />;
     }
     if (tab.kind === 'devtools') {
       return (
@@ -698,6 +710,7 @@ export const App: React.FC = () => {
       <ConfirmDialog />
       <MonacoContextMenuHost />
       <JumpServerMFADialog onRefreshed={() => void refetch()} />
+      <QuickMomentModal />
       <SettingsModal dataDir={data.data_dir} version={data.version} />
 
       {/* Tab right-click context menu */}

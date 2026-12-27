@@ -644,6 +644,12 @@ func BuildPrompt(req StreamRequest) string {
 		b.WriteString("4. 当前任务为 Linux/macOS 运维命令翻译：请把最安全、单行可直接填入终端的命令放在首个 ```bash 代码块中，避免危险破坏性参数；如需解释，控制在 2 句话内。\n")
 	case "editor_analyze":
 		b.WriteString("4. 当前任务为日志/文本/配置诊断：请提炼核心报错根因、关键字段异常与可操作排查建议。\n")
+	case "diary_daily":
+		b.WriteString("4. 当前任务为开发日记整理：请结合用户提供的今日闪念与脱敏工作操作摘要，用清晰精炼的中文 Markdown 输出结构化工作日记（包含「## 今日完成」「## 问题排查与备忘」「## 明日计划」及可勾选待办 `- [ ]`），语言自然真实、不要编造未提及的工作内容。\n")
+	case "diary_weekly":
+		b.WriteString("4. 当前任务为周报与复盘生成：请基于本周公开日记提炼「## 本周核心产出」「## 关键问题与复盘」「## 下周重点计划」，条目克制聚焦成果，直接输出可粘贴的 Markdown。\n")
+	case "diary_assist":
+		b.WriteString("4. 当前任务为个人日记写作与复盘辅助：请用真诚、简洁、有启发性的中文 Markdown 协助润色、提炼待办或给出温和的复盘提问，避免说教和空话。\n")
 	}
 
 	if ci := strings.TrimSpace(req.CustomInstruction); ci != "" {

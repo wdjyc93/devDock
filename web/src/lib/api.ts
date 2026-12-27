@@ -11,6 +11,19 @@ import type {
   ConnectionType,
   DBXImportResult,
   DBXPreviewResult,
+  DiaryCalendarDay,
+  DiaryEntry,
+  DiaryEntrySummary,
+  DiaryGetEntryResponse,
+  DiaryLockStatus,
+  DiaryMoment,
+  DiaryScopeType,
+  DiarySettingsResponse,
+  DiaryStats,
+  DiaryTagStat,
+  DiaryTemplate,
+  DiaryWeeklySourceResponse,
+  DiaryWorkContext,
   ESClusterOverview,
   ESExecuteResult,
   ESMappingResult,
@@ -424,6 +437,7 @@ export const api = {
         saved_queries: number;
         http_requests: number;
         ai_kb_entries: number;
+        diary_entries?: number;
       };
     }>('/api/v1/system/storage'),
 
@@ -956,5 +970,188 @@ export const api = {
     request<DBXImportResult>('/api/v1/integrations/dbx/import', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  // Diary & Daily Journal
+  diaryListEntries: (params?: {
+    q?: string;
+    tag?: string;
+    mood?: string;
+    project_id?: string;
+    scope_type?: string;
+    pinned?: boolean;
+    from?: string;
+    to?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.q) sp.set('q', params.q);
+    if (params?.tag) sp.set('tag', params.tag);
+    if (params?.mood) sp.set('mood', params.mood);
+    if (params?.project_id) sp.set('project_id', params.project_id);
+    if (params?.scope_type) sp.set('scope_type', params.scope_type);
+    if (params?.pinned) sp.set('pinned', '1');
+    if (params?.from) sp.set('from', params.from);
+    if (params?.to) sp.set('to', params.to);
+    if (params?.limit) sp.set('limit', String(params.limit));
+    if (params?.offset) sp.set('offset', String(params.offset));
+    const qs = sp.toString();
+    return request<{ entries: DiaryEntrySummary[] }>(`/api/v1/diary/entries${qs ? `?${qs}` : ''}`);
+  },
+
+  diaryGetEntry: (scopeType: DiaryScopeType, scopeKey: string) =>
+    request<DiaryGetEntryResponse>(
+      `/api/v1/diary/entries/${encodeURIComponent(scopeType)}/${encodeURIComponent(scopeKey)}`
+    ),
+
+  diaryUpsertEntry: (
+    scopeType: DiaryScopeType,
+    scopeKey: string,
+    payload: {
+      entry_date?: string;
+      title: string;
+      content: string;
+      is_private: boolean;
+      mood: string;
+      weather?: string;
+      project_id?: string;
+      pinned?: boolean;
+      tags: string[];
+    }
+  ) =>
+    request<DiaryEntry>(
+      `/api/v1/diary/entries/${encodeURIComponent(scopeType)}/${encodeURIComponent(scopeKey)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  diaryDeleteEntry: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/diary/entries/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  diaryCalendar: (year: number, month: number) =>
+    request<{ from: string; to: string; days: DiaryCalendarDay[] }>(
+      `/api/v1/diary/calendar?year=${year}&month=${month}`
+    ),
+
+  diaryStats: (today?: string) =>
+    request<DiaryStats>(
+      `/api/v1/diary/stats${today ? `?today=${encodeURIComponent(today)}` : ''}`
+    ),
+
+  diaryTags: () => request<{ tags: DiaryTagStat[] }>('/api/v1/diary/tags'),
+
+  diaryListMoments: (date: string) =>
+    request<{ moments: DiaryMoment[] }>(`/api/v1/diary/moments?date=${encodeURIComponent(date)}`),
+
+  diaryCreateMoment: (payload: {
+    entry_date?: string;
+    content: string;
+    tags?: string[];
+    source_module?: string;
+    meta?: Record<string, unknown>;
+  }) =>
+    request<DiaryMoment>('/api/v1/diary/moments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  diaryUpdateMoment: (id: string, payload: { content: string; tags?: string[] }) =>
+    request<DiaryMoment>(`/api/v1/diary/moments/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  diaryDeleteMoment: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/diary/moments/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  diaryListTemplates: () =>
+    request<{ templates: DiaryTemplate[] }>('/api/v1/diary/templates'),
+
+  diarySaveTemplate: (payload: {
+    id?: string;
+    name: string;
+    scope_type: DiaryScopeType;
+    description?: string;
+    content: string;
+  }) =>
+    request<DiaryTemplate>('/api/v1/diary/templates', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  diaryDeleteTemplate: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/diary/templates/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  diaryWorkContext: (date: string) =>
+    request<DiaryWorkContext>(`/api/v1/diary/work-context?date=${encodeURIComponent(date)}`),
+
+  diaryWeeklySource: (weekKey: string) =>
+    request<DiaryWeeklySourceResponse>(
+      `/api/v1/diary/weekly-source?week=${encodeURIComponent(weekKey)}`
+    ),
+
+  diaryLockStatus: () => request<DiaryLockStatus>('/api/v1/diary/lock/status'),
+
+  diaryLockSetup: (payload: {
+    current_pin?: string;
+    new_pin: string;
+    timeout_minutes?: number;
+  }) =>
+    request<DiaryLockStatus & { ok: boolean; reencrypted?: number }>('/api/v1/diary/lock/setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  diaryLockUnlock: (pin: string) =>
+    request<{ ok: boolean; unlocked: boolean; expires_at?: string; timeout_minutes: number }>(
+      '/api/v1/diary/lock/unlock',
+      {
+        method: 'POST',
+        body: JSON.stringify({ pin }),
+      }
+    ),
+
+  diaryLockLock: () =>
+    request<{ ok: boolean; unlocked: boolean }>('/api/v1/diary/lock/lock', {
+      method: 'POST',
+    }),
+
+  diaryGetSettings: () => request<DiarySettingsResponse>('/api/v1/diary/settings'),
+
+  diarySaveSettings: (payload: { mirror_enabled: boolean; mirror_dir: string }) =>
+    request<{ ok: boolean; mirror_enabled: boolean; mirror_dir: string; synced_count: number }>(
+      '/api/v1/diary/settings',
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  diarySyncMirror: () =>
+    request<{ ok: boolean; mirror_dir: string; synced_count: number }>('/api/v1/diary/mirror/sync', {
+      method: 'POST',
+    }),
+
+  diaryExportZIP: () =>
+    request<{ filename: string; download_url: string; entry_count: number; size_bytes: number }>(
+      '/api/v1/diary/export',
+      {
+        method: 'POST',
+      }
+    ),
+
+  diaryUploadAsset: (dataUrl: string) =>
+    request<{ url: string; rel_path: string; size: number }>('/api/v1/diary/assets', {
+      method: 'POST',
+      body: JSON.stringify({ data_url: dataUrl }),
     }),
 };

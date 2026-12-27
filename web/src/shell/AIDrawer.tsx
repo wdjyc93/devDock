@@ -1032,7 +1032,9 @@ export const AIDrawer: React.FC = () => {
           scope: activeScope,
           active_target: requestContext?.activeTarget,
           workspace_root: includeContext ? requestContext?.workspaceRoot : undefined,
-          can_edit_doc: requestContext?.source === 'editor' && Boolean(requestApplyHandler),
+          can_edit_doc:
+            (requestContext?.source === 'editor' || requestContext?.source === 'diary') &&
+            Boolean(requestApplyHandler),
           history,
         },
         {
@@ -1275,6 +1277,13 @@ export const AIDrawer: React.FC = () => {
       return [
         '提炼当前文本/报错日志的核心问题',
         '检查这份配置有没有明显遗漏或风险',
+      ];
+    }
+    if (activeContext?.source === 'diary') {
+      return [
+        '提炼这篇日记的核心要点与未完成待办',
+        '把当前内容润色成更清晰的工作复盘，并直接写入日记',
+        '基于今天的记录给我 3 个有价值的复盘提问',
       ];
     }
     return [

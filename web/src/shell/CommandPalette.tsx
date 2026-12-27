@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Database,
   FileEdit,
   Globe,
@@ -32,7 +33,7 @@ interface CommandItem {
   title: string;
   subtitle?: string;
   badge?: string;
-  icon: 'sql' | 'redis' | 'es' | 'kafka' | 'rabbitmq' | 'ssh' | 'http' | 'editor' | 'tool' | 'env' | 'ai' | 'action';
+  icon: 'sql' | 'redis' | 'es' | 'kafka' | 'rabbitmq' | 'ssh' | 'http' | 'editor' | 'diary' | 'tool' | 'env' | 'ai' | 'action';
   run: (split: boolean) => void;
 }
 
@@ -51,6 +52,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     toggleTheme,
     openNewConnectionModal,
     openAIDrawer,
+    openQuickMomentModal,
     sendToDevTool,
   } = useWorkspaceStore();
 
@@ -198,6 +200,22 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: (split) => openTab({ id: 'tab-editor', title: '文本编辑器', kind: 'editor' }, split),
       },
       {
+        id: 'act-diary',
+        group: '快捷操作',
+        title: '打开今日日记本',
+        subtitle: '每日开发日志、闪念时间轴、月历热力图、周报与私密加密锁',
+        icon: 'diary',
+        run: (split) => openTab({ id: 'tab-diary', title: '日记本', kind: 'diary' }, split),
+      },
+      {
+        id: 'act-quick-moment',
+        group: '快捷操作',
+        title: '快速记一笔闪念（追加到今日日记）',
+        subtitle: '不打断当前 SQL / SSH / HTTP 调试，随手记录时间戳备忘',
+        icon: 'diary',
+        run: () => openQuickMomentModal(),
+      },
+      {
         id: 'act-audit',
         group: '快捷操作',
         title: '查看安全审计日志',
@@ -248,6 +266,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     toggleTheme,
     openNewConnectionModal,
     openAIDrawer,
+    openQuickMomentModal,
     sendToDevTool,
     onToggleReadOnly,
   ]);
@@ -277,6 +296,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         return <Globe className="h-4 w-4 text-[var(--ds-http)]" strokeWidth={1.8} />;
       case 'editor':
         return <FileEdit className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.8} />;
+      case 'diary':
+        return <BookOpen className="h-4 w-4 text-[var(--ds-diary)]" strokeWidth={1.8} />;
       case 'tool':
         return <Wrench className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.8} />;
       case 'env':

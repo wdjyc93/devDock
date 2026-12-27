@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  BookOpen,
   Database,
   FileEdit,
   Globe,
@@ -37,6 +38,7 @@ const TOP_ITEMS: NavItem[] = [
   { id: 'ssh', label: 'SSH 终端与 SFTP', shortLabel: 'SSH', icon: Terminal, iconColorClass: 'text-emerald-400', tabTitle: 'SSH 终端' },
   { id: 'http', label: 'HTTP / API 调试器', shortLabel: 'API', icon: Globe, iconColorClass: 'text-violet-400', tabTitle: 'HTTP / API 调试' },
   { id: 'editor', label: '文本编辑器 / 草稿本', shortLabel: '文本', icon: FileEdit, iconColorClass: 'text-sky-300', tabTitle: '文本编辑器' },
+  { id: 'diary', label: '日记本 / 工作手记', shortLabel: '日记', icon: BookOpen, iconColorClass: 'text-pink-400', tabTitle: '日记本' },
   { id: 'devtools', label: '开发小工具箱', shortLabel: '工具', icon: Wrench, iconColorClass: 'text-slate-300', tabTitle: '开发小工具箱' },
 ];
 
@@ -69,6 +71,7 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
       item.id === 'hub' ||
       item.id === 'http' ||
       item.id === 'editor' ||
+      item.id === 'diary' ||
       item.id === 'devtools' ||
       item.id === 'audit'
     ) {

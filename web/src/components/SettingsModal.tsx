@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowUpCircle,
+  BookOpen,
   CheckCircle2,
   Code2,
   Copy,
@@ -269,6 +270,7 @@ const NAV_MENU_OPTIONS: Array<{
   { id: 'ssh', name: 'SSH 终端', desc: '远程终端与 SFTP 文件管理', icon: Terminal, iconColorClass: 'text-emerald-400' },
   { id: 'http', name: 'HTTP / API 调试', desc: '接口请求、环境变量与 cURL', icon: Globe, iconColorClass: 'text-violet-400' },
   { id: 'editor', name: '文本编辑器', desc: '临时草稿本与 Markdown 预览', icon: FileEdit, iconColorClass: 'text-sky-300' },
+  { id: 'diary', name: '日记本', desc: '每日日记、闪念时间轴、周报与私密加密锁', icon: BookOpen, iconColorClass: 'text-pink-400' },
   { id: 'devtools', name: '开发小工具箱', desc: 'JSON / 时间戳 / 编解码 / Diff', icon: Wrench, iconColorClass: 'text-slate-400' },
   { id: 'audit', name: '安全审计日志', desc: '底部区 · 操作记录与拦截日志', icon: History, iconColorClass: 'text-slate-400' },
 ];
@@ -1455,8 +1457,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                     <span>
                       受保护不清理：
                       {storageStats
-                        ? `${storageStats.protected.connections} 个连接、${storageStats.protected.saved_queries} 条保存查询、${storageStats.protected.http_requests} 个接口、${storageStats.protected.ai_kb_entries} 条知识库`
-                        : '连接配置、密钥、保存查询、知识库与偏好设置'}
+                        ? `${storageStats.protected.connections} 个连接、${storageStats.protected.saved_queries} 条保存查询、${storageStats.protected.http_requests} 个接口、${storageStats.protected.ai_kb_entries} 条知识库${typeof storageStats.protected.diary_entries === 'number' ? `、${storageStats.protected.diary_entries} 篇日记` : ''}`
+                        : '连接配置、密钥、保存查询、知识库、日记与偏好设置'}
                     </span>
                   </div>
                   <button

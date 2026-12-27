@@ -179,11 +179,70 @@ func (s *Store) migrate() error {
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_http_history_created ON http_history(created_at DESC);
+
+	CREATE TABLE IF NOT EXISTS diary_entries (
+		id TEXT PRIMARY KEY,
+		scope_type TEXT NOT NULL DEFAULT 'daily',
+		scope_key TEXT NOT NULL,
+		entry_date TEXT NOT NULL,
+		title TEXT NOT NULL DEFAULT '',
+		content TEXT NOT NULL DEFAULT '',
+		content_encrypted BLOB,
+		is_private INTEGER NOT NULL DEFAULT 0,
+		mood TEXT NOT NULL DEFAULT '',
+		weather TEXT NOT NULL DEFAULT '',
+		project_id TEXT NOT NULL DEFAULT '',
+		pinned INTEGER NOT NULL DEFAULT 0,
+		word_count INTEGER NOT NULL DEFAULT 0,
+		todo_total INTEGER NOT NULL DEFAULT 0,
+		todo_done INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL,
+		UNIQUE(scope_type, scope_key)
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_diary_entries_date ON diary_entries(entry_date DESC);
+	CREATE INDEX IF NOT EXISTS idx_diary_entries_scope_date ON diary_entries(scope_type, entry_date DESC);
+
+	CREATE TABLE IF NOT EXISTS diary_entry_tags (
+		entry_id TEXT NOT NULL REFERENCES diary_entries(id) ON DELETE CASCADE,
+		tag TEXT NOT NULL,
+		PRIMARY KEY (entry_id, tag)
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_diary_tags_tag ON diary_entry_tags(tag);
+
+	CREATE TABLE IF NOT EXISTS diary_moments (
+		id TEXT PRIMARY KEY,
+		entry_date TEXT NOT NULL,
+		content TEXT NOT NULL,
+		tags_json TEXT NOT NULL DEFAULT '[]',
+		source_module TEXT NOT NULL DEFAULT 'manual',
+		meta_json TEXT NOT NULL DEFAULT '{}',
+		created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_diary_moments_date ON diary_moments(entry_date DESC, created_at ASC);
+
+	CREATE TABLE IF NOT EXISTS diary_templates (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		scope_type TEXT NOT NULL DEFAULT 'daily',
+		description TEXT NOT NULL DEFAULT '',
+		content TEXT NOT NULL DEFAULT '',
+		is_builtin INTEGER NOT NULL DEFAULT 0,
+		sort_order INTEGER NOT NULL DEFAULT 0,
+		updated_at DATETIME NOT NULL
+	);
 	`
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
 	}
 	if err := s.ensureColumn("ai_schema_memory", "kb_initialized", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := s.seedDiaryTemplates(); err != nil {
 		return err
 	}
 	// Clean up legacy built-in SQLite sample connections since only MySQL & Redis are supported.

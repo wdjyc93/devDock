@@ -42,6 +42,7 @@ type Server struct {
 	jmsClientSig    string
 	jmsRefreshMu    sync.Mutex
 	jmsRefreshLocks map[string]*sync.Mutex
+	diaryLock       diaryLockSession
 	onShutdown      func()
 }
 
@@ -229,6 +230,34 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("DELETE /api/v1/fs/entry", s.handleFSDelete)
 	apiMux.HandleFunc("POST /api/v1/fs/reveal", s.handleFSReveal)
 	apiMux.HandleFunc("POST /api/v1/fs/open", s.handleFSOpen)
+
+	// Diary & Daily Journal endpoints
+	apiMux.HandleFunc("GET /api/v1/diary/entries", s.handleDiaryListEntries)
+	apiMux.HandleFunc("GET /api/v1/diary/entries/{scopeType}/{scopeKey}", s.handleDiaryGetEntry)
+	apiMux.HandleFunc("PUT /api/v1/diary/entries/{scopeType}/{scopeKey}", s.handleDiaryUpsertEntry)
+	apiMux.HandleFunc("DELETE /api/v1/diary/entries/{id}", s.handleDiaryDeleteEntry)
+	apiMux.HandleFunc("GET /api/v1/diary/calendar", s.handleDiaryCalendar)
+	apiMux.HandleFunc("GET /api/v1/diary/stats", s.handleDiaryStats)
+	apiMux.HandleFunc("GET /api/v1/diary/tags", s.handleDiaryTags)
+	apiMux.HandleFunc("GET /api/v1/diary/moments", s.handleDiaryListMoments)
+	apiMux.HandleFunc("POST /api/v1/diary/moments", s.handleDiaryCreateMoment)
+	apiMux.HandleFunc("PUT /api/v1/diary/moments/{id}", s.handleDiaryUpdateMoment)
+	apiMux.HandleFunc("DELETE /api/v1/diary/moments/{id}", s.handleDiaryDeleteMoment)
+	apiMux.HandleFunc("GET /api/v1/diary/templates", s.handleDiaryListTemplates)
+	apiMux.HandleFunc("POST /api/v1/diary/templates", s.handleDiarySaveTemplate)
+	apiMux.HandleFunc("DELETE /api/v1/diary/templates/{id}", s.handleDiaryDeleteTemplate)
+	apiMux.HandleFunc("GET /api/v1/diary/work-context", s.handleDiaryWorkContext)
+	apiMux.HandleFunc("GET /api/v1/diary/weekly-source", s.handleDiaryWeeklySource)
+	apiMux.HandleFunc("GET /api/v1/diary/lock/status", s.handleDiaryLockStatus)
+	apiMux.HandleFunc("POST /api/v1/diary/lock/setup", s.handleDiaryLockSetup)
+	apiMux.HandleFunc("POST /api/v1/diary/lock/unlock", s.handleDiaryLockUnlock)
+	apiMux.HandleFunc("POST /api/v1/diary/lock/lock", s.handleDiaryLockLock)
+	apiMux.HandleFunc("GET /api/v1/diary/settings", s.handleDiaryGetSettings)
+	apiMux.HandleFunc("PUT /api/v1/diary/settings", s.handleDiarySaveSettings)
+	apiMux.HandleFunc("POST /api/v1/diary/mirror/sync", s.handleDiarySyncMirror)
+	apiMux.HandleFunc("POST /api/v1/diary/export", s.handleDiaryExportZIP)
+	apiMux.HandleFunc("POST /api/v1/diary/assets", s.handleDiaryUploadAsset)
+	apiMux.HandleFunc("GET /api/v1/diary/assets/{ym}/{filename}", s.handleDiaryGetAsset)
 
 	mux.Handle("/api/", s.securityMiddleware(apiMux))
 
