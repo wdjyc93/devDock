@@ -436,6 +436,8 @@ func applyWebViewBackground(chromium *edge.Chromium, isDark bool, preset string)
 		chromium.SetBackgroundColour(236, 238, 242, 255)
 	case "graphite":
 		chromium.SetBackgroundColour(24, 25, 28, 255)
+	case "telemetry":
+		chromium.SetBackgroundColour(7, 11, 20, 255)
 	case "aurora":
 		chromium.SetBackgroundColour(8, 13, 22, 255)
 	default:

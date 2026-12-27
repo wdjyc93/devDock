@@ -284,9 +284,12 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
   ) => {
     if (items.length === 0) return null;
     return (
-      <div className="mb-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-1.5 shadow-2xs">
-        <div className="px-2 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-[var(--text-muted)]">
-          {title}
+      <div className="mb-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)]/90 p-1.5 shadow-[inset_0_1px_0_var(--specular-edge)]">
+        <div className="flex items-center justify-between px-2 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-[var(--text-muted)]">
+          <span>{title}</span>
+          <span className="font-mono-code text-[10px] font-normal tabular-nums opacity-75">
+            {items.length}
+          </span>
         </div>
         <div className="space-y-1">
           {items.map((conn) => {
@@ -310,26 +313,26 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                 : rawHost;
 
             const iconBadgeClass = isActive
-              ? 'bg-white/20 text-white'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/40'
               : iconType === 'redis'
-                ? 'bg-gradient-to-br from-orange-500 to-red-500 text-white shadow-2xs'
+                ? 'bg-[var(--ds-redis-soft)] text-[var(--ds-redis)] border border-[var(--ds-redis)]/25'
                 : iconType === 'es'
-                  ? 'bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-2xs'
+                  ? 'bg-[var(--ds-es-soft)] text-[var(--ds-es)] border border-[var(--ds-es)]/25'
                   : iconType === 'mq'
                     ? conn.type === 'rabbitmq'
-                      ? 'bg-gradient-to-br from-orange-500 to-rose-500 text-white shadow-2xs'
-                      : 'bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-2xs'
+                      ? 'bg-[var(--ds-rabbitmq-soft)] text-[var(--ds-rabbitmq)] border border-[var(--ds-rabbitmq)]/25'
+                      : 'bg-[var(--ds-kafka-soft)] text-[var(--ds-kafka)] border border-[var(--ds-kafka)]/25'
                     : iconType === 'ssh'
-                      ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-2xs'
-                      : 'bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-2xs';
+                      ? 'bg-[var(--ds-ssh-soft)] text-[var(--ds-ssh)] border border-[var(--ds-ssh)]/25'
+                      : 'bg-[var(--ds-mysql-soft)] text-[var(--ds-mysql)] border border-[var(--ds-mysql)]/25';
 
             return (
               <div
                 key={conn.id}
-                className={`group flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-all cursor-pointer ${
+                className={`group relative flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-xs transition-all cursor-pointer ${
                   isActive
-                    ? 'bg-[var(--accent)] text-white shadow-xs font-medium'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/75 hover:text-[var(--text-primary)]'
+                    ? 'border-[var(--accent)]/45 bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-[inset_0_1px_0_var(--specular-edge)] font-medium'
+                    : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/75 hover:text-[var(--text-primary)]'
                 }`}
                 onClick={() => openConnection(conn, false)}
                 onContextMenu={(e) => {
@@ -364,7 +367,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                     <div className="flex items-center justify-between gap-1.5">
                       <span
                         className={`truncate text-[12.5px] leading-tight ${
-                          isActive ? 'text-white font-semibold' : 'text-[var(--text-primary)] font-medium'
+                          isActive ? 'text-[var(--text-primary)] font-semibold' : 'text-[var(--text-primary)] font-medium'
                         }`}
                       >
                         {conn.name}
@@ -372,39 +375,29 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                       {iconType === 'mq' && (
                         <span
                           className={`shrink-0 rounded px-1.5 py-px text-[10px] font-medium ${
-                            isActive
-                              ? 'bg-white/20 text-white'
-                              : conn.type === 'rabbitmq'
-                                ? 'bg-[var(--ds-rabbitmq-soft)] text-[var(--ds-rabbitmq)]'
-                                : 'bg-[var(--ds-kafka-soft)] text-[var(--ds-kafka)]'
+                            conn.type === 'rabbitmq'
+                              ? 'bg-[var(--ds-rabbitmq-soft)] text-[var(--ds-rabbitmq)]'
+                              : 'bg-[var(--ds-kafka-soft)] text-[var(--ds-kafka)]'
                           }`}
                         >
                           {conn.type === 'rabbitmq' ? 'RMQ' : 'Kafka'}
                         </span>
                       )}
                       {isJumpServer && iconType !== 'mq' && (
-                        <span
-                          className={`shrink-0 rounded px-1.5 py-px text-[10px] font-medium ${
-                            isActive
-                              ? 'bg-white/20 text-white'
-                              : 'bg-[var(--success-soft)] text-[var(--success)]'
-                          }`}
-                        >
+                        <span className="shrink-0 rounded bg-[var(--success-soft)] px-1.5 py-px text-[10px] font-medium text-[var(--success)]">
                           堡垒机
                         </span>
                       )}
                     </div>
                     <div
                       className={`mt-0.5 flex items-center gap-1.5 text-[11px] leading-tight font-mono-code truncate ${
-                        isActive ? 'text-white/80' : 'text-[var(--text-muted)]'
+                        isActive ? 'text-[var(--text-secondary)]' : 'text-[var(--text-muted)]'
                       }`}
                     >
                       <span className="truncate">{endpoint}</span>
                       {tun && (
                         <span
-                          className={`inline-flex items-center gap-0.5 shrink-0 ${
-                            isActive ? 'text-white/90' : 'text-[var(--success)]'
-                          }`}
+                          className="inline-flex items-center gap-0.5 shrink-0 text-[var(--success)]"
                           title={`经由隧道 ${tun.name}`}
                         >
                           <Shield className="h-3 w-3 shrink-0" />
@@ -423,11 +416,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                       e.stopPropagation();
                       openCloneConnectionModal(conn.id);
                     }}
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md cursor-pointer ${
-                      isActive
-                        ? 'text-white/85 hover:bg-white/20 hover:text-white'
-                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)]'
-                    }`}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <Copy className="h-3 w-3" strokeWidth={1.75} />
                   </button>
@@ -439,11 +428,7 @@ export const ResourceSidebar: React.FC<ResourceSidebarProps> = ({
                       e.stopPropagation();
                       openNewConnectionModal(conn.id);
                     }}
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md cursor-pointer ${
-                      isActive
-                        ? 'text-white/85 hover:bg-white/20 hover:text-white'
-                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)]'
-                    }`}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <Pencil className="h-3 w-3" strokeWidth={1.75} />
                   </button>

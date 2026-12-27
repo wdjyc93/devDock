@@ -13,7 +13,8 @@ import type {
 const SETTINGS_STORAGE_KEY = 'devdock.settings.v1';
 
 export type ThemePresetId = DevDockThemePreset;
-export type AccentPresetId = 'blue' | 'emerald' | 'violet' | 'amber';
+export type AccentPresetId = 'cyan' | 'blue' | 'emerald' | 'violet' | 'amber';
+export type VisualFxLevel = 'refined' | 'vivid' | 'minimal';
 export type AISendWhileBusyMode = 'interrupt' | 'queue';
 export type AISpeedMode = 'fast' | 'balanced' | 'deep' | 'custom';
 export type ConfigurableNavItemId =
@@ -43,6 +44,7 @@ export interface AppSettings {
   theme: 'dark' | 'light';
   themePreset: ThemePresetId;
   accentPreset: AccentPresetId;
+  visualFx: VisualFxLevel;
   uiFontSize: number;
   editorFontSize: number;
   editorFontFamily: string;
@@ -64,8 +66,9 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
-  themePreset: 'obsidian',
-  accentPreset: 'blue',
+  themePreset: 'telemetry',
+  accentPreset: 'cyan',
+  visualFx: 'refined',
   uiFontSize: 13,
   editorFontSize: 13,
   editorFontFamily: 'JetBrains Mono, SF Mono, Menlo, Monaco, Consolas, monospace',
@@ -89,20 +92,28 @@ function normalizeSettings(parsed: Partial<AppSettings> | null | undefined): App
   if (!parsed || typeof parsed !== 'object') return DEFAULT_SETTINGS;
   const resolvedPreset: ThemePresetId =
     parsed.themePreset &&
-    ['obsidian', 'daylight', 'graphite', 'aurora'].includes(parsed.themePreset)
+    ['telemetry', 'obsidian', 'daylight', 'graphite', 'aurora'].includes(parsed.themePreset)
       ? parsed.themePreset
       : parsed.theme === 'light'
         ? 'daylight'
-        : 'obsidian';
+        : 'telemetry';
   const resolvedTheme: 'dark' | 'light' = resolvedPreset === 'daylight' ? 'light' : 'dark';
   const resolvedAccent: AccentPresetId =
-    parsed.accentPreset && ['blue', 'emerald', 'violet', 'amber'].includes(parsed.accentPreset)
+    parsed.accentPreset &&
+    ['cyan', 'blue', 'emerald', 'violet', 'amber'].includes(parsed.accentPreset)
       ? parsed.accentPreset
-      : 'blue';
+      : resolvedPreset === 'telemetry'
+        ? 'cyan'
+        : 'blue';
+  const resolvedVisualFx: VisualFxLevel =
+    parsed.visualFx && ['refined', 'vivid', 'minimal'].includes(parsed.visualFx)
+      ? parsed.visualFx
+      : 'refined';
   return {
     theme: resolvedTheme,
     themePreset: resolvedPreset,
     accentPreset: resolvedAccent,
+    visualFx: resolvedVisualFx,
     uiFontSize:
       typeof parsed.uiFontSize === 'number' && parsed.uiFontSize >= 11 && parsed.uiFontSize <= 20
         ? parsed.uiFontSize
@@ -222,6 +233,7 @@ export function applyVisualSettings(settings: AppSettings) {
   root.classList.toggle('dark', effectiveTheme === 'dark');
   root.dataset.themePreset = settings.themePreset;
   root.dataset.accentPreset = settings.accentPreset;
+  root.dataset.visualFx = settings.visualFx || 'refined';
   root.style.setProperty('--ui-font-size', `${settings.uiFontSize}px`);
   root.style.setProperty('--ui-text-scale', String(Number((settings.uiFontSize / 13).toFixed(4))));
   root.style.setProperty('--font-mono', settings.editorFontFamily);
@@ -282,6 +294,7 @@ interface WorkspaceState {
   pendingEditorFiles: PendingEditorFile[];
 
   aiDrawerOpen: boolean;
+  aiStreaming: boolean;
   aiContext: AIContextPayload | null;
   aiApplyHandler: AIApplyHandler | null;
   aiPendingRequest: AIPendingRequest | null;
@@ -307,6 +320,7 @@ interface WorkspaceState {
   openAIDrawer: (req?: AIPendingRequest) => void;
   closeAIDrawer: () => void;
   toggleAIDrawer: () => void;
+  setAIStreaming: (streaming: boolean) => void;
   setAIContext: (ctx: AIContextPayload | null, applyHandler?: AIApplyHandler | null) => void;
   clearAIPendingRequest: () => void;
 
@@ -374,6 +388,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   pendingEditorFiles: [],
 
   aiDrawerOpen: false,
+  aiStreaming: false,
   aiContext: null,
   aiApplyHandler: null,
   aiPendingRequest: null,
@@ -385,7 +400,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   confirmState: null,
 
   setTheme: (theme) => {
-    const preset: ThemePresetId = theme === 'light' ? 'daylight' : 'obsidian';
+    const preset: ThemePresetId = theme === 'light' ? 'daylight' : 'telemetry';
     const nextSettings = { ...get().settings, theme, themePreset: preset };
     applyVisualSettings(nextSettings);
     saveSettings(nextSettings);
@@ -394,7 +409,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   toggleTheme: () => {
     const next: 'dark' | 'light' = get().theme === 'dark' ? 'light' : 'dark';
-    const nextPreset: ThemePresetId = next === 'light' ? 'daylight' : 'obsidian';
+    const nextPreset: ThemePresetId = next === 'light' ? 'daylight' : 'telemetry';
     const nextSettings: AppSettings = { ...get().settings, theme: next, themePreset: nextPreset };
     applyVisualSettings(nextSettings);
     saveSettings(nextSettings);
@@ -407,7 +422,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (patch.themePreset) {
       merged.theme = patch.themePreset === 'daylight' ? 'light' : 'dark';
     } else if (patch.theme) {
-      merged.themePreset = patch.theme === 'light' ? 'daylight' : 'obsidian';
+      merged.themePreset = patch.theme === 'light' ? 'daylight' : 'telemetry';
     }
     const nextSettings = merged;
     applyVisualSettings(nextSettings);
@@ -462,6 +477,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     })),
   closeAIDrawer: () => set({ aiDrawerOpen: false }),
   toggleAIDrawer: () => set((s) => ({ aiDrawerOpen: !s.aiDrawerOpen })),
+  setAIStreaming: (aiStreaming) => set({ aiStreaming }),
   setAIContext: (ctx, applyHandler) =>
     set((s) => {
       const nextHandler = applyHandler ?? null;

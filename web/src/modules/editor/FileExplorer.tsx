@@ -5,7 +5,9 @@ import {
   ChevronsDownUp,
   Copy,
   Edit3,
+  ExternalLink,
   FilePlus2,
+  Filter,
   FolderOpen,
   FolderPlus,
   FolderX,
@@ -22,6 +24,35 @@ import type { LocalFSEntry, LocalFSQuickDir } from '@/types';
 import { FileTypeIcon } from './FileTypeIcon';
 
 const RECENT_ROOTS_KEY = 'devdock.editor.recentFolders.v1';
+const EDITABLE_ONLY_KEY = 'devdock.editor.editableOnly.v1';
+
+const NON_EDITABLE_BINARY_EXTS = new Set([
+  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'wps', 'et', 'dps',
+  'zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'dmg', 'pkg', 'iso',
+  'exe', 'dll', 'so', 'dylib', 'bin', 'wasm', 'msi', 'apk', 'ipa',
+  'mp3', 'mp4', 'mov', 'avi', 'mkv', 'wav', 'flac', 'm4a', 'webm',
+  'ttf', 'otf', 'woff', 'woff2', 'eot',
+  'db', 'sqlite', 'sqlite3', 'class', 'jar', 'pyc', 'o', 'a', 'syso',
+]);
+
+function getFileExt(name: string): string {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot === name.length - 1) return '';
+  return name.slice(dot + 1).toLowerCase();
+}
+
+function isNonEditableBinaryFile(name: string): boolean {
+  const ext = getFileExt(name);
+  return ext !== '' && NON_EDITABLE_BINARY_EXTS.has(ext);
+}
+
+function readSavedEditableOnly(): boolean {
+  try {
+    return localStorage.getItem(EDITABLE_ONLY_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 function loadRecentRoots(): string[] {
   try {
@@ -98,6 +129,19 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [filterVisible, setFilterVisible] = useState(false);
   const [filterText, setFilterText] = useState('');
+  const [editableOnly, setEditableOnly] = useState<boolean>(readSavedEditableOnly);
+
+  const toggleEditableOnly = useCallback(() => {
+    setEditableOnly((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(EDITABLE_ONLY_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   // Quick folder & manual path input state
   const [quickDirs, setQuickDirs] = useState<LocalFSQuickDir[]>([]);
@@ -463,11 +507,22 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
 
   const renderDirChildren = (dirPath: string, depth: number): React.ReactNode => {
     const rawEntries = entriesByDir[dirPath] || [];
+    let hiddenBinaryCount = 0;
+    const afterEditableFilter = editableOnly
+      ? rawEntries.filter((e) => {
+          if (e.is_dir) return true;
+          if (isNonEditableBinaryFile(e.name)) {
+            hiddenBinaryCount += 1;
+            return false;
+          }
+          return true;
+        })
+      : rawEntries;
     const entries = normalizedFilter
-      ? rawEntries.filter(
+      ? afterEditableFilter.filter(
           (e) => e.is_dir || e.name.toLowerCase().includes(normalizedFilter)
         )
-      : rawEntries;
+      : afterEditableFilter;
 
     const showInlineHere = inlineCreate && inlineCreate.parentPath === dirPath;
 
@@ -498,6 +553,8 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
           const isOpenActive = !entry.is_dir && activeFilePath === entry.path;
           const isDirty = !entry.is_dir && !!dirtyPaths?.has(entry.path);
           const isRenaming = renamingPath === entry.path;
+          const isDimBinary = !entry.is_dir && isNonEditableBinaryFile(entry.name);
+          const extTag = isDimBinary ? getFileExt(entry.name).toUpperCase() : '';
 
           return (
             <div key={entry.path}>
@@ -520,16 +577,22 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
                   e.stopPropagation();
                   setSelectedPath(entry.path);
                   const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 188));
-                  const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 230));
+                  const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 255));
                   setCtxMenu({ x, y, entry });
                 }}
-                title={entry.rel_path}
+                title={
+                  isDimBinary
+                    ? `${entry.rel_path}（二进制文件，可右键用系统默认应用打开）`
+                    : entry.rel_path
+                }
                 className={`group flex h-[24px] items-center gap-1.5 pr-2 text-[12px] cursor-pointer select-none transition-colors ${
                   isSelected
                     ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent)]/60'
                     : isOpenActive
                       ? 'bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/75 hover:text-[var(--text-primary)]'
+                      : isDimBinary
+                        ? 'text-[var(--text-muted)]/75 hover:bg-[var(--bg-hover)]/65 hover:text-[var(--text-secondary)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/75 hover:text-[var(--text-primary)]'
                 }`}
               >
                 {entry.is_dir ? (
@@ -544,11 +607,13 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
                   <span className="w-3.5 shrink-0" />
                 )}
 
-                <FileTypeIcon
-                  name={entry.name}
-                  isDir={entry.is_dir}
-                  expanded={isExpanded}
-                />
+                <span className={isDimBinary ? 'opacity-65' : undefined}>
+                  <FileTypeIcon
+                    name={entry.name}
+                    isDir={entry.is_dir}
+                    expanded={isExpanded}
+                  />
+                </span>
 
                 {isRenaming ? (
                   <input
@@ -572,6 +637,12 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
                   <span className="flex-1 truncate leading-[24px]">{entry.name}</span>
                 )}
 
+                {isDimBinary && extTag && !isRenaming && (
+                  <span className="shrink-0 rounded bg-[var(--bg-panel)]/85 px-1 py-px font-mono-code text-[9.5px] text-[var(--text-muted)]/85">
+                    {extTag}
+                  </span>
+                )}
+
                 {isDirty && !isRenaming && (
                   <span
                     title="有未保存的修改"
@@ -584,7 +655,22 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
             </div>
           );
         })}
-        {!loadingDirs[dirPath] && entries.length === 0 && !showInlineHere && (
+        {!loadingDirs[dirPath] && hiddenBinaryCount > 0 && !normalizedFilter && (
+          <div
+            style={{ paddingLeft: `${depth * 14 + 26}px` }}
+            className="flex items-center gap-1.5 py-1 pr-2 text-[11px] text-[var(--text-muted)]/85 select-none"
+          >
+            <span className="truncate">已隐藏 {hiddenBinaryCount} 个其他文件</span>
+            <button
+              type="button"
+              onClick={toggleEditableOnly}
+              className="shrink-0 text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              显示全部
+            </button>
+          </div>
+        )}
+        {!loadingDirs[dirPath] && entries.length === 0 && hiddenBinaryCount === 0 && !showInlineHere && (
           <div
             style={{ paddingLeft: `${depth * 14 + 28}px` }}
             className="py-1 text-[11px] text-[var(--text-muted)]/70 italic select-none"
@@ -605,23 +691,42 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         </span>
         <div className="flex items-center gap-0.5">
           {rootPath && (
-            <button
-              type="button"
-              onClick={() => {
-                setFilterVisible((v) => {
-                  if (v) setFilterText('');
-                  return !v;
-                });
-              }}
-              title="按文件名筛选"
-              className={`rounded p-1 cursor-pointer ${
-                filterVisible
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Search className="h-3.5 w-3.5" />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={toggleEditableOnly}
+                title={
+                  editableOnly
+                    ? '当前仅显示可编辑/可预览文件（点击显示全部文件）'
+                    : '仅显示可编辑/可预览文件（隐藏 Word/Excel/压缩包等二进制文件）'
+                }
+                aria-pressed={editableOnly}
+                className={`rounded p-1 cursor-pointer transition-colors ${
+                  editableOnly
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Filter className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterVisible((v) => {
+                    if (v) setFilterText('');
+                    return !v;
+                  });
+                }}
+                title="按文件名筛选"
+                className={`rounded p-1 cursor-pointer ${
+                  filterVisible
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Search className="h-3.5 w-3.5" />
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -910,6 +1015,22 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
             <span>新建文件夹</span>
           </button>
           <div className="my-1 border-t border-[var(--border-subtle)]" />
+          {ctxMenu.entry && !ctxMenu.entry.is_dir && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = ctxMenu.entry!;
+                setCtxMenu(null);
+                void api.fsOpen(rootPath, target.path).catch((e) =>
+                  pushToast({ kind: 'error', title: '调用系统应用打开失败', detail: (e as Error).message })
+                );
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>用系统默认应用打开</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

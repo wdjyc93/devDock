@@ -42,3 +42,7 @@ if ($res -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.Select
 func revealLocalPath(ctx context.Context, targetPath string) error {
 	return exec.CommandContext(ctx, "explorer.exe", "/select,"+targetPath).Run()
 }
+
+func openLocalPath(ctx context.Context, targetPath string) error {
+	return exec.CommandContext(ctx, "rundll32.exe", "url.dll,FileProtocolHandler", targetPath).Run()
+}

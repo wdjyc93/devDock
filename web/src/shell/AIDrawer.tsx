@@ -441,6 +441,7 @@ export const AIDrawer: React.FC = () => {
     aiPendingRequest,
     settings,
     closeAIDrawer,
+    setAIStreaming,
     clearAIPendingRequest,
     updateSettings,
     pushToast,
@@ -505,6 +506,11 @@ export const AIDrawer: React.FC = () => {
   const [dragOverComposer, setDragOverComposer] = useState(false);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(false);
+
+  useEffect(() => {
+    setAIStreaming(streaming);
+    return () => setAIStreaming(false);
+  }, [streaming, setAIStreaming]);
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [lastMeta, setLastMeta] = useState<AIStreamMeta | null>(null);
@@ -1311,7 +1317,7 @@ export const AIDrawer: React.FC = () => {
   return (
     <aside
       style={{ width: `${width}px` }}
-      className={`relative flex h-full shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-panel)] ${
+      className={`relative flex h-full shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-panel)]/95 backdrop-blur-md shadow-[inset_1px_0_0_var(--specular-edge)] ${
         resizing ? 'select-none' : ''
       }`}
     >
@@ -1328,14 +1334,32 @@ export const AIDrawer: React.FC = () => {
       />
 
       {/* Top Header (clean title without inline dropdown crowding) */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3">
+      <div className="relative flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/90 px-3">
+        {streaming && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden"
+          >
+            <div className="devdock-laser-beam" />
+          </div>
+        )}
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
+          <div
+            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)] ${
+              streaming ? 'devdock-ai-streaming' : ''
+            }`}
+          >
             <Sparkles className="h-3.5 w-3.5" />
           </div>
           <span className="text-xs font-semibold text-[var(--text-primary)] whitespace-nowrap">
             AI 助手
           </span>
+          {streaming && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-1.5 py-px font-mono-code text-[10px] font-medium text-[var(--accent)]">
+              <span className="devdock-heartbeat h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+              推理中
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -1948,7 +1972,15 @@ export const AIDrawer: React.FC = () => {
                     const isExpanded = Boolean(expandedToolTurns[turn.id]);
 
                     return (
-                      <div className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px]">
+                      <div className="relative overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/90 text-[11px] shadow-[inset_0_1px_0_var(--specular-edge)]">
+                        {runningEv && (
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] overflow-hidden"
+                          >
+                            <div className="devdock-laser-beam" />
+                          </div>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
@@ -1957,18 +1989,25 @@ export const AIDrawer: React.FC = () => {
                               [turn.id]: !isExpanded,
                             }))
                           }
-                          className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)]/60 cursor-pointer transition-colors"
+                          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--bg-hover)]/60 cursor-pointer transition-colors"
                           title={isExpanded ? '点击收起只读查询过程明细' : '点击展开只读查询过程明细'}
                         >
-                          <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="flex items-center gap-2 min-w-0">
                             <span
-                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              className={`h-2 w-2 shrink-0 rounded-full ${
                                 runningEv
-                                  ? 'bg-[var(--accent)] animate-pulse'
+                                  ? 'devdock-heartbeat bg-[var(--accent)]'
                                   : errorCount > 0
                                     ? 'bg-[var(--danger)]'
                                     : 'bg-[var(--success)]'
                               }`}
+                              style={
+                                runningEv
+                                  ? { boxShadow: '0 0 8px var(--accent-glow)' }
+                                  : errorCount === 0
+                                    ? { boxShadow: '0 0 6px var(--success)' }
+                                    : undefined
+                              }
                             />
                             {runningEv ? (
                               <span className="truncate text-[var(--text-secondary)]">
@@ -1992,7 +2031,7 @@ export const AIDrawer: React.FC = () => {
                                     : `已执行 ${doneCount} 次只读查询`
                                   : '只读查询记录'}
                                 {totalMs > 0 && (
-                                  <span className="text-[var(--text-muted)] tabular-nums">
+                                  <span className="font-mono-code text-[var(--text-muted)] tabular-nums">
                                     {' '}· 累计 {formatDurationMs(totalMs)}
                                   </span>
                                 )}
@@ -2005,7 +2044,7 @@ export const AIDrawer: React.FC = () => {
                             )}
                           </div>
                           <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-[var(--text-muted)]">
-                            <span>{isExpanded ? '收起' : `明细 (${displayEvents.length})`}</span>
+                            <span>{isExpanded ? '收起' : `管线 (${displayEvents.length})`}</span>
                             {isExpanded ? (
                               <ChevronDown className="h-3 w-3" />
                             ) : (
@@ -2015,38 +2054,61 @@ export const AIDrawer: React.FC = () => {
                         </button>
 
                         {isExpanded && (
-                          <div className="max-h-56 overflow-y-auto divide-y divide-[var(--border-subtle)]/60 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/40">
-                            {displayEvents.map((ev) => (
-                              <div key={ev.id} className="flex flex-col gap-0.5 px-2.5 py-1.5">
-                                <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="max-h-60 overflow-y-auto border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/55 px-3 py-2.5">
+                            <div className="relative pl-4 space-y-2.5">
+                              {/* Vertical neural pipeline spine */}
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute left-[4px] top-1.5 bottom-1.5 w-px"
+                                style={{
+                                  background:
+                                    'linear-gradient(180deg, var(--success) 0%, var(--accent) 65%, var(--border-subtle) 100%)',
+                                }}
+                              />
+                              {displayEvents.map((ev) => (
+                                <div key={ev.id} className="relative flex flex-col gap-0.5">
                                   <span
-                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    className={`absolute -left-[15px] top-[5px] h-2 w-2 rounded-full border border-[var(--bg-panel)] ${
                                       ev.phase === 'running'
-                                        ? 'bg-[var(--accent)] animate-pulse'
+                                        ? 'devdock-heartbeat bg-[var(--accent)]'
                                         : ev.phase === 'error'
                                           ? 'bg-[var(--danger)]'
                                           : 'bg-[var(--success)]'
                                     }`}
+                                    style={
+                                      ev.phase === 'running'
+                                        ? { boxShadow: '0 0 8px var(--accent-glow)' }
+                                        : ev.phase === 'done'
+                                          ? { boxShadow: '0 0 6px rgba(45,212,156,0.55)' }
+                                          : undefined
+                                    }
                                   />
-                                  <span
-                                    className="truncate font-mono-code text-[11px] text-[var(--text-primary)]"
-                                    title={ev.label}
-                                  >
-                                    {ev.label}
-                                  </span>
-                                </div>
-                                {ev.summary && (
-                                  <div
-                                    className={`pl-3 text-[11px] truncate ${
-                                      ev.phase === 'error' ? 'text-[var(--danger)]' : 'text-[var(--text-muted)]'
-                                    }`}
-                                    title={ev.summary}
-                                  >
-                                    {ev.summary}
+                                  <div className="flex items-center justify-between gap-2 min-w-0">
+                                    <span
+                                      className="truncate font-mono-code text-[11px] text-[var(--text-primary)]"
+                                      title={ev.label}
+                                    >
+                                      {ev.label}
+                                    </span>
+                                    {typeof ev.duration_ms === 'number' && ev.duration_ms >= 0 && (
+                                      <span className="shrink-0 rounded bg-[var(--bg-panel)] px-1.5 py-px font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                                        {formatDurationMs(ev.duration_ms)}
+                                      </span>
+                                    )}
                                   </div>
-                                )}
-                              </div>
-                            ))}
+                                  {ev.summary && (
+                                    <div
+                                      className={`text-[11px] truncate ${
+                                        ev.phase === 'error' ? 'text-[var(--danger)]' : 'text-[var(--text-muted)]'
+                                      }`}
+                                      title={ev.summary}
+                                    >
+                                      {ev.summary}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
                       </div>

@@ -38,6 +38,7 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
     toggleSidebar,
     setCommandPaletteOpen,
     aiDrawerOpen,
+    aiStreaming,
     toggleAIDrawer,
   } = useWorkspaceStore();
 
@@ -103,32 +104,53 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
     postWindowAction('toggleMaximize');
   };
 
-  const horizonColor = isProd
-    ? 'var(--danger)'
-    : isStaging
-      ? 'var(--warning)'
-      : activeEnv?.color || 'var(--success)';
+  const isProdWritable = Boolean(isProd && activeEnv && !activeEnv.read_only_default);
+  const horizonGradient = isProdWritable
+    ? 'linear-gradient(90deg, #ef4444 0%, #f59e0b 50%, #ef4444 100%)'
+    : isProd
+      ? 'linear-gradient(90deg, #f43f5e 0%, var(--accent) 55%, #2dd49c 100%)'
+      : isStaging
+        ? 'linear-gradient(90deg, #f59e0b 0%, var(--accent) 100%)'
+        : `linear-gradient(90deg, ${activeEnv?.color || '#2dd49c'} 0%, var(--accent) 60%, ${activeEnv?.color || '#2dd49c'} 100%)`;
+
+  const ambientWashGradient = isProdWritable
+    ? 'radial-gradient(ellipse 72% 100% at 28% 0%, rgba(239, 68, 68, 0.85), transparent 72%)'
+    : isProd
+      ? 'radial-gradient(ellipse 68% 100% at 26% 0%, rgba(56, 189, 248, 0.65), transparent 72%)'
+      : isStaging
+        ? 'radial-gradient(ellipse 68% 100% at 26% 0%, rgba(245, 158, 11, 0.6), transparent 72%)'
+        : 'radial-gradient(ellipse 68% 100% at 26% 0%, rgba(45, 212, 156, 0.55), transparent 72%)';
 
   return (
-    <div className="shrink-0 select-none">
-      {/* Signature Move: crisp 2px environment safety horizon line */}
+    <div className="relative shrink-0 select-none">
+      {/* Signature Move: luminous 2px environment safety horizon line */}
       <div
-        className="h-[2px] w-full transition-colors duration-200"
+        className="h-[2px] w-full transition-all duration-300"
         style={{
-          backgroundColor: horizonColor,
-          opacity: isProd ? 1 : isStaging ? 0.85 : 0.55,
+          background: horizonGradient,
+          opacity: isProd ? 1 : isStaging ? 0.9 : 0.72,
         }}
       />
 
       <header
         onMouseDown={handleHeaderMouseDown}
         onDoubleClick={handleHeaderDoubleClick}
-        className={`relative flex h-11 items-center justify-between gap-3 border-b border-[var(--chrome-border)] bg-[var(--chrome-bg)] text-[var(--chrome-text)] ${
+        className={`relative flex h-11 items-center justify-between gap-3 overflow-hidden border-b border-[var(--chrome-border)] bg-[var(--chrome-bg)] text-[var(--chrome-text)] ${
           isMacNative ? 'macos-titlebar-inset pr-3' : 'px-3'
         }`}
       >
+        {/* Whisper-soft optical downward ambient glow tied to environment safety */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-11 transition-all duration-300"
+          style={{
+            background: ambientWashGradient,
+            opacity: 'calc(var(--fx-wash-opacity, 0.2) * var(--fx-mult, 1))',
+          }}
+        />
+
         {/* Left: Sidebar toggle, Brand, Custom Environment Switcher & Read-Only Guard */}
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="relative z-10 flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={toggleSidebar}
@@ -140,7 +162,13 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
           </button>
 
           <div className="flex items-center gap-2 pr-0.5 shrink-0">
-            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[var(--accent)] text-white shadow-sm">
+            <div
+              className="flex h-6 w-6 items-center justify-center rounded-lg text-white"
+              style={{
+                background: 'linear-gradient(135deg, var(--accent) 0%, #2563eb 100%)',
+                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), 0 2px 10px var(--accent-glow)',
+              }}
+            >
               <Layers className="h-3.5 w-3.5" strokeWidth={2.1} />
             </div>
             <span className="text-[13px] font-bold tracking-[-0.025em] text-[var(--chrome-text)]">
@@ -158,13 +186,13 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
               aria-expanded={envMenuOpen}
               aria-label="切换工作环境"
               onClick={() => setEnvMenuOpen((v) => !v)}
-              className="flex h-7 items-center gap-2 rounded-lg border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] px-2.5 text-xs font-medium text-[var(--chrome-text)] hover:bg-[var(--chrome-hover)] transition-colors cursor-pointer"
+              className="flex h-7 items-center gap-2 rounded-lg border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] px-2.5 text-xs font-medium text-[var(--chrome-text)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:bg-[var(--chrome-hover)] transition-colors cursor-pointer"
             >
               <span
-                className="h-2 w-2 rounded-full shrink-0"
+                className="devdock-heartbeat h-2 w-2 rounded-full shrink-0"
                 style={{
                   backgroundColor: activeEnv?.color || 'var(--chrome-text-muted)',
-                  boxShadow: `0 0 0 2.5px ${activeEnv?.color ? `${activeEnv.color}38` : 'rgba(148,163,184,0.25)'}`,
+                  boxShadow: `0 0 8px ${activeEnv?.color ? `${activeEnv.color}aa` : 'rgba(148,163,184,0.4)'}`,
                 }}
               />
               <span className="max-w-[140px] truncate">{activeEnv?.name || '选择环境'}</span>
@@ -282,31 +310,44 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          className="hidden md:flex h-7 w-72 lg:w-96 items-center justify-between rounded-lg border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] px-2.5 text-xs text-[var(--chrome-text-muted)] hover:bg-[var(--chrome-hover)] hover:text-[var(--chrome-text)] transition-colors cursor-pointer"
+          className="relative z-10 hidden md:flex h-7 w-72 lg:w-96 items-center justify-between rounded-lg border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] px-2.5 text-xs text-[var(--chrome-text-muted)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:border-[var(--accent)]/45 hover:bg-[var(--chrome-hover)] hover:text-[var(--chrome-text)] transition-all cursor-pointer"
         >
           <span className="flex items-center gap-2 truncate">
-            <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]/80" strokeWidth={1.8} />
             <span className="truncate">搜索连接、工具或切换环境</span>
           </span>
-          <kbd className="rounded border border-[var(--chrome-pill-border)] bg-black/20 px-1.5 py-px font-mono-code text-[11px] text-[var(--chrome-text-muted)]">
+          <kbd className="rounded border border-[var(--chrome-pill-border)] bg-black/25 px-1.5 py-px font-mono-code text-[11px] text-[var(--chrome-text-muted)]">
             {formatShortcut('K')}
           </kbd>
         </button>
 
         {/* Right: AI Assistant drawer toggle */}
-        <div className="flex items-center justify-end shrink-0">
+        <div className="relative z-10 flex items-center justify-end shrink-0">
           <button
             type="button"
             onClick={toggleAIDrawer}
             title={`打开/收起本机 CLI AI 助手 (${formatShortcut('J')})`}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+            className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all cursor-pointer ${
+              aiStreaming ? 'devdock-ai-streaming' : ''
+            } ${
               aiDrawerOpen
-                ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-xs'
-                : 'border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] text-[var(--chrome-text)] hover:bg-[var(--chrome-hover)]'
+                ? 'border-[var(--accent)]/70 bg-[var(--accent-soft)] text-[var(--chrome-text)] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                : 'border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] text-[var(--chrome-text)] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] hover:border-[var(--accent)]/45 hover:bg-[var(--chrome-hover)]'
             }`}
           >
-            <Sparkles className={`h-3.5 w-3.5 ${aiDrawerOpen ? 'text-white' : 'text-sky-400'}`} strokeWidth={1.8} />
-            <span>AI 助手</span>
+            <Sparkles
+              className={`h-3.5 w-3.5 ${
+                aiDrawerOpen || aiStreaming ? 'text-[var(--accent)]' : 'text-sky-400'
+              }`}
+              strokeWidth={1.85}
+            />
+            <span>{aiStreaming ? 'AI 推理中' : 'AI 助手'}</span>
+            {aiStreaming && (
+              <span
+                className="devdock-heartbeat h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                style={{ boxShadow: '0 0 8px var(--accent-glow)' }}
+              />
+            )}
           </button>
         </div>
       </header>

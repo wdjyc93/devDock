@@ -88,6 +88,31 @@ function getDevDockXTermTheme(theme: 'dark' | 'light', preset?: string) {
       selectionBackground: 'rgba(37, 99, 235, 0.22)',
     };
   }
+  if (preset === 'telemetry') {
+    return {
+      background: '#0e1524',
+      foreground: '#e6eefb',
+      cursor: '#38bdf8',
+      cursorAccent: '#070b14',
+      selectionBackground: 'rgba(56, 189, 248, 0.28)',
+      black: '#141e33',
+      red: '#fb7185',
+      green: '#34d399',
+      yellow: '#fbbf24',
+      blue: '#60a5fa',
+      magenta: '#c084fc',
+      cyan: '#38bdf8',
+      white: '#dce7f7',
+      brightBlack: '#526785',
+      brightRed: '#fda4af',
+      brightGreen: '#6ee7b7',
+      brightYellow: '#fde68a',
+      brightBlue: '#93c5fd',
+      brightMagenta: '#d8b4fe',
+      brightCyan: '#7dd3fc',
+      brightWhite: '#f8fafc',
+    };
+  }
   if (preset === 'graphite') {
     return {
       background: '#2f343c',

@@ -2015,7 +2015,15 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
           </div>
 
           {/* Response Pane */}
-          <div className="flex flex-1 min-h-0 flex-col bg-[var(--bg-canvas)]">
+          <div className="relative flex flex-1 min-h-0 flex-col bg-[var(--bg-canvas)]">
+            {sending && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px] overflow-hidden"
+              >
+                <div className="devdock-laser-beam" />
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]/70 px-3 py-1.5 shrink-0">
               <div className="flex items-center gap-2">
                 {(

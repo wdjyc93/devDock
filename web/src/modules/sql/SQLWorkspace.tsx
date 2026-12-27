@@ -3084,18 +3084,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         ref={resultTableRef}
         className={`${
           processedRows.length === 0 ? 'w-full' : 'w-auto'
-        } border-collapse text-left font-mono-code text-xs`}
+        } border-separate border-spacing-0 text-left font-mono-code text-xs`}
       >
         <thead className="sticky top-0 z-10 bg-[var(--bg-sidebar)]">
-          <tr
-            className={`text-[var(--text-muted)] ${
-              hasAnyColComment
-                ? 'border-b border-[var(--border-subtle)]'
-                : 'border-b border-[var(--border-strong)]'
-            }`}
-          >
+          <tr className="text-[var(--text-muted)]">
             <th
-              rowSpan={hasAnyColComment ? 2 : 1}
               title="点击复制全部字段名（逗号分隔）"
               onClick={() =>
                 resultTableActionsRef.current.copyText(
@@ -3103,9 +3096,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                   `已复制全部字段名 (${execResult.columns.length}列)`
                 )
               }
-              className={`w-11 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2 py-1.5 text-center align-middle font-normal cursor-pointer hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] select-none ${
-                hasAnyColComment ? 'border-b border-[var(--border-strong)]' : ''
-              }`}
+              className="sticky top-0 z-10 w-11 border-r border-b border-r-[var(--border-subtle)] border-b-[var(--border-strong)] bg-[var(--bg-sidebar)] px-2 py-1.5 text-center align-middle font-normal cursor-pointer hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] select-none"
             >
               #
             </th>
@@ -3128,44 +3119,56 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                       : `点击字段名复制 · 点击空白处按 ${col} 排序 · 拖拽右边缘调整列宽`
                   }
                   onClick={() => resultTableActionsRef.current.toggleColumnSort(col)}
-                  className="group relative border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2.5 py-1 text-left align-middle font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer hover:bg-[var(--bg-hover)] select-none"
+                  className="sticky top-0 z-10 h-px group border-r border-b border-r-[var(--border-subtle)] border-b-[var(--border-strong)] bg-[var(--bg-sidebar)] p-0 text-left align-top font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer select-none"
                 >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="inline-flex items-center gap-1 min-w-0">
-                      {colMeta?.primary_key && (
-                        <span title="主键列" className="inline-flex shrink-0">
-                          <KeyRound className="h-3 w-3 text-[var(--warning)]" />
+                  <div className="flex h-full flex-col">
+                    <div className="px-2.5 py-1 transition-colors group-hover:bg-[var(--bg-hover)]">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="inline-flex items-center gap-1 min-w-0">
+                          {colMeta?.primary_key && (
+                            <span title="主键列" className="inline-flex shrink-0">
+                              <KeyRound className="h-3 w-3 text-[var(--warning)]" />
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            title={`点击复制字段名：${col}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              resultTableActionsRef.current.copyText(col, `已复制字段名：${col}`);
+                            }}
+                            className="truncate font-semibold leading-tight text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                          >
+                            {col}
+                          </button>
                         </span>
+                        {sortDir === 'asc' ? (
+                          <ArrowUp className="h-3 w-3 text-[var(--accent)] shrink-0" />
+                        ) : sortDir === 'desc' ? (
+                          <ArrowDown className="h-3 w-3 text-[var(--accent)] shrink-0" />
+                        ) : (
+                          <ArrowUpDown className="h-2.5 w-2.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-60 shrink-0" />
+                        )}
+                      </div>
+                      {colTypeLabel && (
+                        <div
+                          className={`mt-0.5 truncate font-mono-code text-[10.5px] font-normal leading-tight ${getSQLTypeTextClass(
+                            colTypeLabel
+                          )}`}
+                        >
+                          {colTypeLabel}
+                        </div>
                       )}
-                      <button
-                        type="button"
-                        title={`点击复制字段名：${col}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          resultTableActionsRef.current.copyText(col, `已复制字段名：${col}`);
-                        }}
-                        className="truncate font-semibold leading-tight text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                    </div>
+                    {hasAnyColComment && (
+                      <div
+                        title={colComment || undefined}
+                        className="mt-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-0.5 font-sans text-[11px] font-normal leading-snug text-[var(--text-muted)] transition-colors group-hover:bg-[var(--bg-hover)]/60"
                       >
-                        {col}
-                      </button>
-                    </span>
-                    {sortDir === 'asc' ? (
-                      <ArrowUp className="h-3 w-3 text-[var(--accent)] shrink-0" />
-                    ) : sortDir === 'desc' ? (
-                      <ArrowDown className="h-3 w-3 text-[var(--accent)] shrink-0" />
-                    ) : (
-                      <ArrowUpDown className="h-2.5 w-2.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-60 shrink-0" />
+                        <div className="truncate">{colComment || '\u00A0'}</div>
+                      </div>
                     )}
                   </div>
-                  {colTypeLabel && (
-                    <div
-                      className={`mt-0.5 truncate font-mono-code text-[10.5px] font-normal leading-none ${getSQLTypeTextClass(
-                        colTypeLabel
-                      )}`}
-                    >
-                      {colTypeLabel}
-                    </div>
-                  )}
                   <div
                     role="separator"
                     aria-orientation="vertical"
@@ -3183,47 +3186,13 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               );
             })}
           </tr>
-          {hasAnyColComment && (
-            <tr className="border-b border-[var(--border-strong)] bg-[var(--bg-canvas)]">
-              {execResult.columns.map((col, idx) => {
-                const colMeta = resultColumnMetas[idx];
-                const colComment = colMeta?.comment?.trim() || '';
-                return (
-                  <th
-                    key={`c-${col}-${idx}`}
-                    style={getColWidthStyle(col, idx)}
-                    title={colComment || undefined}
-                    onClick={() => resultTableActionsRef.current.toggleColumnSort(col)}
-                    className="relative border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-left font-sans text-[11px] font-normal leading-snug text-[var(--text-muted)] cursor-pointer hover:bg-[var(--bg-hover)]/60 select-none"
-                  >
-                    <div className="truncate">
-                      {colComment || '\u00A0'}
-                    </div>
-                    <div
-                      role="separator"
-                      aria-orientation="vertical"
-                      title="左右拖拽调整列宽（双击自适应内容宽度）"
-                      onClick={(e) => e.stopPropagation()}
-                      onPointerDown={(e) =>
-                        resultTableActionsRef.current.startResultColResize(col, idx, e)
-                      }
-                      onDoubleClick={(e) =>
-                        resultTableActionsRef.current.autoFitResultColWidth(col, idx, e)
-                      }
-                      className="absolute top-0 right-0 bottom-0 z-20 w-1.5 cursor-col-resize touch-none transition-colors hover:bg-[var(--accent)]/60 data-[resizing=1]:bg-[var(--accent)]"
-                    />
-                  </th>
-                );
-              })}
-            </tr>
-          )}
         </thead>
         <tbody>
           {processedRows.length === 0 ? (
-            <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]/50">
+            <tr className="bg-[var(--bg-panel)]/50">
               <td
                 colSpan={execResult.columns.length + 1}
-                className="py-8 text-center font-sans text-xs text-[var(--text-muted)]"
+                className="border-b border-[var(--border-subtle)] py-8 text-center font-sans text-xs text-[var(--text-muted)]"
               >
                 {resultFilter.trim()
                   ? '当前筛选条件下没有匹配的结果行'
@@ -3235,20 +3204,19 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               const isRowSelected =
                 selectedRowsSet.has(originalIdx) || selectedCell?.rowIdx === originalIdx;
               const isLastRow = displayIdx === processedRows.length - 1;
+              const rowBottomBorder = isLastRow
+                ? 'border-b border-b-[var(--border-strong)]'
+                : 'border-b border-b-[var(--border-subtle)]';
               return (
                 <tr
                   key={originalIdx}
-                  className={`${
-                    isLastRow
-                      ? 'border-b border-[var(--border-strong)]'
-                      : 'border-b border-[var(--border-subtle)]'
-                  } ${
+                  className={
                     isRowSelected
                       ? 'bg-[var(--accent)]/22 hover:bg-[var(--accent)]/26'
                       : displayIdx % 2 === 1
                         ? 'bg-[var(--bg-hover)]/45 hover:bg-[var(--bg-hover)]/80'
                         : 'bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)]/80'
-                  }`}
+                  }
                 >
                   <td
                     title={`单击选中 · ${IS_MAC ? '⌘' : 'Ctrl'}+点击多选 · Shift+点击连选 · 右击复制 SQL`}
@@ -3262,7 +3230,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                         e
                       )
                     }
-                    className={`border-r border-[var(--border-subtle)] px-2 py-1.5 text-center text-[11px] tabular-nums cursor-pointer select-none ${
+                    className={`border-r border-r-[var(--border-subtle)] ${rowBottomBorder} px-2 py-1.5 text-center text-[11px] tabular-nums cursor-pointer select-none ${
                       isRowSelected
                         ? 'bg-[var(--accent)]/30 font-semibold text-[var(--accent)]'
                         : 'bg-[var(--bg-sidebar)]/55 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]'
@@ -3304,7 +3272,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                             `已复制单元格值：${preview}`
                           );
                         }}
-                        className={`truncate border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-left cursor-pointer tabular-nums select-none ${
+                        className={`truncate border-r border-r-[var(--border-subtle)] ${rowBottomBorder} px-2.5 py-1.5 text-left cursor-pointer tabular-nums select-none ${
                           isNull
                             ? isSel
                               ? 'italic bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
@@ -4451,12 +4419,20 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               handleResizeStart(e);
             }}
             onDoubleClick={handleResetEditorHeight}
-            className={`group relative flex h-1.5 shrink-0 cursor-row-resize touch-none items-center justify-center border-t border-[var(--border-subtle)] transition-colors ${
+            className={`group relative flex h-1.5 shrink-0 cursor-row-resize touch-none items-center justify-center overflow-hidden border-t border-[var(--border-subtle)] transition-colors ${
               resizingEditor
                 ? 'bg-[var(--accent)]/20'
                 : 'bg-[var(--bg-canvas)] hover:bg-[var(--accent)]/12'
             }`}
           >
+            {showRunningSpinner && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-[2px] overflow-hidden"
+              >
+                <div className="devdock-laser-beam" />
+              </div>
+            )}
             <span
               className={`h-0.5 w-10 rounded-full transition-colors ${
                 resizingEditor

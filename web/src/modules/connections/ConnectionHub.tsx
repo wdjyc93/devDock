@@ -34,38 +34,45 @@ type TypeFilterKey = 'all' | 'sql' | 'redis' | 'es' | 'mq' | 'ssh';
 interface ConnectionTypeVisual {
   defaultPort: number;
   iconClass: string;
+  spotlightVar: string;
   Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }
 
 const CONNECTION_TYPE_VISUAL: Record<ConnectionType, ConnectionTypeVisual> = {
   mysql: {
     defaultPort: 3306,
-    iconClass: 'bg-[var(--ds-mysql-soft)] text-[var(--ds-mysql)]',
+    iconClass: 'bg-[var(--ds-mysql-soft)] text-[var(--ds-mysql)] border border-[var(--ds-mysql)]/25',
+    spotlightVar: 'var(--ds-mysql-soft)',
     Icon: Database,
   },
   redis: {
     defaultPort: 6379,
-    iconClass: 'bg-[var(--ds-redis-soft)] text-[var(--ds-redis)]',
+    iconClass: 'bg-[var(--ds-redis-soft)] text-[var(--ds-redis)] border border-[var(--ds-redis)]/25',
+    spotlightVar: 'var(--ds-redis-soft)',
     Icon: Zap,
   },
   es: {
     defaultPort: 9200,
-    iconClass: 'bg-[var(--ds-es-soft)] text-[var(--ds-es)]',
+    iconClass: 'bg-[var(--ds-es-soft)] text-[var(--ds-es)] border border-[var(--ds-es)]/25',
+    spotlightVar: 'var(--ds-es-soft)',
     Icon: SearchCode,
   },
   kafka: {
     defaultPort: 9092,
-    iconClass: 'bg-[var(--ds-kafka-soft)] text-[var(--ds-kafka)]',
+    iconClass: 'bg-[var(--ds-kafka-soft)] text-[var(--ds-kafka)] border border-[var(--ds-kafka)]/25',
+    spotlightVar: 'var(--ds-kafka-soft)',
     Icon: MessageSquare,
   },
   rabbitmq: {
     defaultPort: 5672,
-    iconClass: 'bg-[var(--ds-rabbitmq-soft)] text-[var(--ds-rabbitmq)]',
+    iconClass: 'bg-[var(--ds-rabbitmq-soft)] text-[var(--ds-rabbitmq)] border border-[var(--ds-rabbitmq)]/25',
+    spotlightVar: 'var(--ds-rabbitmq-soft)',
     Icon: Inbox,
   },
   ssh: {
     defaultPort: 22,
-    iconClass: 'bg-[var(--ds-ssh-soft)] text-[var(--ds-ssh)]',
+    iconClass: 'bg-[var(--ds-ssh-soft)] text-[var(--ds-ssh)] border border-[var(--ds-ssh)]/25',
+    spotlightVar: 'var(--ds-ssh-soft)',
     Icon: Terminal,
   },
 };
@@ -158,7 +165,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
   const [testingId, setTestingId] = useState<string | null>(null);
   const [refreshingJmsId, setRefreshingJmsId] = useState<string | null>(null);
   const [testBadges, setTestBadges] = useState<
-    Record<string, { ok: boolean; label: string; shortLabel: string }>
+    Record<string, { ok: boolean; latencyMs?: number; label: string; shortLabel: string }>
   >({});
   const [ctxMenu, setCtxMenu] = useState<{ conn: Connection; x: number; y: number } | null>(null);
   const [jmsModalOpen, setJmsModalOpen] = useState(false);
@@ -324,6 +331,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
           ...prev,
           [c.id]: {
             ok: true,
+            latencyMs: res.latency_ms,
             label: `${res.latency_ms}ms · ${res.version || 'OK'}`,
             shortLabel: `${res.latency_ms} ms`,
           },
@@ -347,6 +355,13 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
     } finally {
       setTestingId(null);
     }
+  };
+
+  const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    el.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+    el.style.setProperty('--my', `${e.clientY - rect.top}px`);
   };
 
   const handleDelete = async (c: Connection) => {
@@ -406,21 +421,33 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
 
   const renderStatusPill = (
     c: Connection,
-    badge: { ok: boolean; label: string; shortLabel: string } | undefined,
+    badge: { ok: boolean; latencyMs?: number; label: string; shortLabel: string } | undefined,
     ttl: { label: string; tone: 'ok' | 'warn' | 'expired' } | null,
     tun: SSHTunnel | undefined
   ) => {
     if (badge) {
+      const isSlow = badge.ok && typeof badge.latencyMs === 'number' && badge.latencyMs >= 150;
       return (
         <span
           title={badge.label}
-          className={`inline-flex max-w-[148px] items-center truncate rounded-full px-2 py-0.5 font-mono-code text-[11px] font-medium tabular-nums ${
-            badge.ok
-              ? 'bg-[var(--success-soft)] text-[var(--success)]'
-              : 'bg-[var(--danger-soft)] text-[var(--danger)]'
+          className={`inline-flex max-w-[148px] items-center gap-1.5 truncate rounded-full px-2 py-0.5 font-mono-code text-[11px] font-medium tabular-nums ${
+            !badge.ok
+              ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+              : isSlow
+                ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                : 'bg-[var(--success-soft)] text-[var(--success)]'
           }`}
         >
-          {badge.shortLabel}
+          <span
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+              !badge.ok
+                ? 'bg-[var(--danger)]'
+                : isSlow
+                  ? 'bg-[var(--warning)]'
+                  : 'bg-[var(--success)]'
+            }`}
+          />
+          <span className="truncate">{badge.shortLabel}</span>
         </span>
       );
     }
@@ -502,8 +529,8 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
   };
 
   return (
-    <div className="flex h-full flex-col overflow-auto bg-[var(--bg-canvas)] px-6 py-5">
-      <div className="mx-auto w-full max-w-[1140px]">
+    <div className="devdock-canvas-tech flex h-full flex-col overflow-auto bg-[var(--bg-canvas)] px-6 py-5">
+      <div className="relative z-10 mx-auto w-full max-w-[1140px]">
         {/* Header bar */}
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1">
@@ -562,7 +589,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
             <button
               type="button"
               onClick={() => openNewConnectionModal(null)}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-white shadow-2xs hover:bg-[var(--accent-hover)] cursor-pointer transition-colors"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_14px_var(--accent-glow)] hover:bg-[var(--accent-hover)] cursor-pointer transition-all"
             >
               <Plus className="h-3.5 w-3.5" />
               新建连接
@@ -693,7 +720,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                   )
                 : null;
               const dotTone = getStatusDotTone(badge, ttl);
-              const { iconClass, Icon } = CONNECTION_TYPE_VISUAL[c.type];
+              const { iconClass, spotlightVar, Icon } = CONNECTION_TYPE_VISUAL[c.type];
               const endpoint = formatConnectionEndpoint(c);
               const note = getConnectionNote(c);
 
@@ -702,10 +729,12 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                   key={c.id}
                   onClick={() => handleOpen(c, false)}
                   onContextMenu={(e) => openContextMenu(e, c)}
+                  onPointerMove={handleCardPointerMove}
+                  style={{ '--spotlight-color': spotlightVar } as React.CSSProperties}
                   title={note ? `备注：${note}` : undefined}
-                  className="group relative flex min-h-[136px] flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-4 pt-3.5 pb-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-[var(--accent)]/55 hover:shadow-[0_6px_18px_rgba(15,23,42,0.06)] transition-all cursor-pointer"
+                  className="devdock-spotlight-card group relative flex min-h-[136px] flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)]/92 px-4 pt-3.5 pb-3 backdrop-blur-sm hover:border-[var(--accent)]/55 cursor-pointer"
                 >
-                  <div>
+                  <div className="relative z-10">
                     <div className="flex items-start justify-between gap-2.5">
                       <div className="flex min-w-0 flex-1 items-center gap-2.5">
                         <div
@@ -715,9 +744,9 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                           <span
                             className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg-panel)] ${
                               dotTone === 'ok'
-                                ? 'bg-emerald-500'
+                                ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]'
                                 : dotTone === 'warn'
-                                  ? 'bg-red-500'
+                                  ? 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.75)]'
                                   : 'bg-slate-300 dark:bg-slate-600'
                             }`}
                           />
@@ -796,7 +825,7 @@ export const ConnectionHub: React.FC<ConnectionHubProps> = ({
                     </div>
                   </div>
 
-                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)]/75 pt-2.5">
+                  <div className="relative z-10 mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)]/75 pt-2.5">
                     <div className="flex min-w-0 items-center">
                       {renderStatusPill(c, badge, ttl, tun)}
                     </div>

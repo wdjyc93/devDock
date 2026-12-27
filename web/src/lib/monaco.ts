@@ -16,15 +16,82 @@ export { getDevDockMonacoTheme, syncDevDockMonacoTheme, type DevDockThemePreset 
   },
 };
 
+const DARK_SYNTAX_RULES: monaco.editor.ITokenThemeRule[] = [
+  { token: 'comment', foreground: '5e728f', fontStyle: 'italic' },
+  { token: 'keyword', foreground: '7aa2f7', fontStyle: 'bold' },
+  { token: 'keyword.sql', foreground: '7aa2f7', fontStyle: 'bold' },
+  { token: 'operator', foreground: '7dcfff' },
+  { token: 'operator.sql', foreground: '7dcfff' },
+  { token: 'predefined', foreground: '38bdf8' },
+  { token: 'predefined.sql', foreground: '38bdf8' },
+  { token: 'string', foreground: '7ee787' },
+  { token: 'string.sql', foreground: '7ee787' },
+  { token: 'string.key.json', foreground: '7dcfff' },
+  { token: 'string.value.json', foreground: '9ece6a' },
+  { token: 'number', foreground: 'f5b461' },
+  { token: 'number.json', foreground: 'f5b461' },
+  { token: 'type', foreground: 'bb9af7' },
+  { token: 'identifier', foreground: 'd5e1f5' },
+  { token: 'delimiter', foreground: '8ba0be' },
+];
+
+const LIGHT_SYNTAX_RULES: monaco.editor.ITokenThemeRule[] = [
+  { token: 'comment', foreground: '7c8aa0', fontStyle: 'italic' },
+  { token: 'keyword', foreground: '1d4ed8', fontStyle: 'bold' },
+  { token: 'keyword.sql', foreground: '1d4ed8', fontStyle: 'bold' },
+  { token: 'operator', foreground: '0369a1' },
+  { token: 'predefined', foreground: '0284c7' },
+  { token: 'string', foreground: '0f766e' },
+  { token: 'string.key.json', foreground: '1d4ed8' },
+  { token: 'string.value.json', foreground: '0f766e' },
+  { token: 'number', foreground: 'b45309' },
+  { token: 'type', foreground: '6d28d9' },
+  { token: 'identifier', foreground: '1e293b' },
+];
+
+monaco.editor.defineTheme('devdock-telemetry', {
+  base: 'vs-dark',
+  inherit: true,
+  rules: DARK_SYNTAX_RULES,
+  colors: {
+    'editor.background': '#101726',
+    'editorGutter.background': '#101726',
+    'editor.foreground': '#e6eefb',
+    'editor.lineHighlightBackground': '#18243b99',
+    'editor.lineHighlightBorder': '#38bdf818',
+    'editor.selectionBackground': '#38bdf833',
+    'editor.inactiveSelectionBackground': '#38bdf81f',
+    'editorCursor.foreground': '#38bdf8',
+    'editorLineNumber.foreground': '#4f6482',
+    'editorLineNumber.activeForeground': '#9cc2f5',
+    'editorBracketMatch.background': '#38bdf822',
+    'editorBracketMatch.border': '#38bdf866',
+    'scrollbarSlider.background': '#8fb6eb26',
+    'scrollbarSlider.hoverBackground': '#8fb6eb40',
+    'scrollbarSlider.activeBackground': '#38bdf899',
+    'editorWidget.background': '#131d31',
+    'editorWidget.border': '#8fb6eb30',
+    'menu.background': '#131d31',
+    'menu.foreground': '#eef4fc',
+    'menu.border': '#8fb6eb30',
+    'menu.selectionBackground': '#1e2e4d',
+    'menu.selectionForeground': '#ffffff',
+    'menu.separatorBackground': '#8fb6eb1c',
+    'widget.shadow': '#02061288',
+  },
+});
+
 monaco.editor.defineTheme('devdock-obsidian', {
   base: 'vs-dark',
   inherit: true,
-  rules: [],
+  rules: DARK_SYNTAX_RULES,
   colors: {
     'editor.background': '#191e27',
     'editorGutter.background': '#191e27',
     'editor.lineHighlightBackground': '#212733aa',
     'editor.lineHighlightBorder': '#00000000',
+    'editor.selectionBackground': '#4c8dff33',
+    'editorCursor.foreground': '#6aa0ff',
     'scrollbarSlider.background': '#ffffff24',
     'scrollbarSlider.hoverBackground': '#ffffff38',
     'scrollbarSlider.activeBackground': '#8490a3',
@@ -43,7 +110,7 @@ monaco.editor.defineTheme('devdock-obsidian', {
 monaco.editor.defineTheme('devdock-daylight', {
   base: 'vs',
   inherit: true,
-  rules: [],
+  rules: LIGHT_SYNTAX_RULES,
   colors: {
     'editor.background': '#ffffff',
     'editorGutter.background': '#ffffff',
@@ -67,7 +134,7 @@ monaco.editor.defineTheme('devdock-daylight', {
 monaco.editor.defineTheme('devdock-graphite', {
   base: 'vs-dark',
   inherit: true,
-  rules: [],
+  rules: DARK_SYNTAX_RULES,
   colors: {
     'editor.background': '#2f343c',
     'editorGutter.background': '#2f343c',
@@ -91,12 +158,13 @@ monaco.editor.defineTheme('devdock-graphite', {
 monaco.editor.defineTheme('devdock-aurora', {
   base: 'vs-dark',
   inherit: true,
-  rules: [],
+  rules: DARK_SYNTAX_RULES,
   colors: {
     'editor.background': '#142035',
     'editorGutter.background': '#142035',
     'editor.lineHighlightBackground': '#1b2a44aa',
     'editor.lineHighlightBorder': '#00000000',
+    'editorCursor.foreground': '#38bdf8',
     'scrollbarSlider.background': '#94b8eb2b',
     'scrollbarSlider.hoverBackground': '#94b8eb44',
     'scrollbarSlider.activeBackground': '#768ead',
@@ -218,17 +286,23 @@ monaco.editor.onDidCreateEditor((editor) => {
   }
 });
 
-/** Shared clean Monaco options removing the right-edge overview ruler gutter and border. */
+/** Shared clean Monaco options tuned for silky 60/120fps scrolling and zero visual clutter. */
 export const DEVDOCK_MONACO_BASE_OPTIONS: monaco.editor.IStandaloneEditorConstructionOptions = {
   contextmenu: false,
   minimap: { enabled: false },
   overviewRulerLanes: 0,
   overviewRulerBorder: false,
   hideCursorInOverviewRuler: true,
+  smoothScrolling: true,
+  cursorSmoothCaretAnimation: 'on',
+  scrollPredominantAxis: true,
+  fastScrollSensitivity: 5,
+  renderLineHighlight: 'line',
   scrollbar: {
     verticalScrollbarSize: 8,
     horizontalScrollbarSize: 8,
     useShadows: false,
+    alwaysConsumeMouseWheel: false,
   },
   scrollBeyondLastLine: false,
   stickyScroll: {

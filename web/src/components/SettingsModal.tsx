@@ -34,6 +34,7 @@ import {
   type AccentPresetId,
   type ConfigurableNavItemId,
   type ThemePresetId,
+  type VisualFxLevel,
 } from '@/stores/workspace';
 
 interface SettingsModalProps {
@@ -182,10 +183,22 @@ const THEME_PRESETS: Array<{
   id: ThemePresetId;
   name: string;
   desc: string;
+  badge?: string;
   canvas: string;
   panel: string;
   border: string;
+  accent?: string;
 }> = [
+  {
+    id: 'telemetry',
+    name: '深空遥测',
+    desc: '液态玻璃 × 精密指挥舱',
+    badge: '默认',
+    canvas: '#060a12',
+    panel: '#101726',
+    border: '#243a5e',
+    accent: '#38bdf8',
+  },
   {
     id: 'obsidian',
     name: '曜石暗夜',
@@ -203,20 +216,20 @@ const THEME_PRESETS: Array<{
     border: '#434a57',
   },
   {
-    id: 'daylight',
-    name: '云白极简',
-    desc: '通透清晰日间模式',
-    canvas: '#e6eaf1',
-    panel: '#ffffff',
-    border: '#cfd6e2',
-  },
-  {
     id: 'aurora',
     name: '极光深海',
     desc: '深邃蓝调工作台',
     canvas: '#080d16',
     panel: '#142035',
     border: '#263a5a',
+  },
+  {
+    id: 'daylight',
+    name: '云白极简',
+    desc: '通透清晰日间模式',
+    canvas: '#e6eaf1',
+    panel: '#ffffff',
+    border: '#cfd6e2',
   },
 ];
 
@@ -225,10 +238,21 @@ const ACCENT_PRESETS: Array<{
   label: string;
   swatch: string;
 }> = [
+  { id: 'cyan', label: '星际冰青', swatch: '#38bdf8' },
   { id: 'blue', label: '经典钴蓝', swatch: '#3b82f6' },
   { id: 'emerald', label: '极客翡翠', swatch: '#10b981' },
   { id: 'violet', label: '暮光极紫', swatch: '#8b5cf6' },
   { id: 'amber', label: '琥珀暖橙', swatch: '#f59e0b' },
+];
+
+const VISUAL_FX_OPTIONS: Array<{
+  id: VisualFxLevel;
+  label: string;
+  desc: string;
+}> = [
+  { id: 'refined', label: '克制精致', desc: '毛玻璃 + 柔和光晕与探照灯（默认护眼）' },
+  { id: 'vivid', label: '炫酷拉满', desc: '强化光学探照边框、点阵肌理与光晕' },
+  { id: 'minimal', label: '极简省电', desc: '关闭模糊与微动效，适配低配与远程桌面' },
 ];
 
 const NAV_MENU_OPTIONS: Array<{
@@ -506,7 +530,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
     { id: 'appearance', label: '外观与字体', icon: Palette },
     { id: 'navigation', label: '导航菜单', icon: PanelLeft },
     { id: 'sql', label: 'SQL 编辑器', icon: Code2 },
-    { id: 'ai', label: 'AI 助手 (CLI)', icon: Sparkles },
+    { id: 'ai', label: 'AI 助手', icon: Sparkles },
     { id: 'storage', label: '存储与缓存', icon: HardDrive },
     { id: 'about', label: '关于与更新', icon: Info },
   ];
@@ -531,8 +555,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="devdock-glass devdock-pop flex h-[540px] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[3px] p-4">
+      <div className="devdock-glass devdock-pop flex h-[610px] max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3 shrink-0">
           <h2 className="text-sm font-semibold text-[var(--text-primary)]">偏好设置</h2>
@@ -583,31 +607,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                   <div className="grid grid-cols-2 gap-2.5">
                     {THEME_PRESETS.map((tp) => {
                       const active = settings.themePreset === tp.id;
+                      const isFeatured = tp.id === 'telemetry';
                       return (
                         <button
                           key={tp.id}
                           type="button"
                           onClick={() => updateSettings({ themePreset: tp.id })}
                           className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-all cursor-pointer ${
+                            isFeatured ? 'col-span-2' : ''
+                          } ${
                             active
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] shadow-[inset_0_1px_0_var(--specular-edge)]'
                               : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
                           }`}
                         >
                           <div
-                            className="flex h-8 w-10 shrink-0 overflow-hidden rounded-md border"
+                            className={`relative flex shrink-0 overflow-hidden rounded-md border ${
+                              isFeatured ? 'h-9 w-14' : 'h-8 w-10'
+                            }`}
                             style={{ backgroundColor: tp.canvas, borderColor: tp.border }}
                           >
+                            {tp.accent && (
+                              <div
+                                className="absolute top-0 left-0 right-0 h-[2px]"
+                                style={{ backgroundColor: tp.accent }}
+                              />
+                            )}
                             <div className="w-3 h-full opacity-80" style={{ backgroundColor: tp.canvas }} />
                             <div className="flex-1 h-full" style={{ backgroundColor: tp.panel }} />
                           </div>
-                          <div className="min-w-0">
-                            <div
-                              className={`text-xs font-medium ${
-                                active ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'
-                              }`}
-                            >
-                              {tp.name}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`text-xs font-medium ${
+                                  active ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'
+                                }`}
+                              >
+                                {tp.name}
+                              </span>
+                              {tp.badge && (
+                                <span className="rounded bg-[var(--accent-soft)] px-1.5 py-px text-[10px] font-medium text-[var(--accent)]">
+                                  {tp.badge}
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-[var(--text-muted)] truncate">
                               {tp.desc}
@@ -619,10 +661,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ dataDir, version }
                   </div>
                 </div>
 
+                {/* Visual FX Intensity */}
+                <div>
+                  <div className="mb-1 text-xs font-medium text-[var(--text-primary)]">视觉特效档位</div>
+                  <div className="mb-2 text-[11px] text-[var(--text-muted)]">
+                    控制光学毛玻璃、悬停探照灯边框、环境顶光晕与执行光束的强度。
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {VISUAL_FX_OPTIONS.map((fx) => {
+                      const active = (settings.visualFx || 'refined') === fx.id;
+                      return (
+                        <button
+                          key={fx.id}
+                          type="button"
+                          onClick={() => updateSettings({ visualFx: fx.id })}
+                          className={`rounded-lg border px-2.5 py-2 text-left transition-all cursor-pointer ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+                          }`}
+                        >
+                          <div
+                            className={`text-xs font-medium ${
+                              active ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {fx.label}
+                          </div>
+                          <div className="mt-0.5 text-[10.5px] leading-snug text-[var(--text-muted)]">
+                            {fx.desc}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Accent Color */}
                 <div>
                   <div className="mb-1 text-xs font-medium text-[var(--text-primary)]">强调色</div>
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-5 gap-2">
                     {ACCENT_PRESETS.map((ap) => {
                       const active = settings.accentPreset === ap.id;
                       return (

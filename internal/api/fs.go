@@ -103,6 +103,35 @@ func validateEntryName(name string) (string, error) {
 	return cleaned, nil
 }
 
+func isIgnoredJunkFile(name string) bool {
+	if name == ".DS_Store" || name == "Thumbs.db" || name == "desktop.ini" {
+		return true
+	}
+	// Hide Microsoft Office / WPS temporary lock files (e.g. ~$report.docx)
+	if strings.HasPrefix(name, "~$") {
+		return true
+	}
+	return false
+}
+
+func isPDFExt(name string) bool {
+	return strings.EqualFold(filepath.Ext(name), ".pdf")
+}
+
+func isKnownBinaryExt(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".wps", ".et", ".dps",
+		".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".dmg", ".pkg", ".iso",
+		".exe", ".dll", ".so", ".dylib", ".bin", ".wasm", ".msi", ".apk", ".ipa",
+		".mp3", ".mp4", ".mov", ".avi", ".mkv", ".wav", ".flac", ".m4a", ".webm",
+		".ttf", ".otf", ".woff", ".woff2", ".eot",
+		".db", ".sqlite", ".sqlite3", ".class", ".jar", ".pyc", ".o", ".a", ".syso":
+		return true
+	default:
+		return false
+	}
+}
+
 func isRasterImageExt(name string) (string, bool) {
 	ext := strings.ToLower(filepath.Ext(name))
 	switch ext {
@@ -236,7 +265,7 @@ func (s *Server) handleFSList(w http.ResponseWriter, r *http.Request) {
 	entries := make([]LocalFSEntry, 0, len(dirEntries))
 	for _, de := range dirEntries {
 		name := de.Name()
-		if name == ".DS_Store" {
+		if isIgnoredJunkFile(name) {
 			continue
 		}
 		info, infoErr := de.Info()
@@ -294,8 +323,36 @@ func (s *Server) handleFSReadFile(w http.ResponseWriter, r *http.Request) {
 			"size":      info.Size(),
 			"mod_time":  info.ModTime().UTC().Format(time.RFC3339),
 			"is_image":  true,
+			"is_pdf":    false,
 			"is_binary": false,
 			"mime_type": mimeType,
+			"content":   "",
+		})
+		return
+	}
+	if isPDFExt(info.Name()) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"path":      targetPath,
+			"name":      info.Name(),
+			"size":      info.Size(),
+			"mod_time":  info.ModTime().UTC().Format(time.RFC3339),
+			"is_image":  false,
+			"is_pdf":    true,
+			"is_binary": false,
+			"mime_type": "application/pdf",
+			"content":   "",
+		})
+		return
+	}
+	if isKnownBinaryExt(info.Name()) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"path":      targetPath,
+			"name":      info.Name(),
+			"size":      info.Size(),
+			"mod_time":  info.ModTime().UTC().Format(time.RFC3339),
+			"is_image":  false,
+			"is_pdf":    false,
+			"is_binary": true,
 			"content":   "",
 		})
 		return
@@ -355,9 +412,14 @@ func (s *Server) handleFSRawFile(w http.ResponseWriter, r *http.Request) {
 	}
 	ct, ok := isRasterImageExt(info.Name())
 	if !ok {
-		ct = mime.TypeByExtension(filepath.Ext(info.Name()))
-		if ct == "" {
-			ct = "application/octet-stream"
+		if isPDFExt(info.Name()) {
+			ct = "application/pdf"
+			w.Header().Set("Content-Disposition", "inline")
+		} else {
+			ct = mime.TypeByExtension(filepath.Ext(info.Name()))
+			if ct == "" {
+				ct = "application/octet-stream"
+			}
 		}
 	}
 	w.Header().Set("Content-Type", ct)
@@ -575,6 +637,34 @@ func (s *Server) handleFSReveal(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	if err := revealLocalPath(ctx, targetPath); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleFSOpen(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Root string `json:"root"`
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	resolvedRoot, err := resolveRootDir(body.Root)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "无效的工作区目录: "+err.Error())
+		return
+	}
+	targetPath, err := resolveExistingInRoot(resolvedRoot, body.Path)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	if err := openLocalPath(ctx, targetPath); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

@@ -225,6 +225,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             splashBg = "#eceef2"; splashCard = "#ffffff"; splashText = "#475569"; splashBorder = "#e2e5ec"
         case "graphite":
             splashBg = "#1e2024"; splashCard = "#23252a"; splashText = "#adb3be"; splashBorder = "#2e3138"
+        case "telemetry":
+            splashBg = "#070b14"; splashCard = "#101726"; splashText = "#a8b9d0"; splashBorder = "#1f2e47"
         case "aurora":
             splashBg = "#0c1320"; splashCard = "#101929"; splashText = "#95a8c4"; splashBorder = "#1b283f"
         default:
@@ -271,6 +273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             window.backgroundColor = NSColor(srgbRed: 236.0/255.0, green: 238.0/255.0, blue: 242.0/255.0, alpha: 1.0)
         case "graphite":
             window.backgroundColor = NSColor(srgbRed: 30.0/255.0, green: 32.0/255.0, blue: 36.0/255.0, alpha: 1.0)
+        case "telemetry":
+            window.backgroundColor = NSColor(srgbRed: 7.0/255.0, green: 11.0/255.0, blue: 20.0/255.0, alpha: 1.0)
         case "aurora":
             window.backgroundColor = NSColor(srgbRed: 12.0/255.0, green: 19.0/255.0, blue: 32.0/255.0, alpha: 1.0)
         default:

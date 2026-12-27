@@ -273,6 +273,30 @@ export const App: React.FC = () => {
     }
   };
 
+  const getTabBladeColor = (kind: WorkspaceTab['kind'], isProdTab: boolean): string => {
+    if (isProdTab) return 'var(--danger)';
+    switch (kind) {
+      case 'sql':
+        return 'var(--ds-mysql)';
+      case 'redis':
+        return 'var(--ds-redis)';
+      case 'es':
+        return 'var(--ds-es)';
+      case 'kafka':
+        return 'var(--ds-kafka)';
+      case 'rabbitmq':
+        return 'var(--ds-rabbitmq)';
+      case 'ssh':
+        return 'var(--ds-ssh)';
+      case 'http':
+        return 'var(--ds-http)';
+      case 'tunnels':
+        return 'var(--success)';
+      default:
+        return 'var(--accent)';
+    }
+  };
+
   const renderTabContent = (tab: WorkspaceTab, isSplitPane = false) => {
     if (!data) return null;
     if (tab.kind === 'hub') {
@@ -488,6 +512,7 @@ export const App: React.FC = () => {
                   : undefined;
                 const isProdTab = tabEnv?.level === 'prod';
                 const isCrossEnvTab = Boolean(tabEnv && activeEnvId && tabEnv.id !== activeEnvId);
+                const bladeColor = getTabBladeColor(tab.kind, isProdTab);
                 return (
                   <div
                     key={tab.id}
@@ -508,14 +533,24 @@ export const App: React.FC = () => {
                       const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuHeight - 8));
                       setTabContextMenu({ tabId: tab.id, x, y });
                     }}
-                    className={`group relative flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs cursor-pointer transition-colors ${
+                    className={`group relative flex h-7 max-w-56 shrink-0 items-center gap-1.5 overflow-hidden rounded-lg border px-2.5 text-xs cursor-pointer transition-all ${
                       isMain
                         ? isProdTab
-                          ? 'border-[var(--danger)]/35 bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium'
-                          : 'border-[var(--border-strong)] bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium'
+                          ? 'border-[var(--danger)]/40 bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium shadow-[inset_0_1px_0_var(--specular-edge)]'
+                          : 'border-[var(--border-strong)] bg-[var(--bg-panel)] text-[var(--text-primary)] font-medium shadow-[inset_0_1px_0_var(--specular-edge)]'
                         : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                     }`}
                   >
+                    {isMain && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-0 left-2.5 right-2.5 h-[2px] rounded-full"
+                        style={{
+                          backgroundColor: bladeColor,
+                          boxShadow: `0 0 8px ${bladeColor}`,
+                        }}
+                      />
+                    )}
                     {renderTabIcon(tab.kind)}
                     {isCrossEnvTab && tabEnv && (
                       <span
@@ -625,6 +660,9 @@ export const App: React.FC = () => {
 
       <StatusBar
         activeEnv={activeEnv}
+        connectionCount={envConnections.length}
+        activeTunnelCount={data.active_tunnels?.length || 0}
+        totalTunnelCount={data.tunnels?.length || 0}
         dataDir={data.data_dir}
         version={data.version}
       />

@@ -14,3 +14,7 @@ func pickLocalFolder(_ context.Context, _ string) (path string, canceled bool, u
 func revealLocalPath(_ context.Context, _ string) error {
 	return errors.New("当前系统暂不支持在文件管理器中定位")
 }
+
+func openLocalPath(_ context.Context, _ string) error {
+	return errors.New("当前系统暂不支持调用系统默认应用打开")
+}

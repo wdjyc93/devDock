@@ -156,6 +156,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [smartPasteOpen, setSmartPasteOpen] = useState(false);
   const [smartPasteText, setSmartPasteText] = useState('');
   const [parsingPaste, setParsingPaste] = useState(false);
+  const formBodyRef = React.useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!newConnectionModalOpen) return;
@@ -296,6 +297,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const handleSelectType = (nextType: ConnectionType) => {
     setType(nextType);
     setTestMsg(null);
+    if (formBodyRef.current) formBodyRef.current.scrollTop = 0;
     if (DEFAULT_PORTS[nextType]) setPort(String(DEFAULT_PORTS[nextType]));
     if ((nextType === 'mysql' || nextType === 'ssh') && username === '') setUsername('root');
     if (
@@ -415,7 +417,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
         autoComplete="off"
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="devdock-glass devdock-pop flex w-full max-w-[820px] max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] shadow-[var(--shadow-elevated)]"
+        className="devdock-glass devdock-pop flex h-[650px] max-h-[calc(100vh-2rem)] w-full max-w-[820px] flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] shadow-[var(--shadow-elevated)]"
       >
         {/* Modal Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-5 py-3.5">
@@ -511,7 +513,10 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
           </aside>
 
           {/* Right Form Content */}
-          <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--bg-canvas)]/55 p-3.5 space-y-2.5">
+          <div
+            ref={formBodyRef}
+            className="min-h-0 flex-1 overflow-y-auto bg-[var(--bg-canvas)]/55 p-3.5 space-y-2.5"
+          >
             {/* Collapsible Smart Paste Drawer */}
             {smartPasteOpen && (
               <div className="rounded-xl border border-[var(--accent)]/35 bg-[var(--bg-panel)] p-3 space-y-2.5 shadow-xs">

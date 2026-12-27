@@ -7,6 +7,7 @@ import {
   Braces,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
   FilePlus2,
   FolderOpen,
@@ -36,8 +37,16 @@ interface EditorDocument {
   filePath?: string;
   savedContent?: string;
   isImage?: boolean;
+  isPDF?: boolean;
   isBinary?: boolean;
   fileSize?: number;
+}
+
+function formatDocSize(bytes?: number): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 const STORAGE_KEY = 'devdock.editor.docs.v1';
@@ -245,7 +254,7 @@ interface MarkdownPreviewProps {
   onScroll?: () => void;
 }
 
-const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ content, scrollRef, onScroll }) => {
+const MarkdownPreview: React.FC<MarkdownPreviewProps> = React.memo(({ content, scrollRef, onScroll }) => {
   const blocks = useMemo(() => {
     const lines = content.replace(/\r\n/g, '\n').split('\n');
     const out: React.ReactNode[] = [];
@@ -498,7 +507,8 @@ const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ content, scrollRef, o
       {blocks}
     </div>
   );
-};
+});
+MarkdownPreview.displayName = 'MarkdownPreview';
 
 interface PreviewScrollAnchor {
   lineStart: number;
@@ -507,7 +517,18 @@ interface PreviewScrollAnchor {
   height: number;
 }
 
+const previewAnchorsCache = new WeakMap<
+  HTMLDivElement,
+  { scrollHeight: number; clientWidth: number; anchors: PreviewScrollAnchor[] }
+>();
+
 function collectPreviewAnchors(container: HTMLDivElement): PreviewScrollAnchor[] {
+  const scrollHeight = container.scrollHeight;
+  const clientWidth = container.clientWidth;
+  const cached = previewAnchorsCache.get(container);
+  if (cached && cached.scrollHeight === scrollHeight && cached.clientWidth === clientWidth) {
+    return cached.anchors;
+  }
   const containerRect = container.getBoundingClientRect();
   const scrollTop = container.scrollTop;
   const anchors: PreviewScrollAnchor[] = [];
@@ -523,6 +544,7 @@ function collectPreviewAnchors(container: HTMLDivElement): PreviewScrollAnchor[]
       height: rect.height,
     });
   });
+  previewAnchorsCache.set(container, { scrollHeight, clientWidth, anchors });
   return anchors;
 }
 
@@ -734,7 +756,7 @@ export const TextEditorWorkspace: React.FC = () => {
   );
 
   const isDocDirty = useCallback((doc: EditorDocument) => {
-    if (!doc.filePath || doc.isImage || doc.isBinary) return false;
+    if (!doc.filePath || doc.isImage || doc.isPDF || doc.isBinary) return false;
     return doc.content !== (doc.savedContent ?? '');
   }, []);
 
@@ -1170,6 +1192,7 @@ export const TextEditorWorkspace: React.FC = () => {
           savedContent: res.content,
           filePath: res.path,
           isImage: res.is_image,
+          isPDF: Boolean(res.is_pdf),
           isBinary: res.is_binary,
           fileSize: res.size,
           updatedAt: Date.now(),
@@ -1187,7 +1210,7 @@ export const TextEditorWorkspace: React.FC = () => {
           setActiveDocId(newDoc.id);
           return [...prev, newDoc];
         });
-        if (!res.is_image && !res.is_binary) {
+        if (!res.is_image && !res.is_pdf && !res.is_binary) {
           setTimeout(() => editorRef.current?.focus(), 20);
         }
       } catch (e) {
@@ -1456,6 +1479,45 @@ export const TextEditorWorkspace: React.FC = () => {
   );
 
   const isMarkdown = activeDoc.language === 'markdown';
+  const isProseDoc = activeDoc.language === 'markdown' || activeDoc.language === 'plaintext';
+  const editorScrollRafRef = useRef<number | null>(null);
+  const previewScrollRafRef = useRef<number | null>(null);
+  const cursorRafRef = useRef<number | null>(null);
+
+  const editorOptions = useMemo<Monaco.editor.IStandaloneEditorConstructionOptions>(
+    () => ({
+      ...DEVDOCK_MONACO_BASE_OPTIONS,
+      fontSize: settings.editorFontSize,
+      fontFamily: settings.editorFontFamily,
+      lineNumbers: settings.sqlLineNumbers ? 'on' : 'off',
+      wordWrap: wordWrap ? 'on' : 'off',
+      padding: { top: 10, bottom: 10 },
+      renderWhitespace: 'selection',
+      occurrencesHighlight: 'off',
+      foldingHighlight: false,
+      renderControlCharacters: false,
+      matchBrackets: isProseDoc ? 'never' : 'near',
+      guides: {
+        indentation: !isProseDoc,
+        bracketPairs: false,
+      },
+    }),
+    [
+      settings.editorFontSize,
+      settings.editorFontFamily,
+      settings.sqlLineNumbers,
+      wordWrap,
+      isProseDoc,
+    ]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (editorScrollRafRef.current !== null) cancelAnimationFrame(editorScrollRafRef.current);
+      if (previewScrollRafRef.current !== null) cancelAnimationFrame(previewScrollRafRef.current);
+      if (cursorRafRef.current !== null) cancelAnimationFrame(cursorRafRef.current);
+    };
+  }, []);
 
   const syncEditorToPreview = useCallback((force = false) => {
     if (!isMarkdown || mdMode !== 'split') return;
@@ -1484,31 +1546,46 @@ export const TextEditorWorkspace: React.FC = () => {
 
   syncEditorToPreviewRef.current = syncEditorToPreview;
 
+  const scheduleEditorToPreviewSync = useCallback(() => {
+    if (!isMarkdown || mdMode !== 'split') return;
+    if (editorScrollRafRef.current !== null) return;
+    editorScrollRafRef.current = requestAnimationFrame(() => {
+      editorScrollRafRef.current = null;
+      syncEditorToPreviewRef.current();
+    });
+  }, [isMarkdown, mdMode]);
+  const scheduleEditorToPreviewSyncRef = useRef(scheduleEditorToPreviewSync);
+  scheduleEditorToPreviewSyncRef.current = scheduleEditorToPreviewSync;
+
   const handlePreviewScroll = useCallback(() => {
     if (!isMarkdown || mdMode !== 'split') return;
-    const editor = editorRef.current;
-    const preview = previewScrollRef.current;
-    if (!editor || !preview) return;
+    if (previewScrollRafRef.current !== null) return;
+    previewScrollRafRef.current = requestAnimationFrame(() => {
+      previewScrollRafRef.current = null;
+      const editor = editorRef.current;
+      const preview = previewScrollRef.current;
+      if (!editor || !preview) return;
 
-    if (
-      performance.now() < ignorePreviewScrollUntilRef.current &&
-      expectedPreviewTopRef.current !== null &&
-      Math.abs(preview.scrollTop - expectedPreviewTopRef.current) <= 2
-    ) {
-      return;
-    }
+      if (
+        performance.now() < ignorePreviewScrollUntilRef.current &&
+        expectedPreviewTopRef.current !== null &&
+        Math.abs(preview.scrollTop - expectedPreviewTopRef.current) <= 2
+      ) {
+        return;
+      }
 
-    const totalLines = editor.getModel()?.getLineCount() || lineCount;
-    const targetLine = computeLineForPreviewScrollTop(preview, totalLines);
-    const targetEditorTop = computeEditorScrollTopForLine(editor, targetLine, totalLines);
-    if (Math.abs(editor.getScrollTop() - targetEditorTop) < 0.5) return;
+      const totalLines = editor.getModel()?.getLineCount() || lineCount;
+      const targetLine = computeLineForPreviewScrollTop(preview, totalLines);
+      const targetEditorTop = computeEditorScrollTopForLine(editor, targetLine, totalLines);
+      if (Math.abs(editor.getScrollTop() - targetEditorTop) < 0.5) return;
 
-    isApplyingEditorScrollRef.current = true;
-    expectedEditorTopRef.current = targetEditorTop;
-    ignoreEditorScrollUntilRef.current = performance.now() + 140;
-    editor.setScrollTop(targetEditorTop);
-    requestAnimationFrame(() => {
-      isApplyingEditorScrollRef.current = false;
+      isApplyingEditorScrollRef.current = true;
+      expectedEditorTopRef.current = targetEditorTop;
+      ignoreEditorScrollUntilRef.current = performance.now() + 140;
+      editor.setScrollTop(targetEditorTop);
+      requestAnimationFrame(() => {
+        isApplyingEditorScrollRef.current = false;
+      });
     });
   }, [isMarkdown, mdMode, lineCount]);
 
@@ -1847,7 +1924,7 @@ export const TextEditorWorkspace: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Editor + Optional Markdown Preview */}
+      {/* Main Editor + Optional Markdown / Image / PDF / Binary Preview */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {activeDoc.isImage && activeDoc.filePath && workspaceRoot ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 overflow-auto p-6 bg-[var(--bg-canvas)]">
@@ -1856,20 +1933,144 @@ export const TextEditorWorkspace: React.FC = () => {
               alt={activeDoc.title}
               className="max-h-[75vh] max-w-full rounded-lg border border-[var(--border-subtle)] object-contain shadow-sm"
             />
-            <div className="font-mono-code text-xs text-[var(--text-muted)]">
-              {activeDoc.title}
-              {typeof activeDoc.fileSize === 'number'
-                ? ` · ${(activeDoc.fileSize / 1024).toFixed(1)} KB`
-                : ''}
+            <div className="flex flex-wrap items-center justify-center gap-3 font-mono-code text-xs text-[var(--text-muted)]">
+              <span>
+                {activeDoc.title}
+                {typeof activeDoc.fileSize === 'number'
+                  ? ` · ${formatDocSize(activeDoc.fileSize)}`
+                  : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  void api.fsOpen(workspaceRoot, activeDoc.filePath!).catch((e) =>
+                    pushToast({ kind: 'error', title: '打开失败', detail: (e as Error).message })
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] px-2 py-0.5 font-sans text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <ExternalLink className="h-3 w-3" />
+                <span>系统预览</span>
+              </button>
             </div>
           </div>
-        ) : activeDoc.isBinary ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-            <div className="text-sm font-medium text-[var(--text-primary)]">
-              暂不支持直接编辑二进制文件
+        ) : activeDoc.isPDF && activeDoc.filePath && workspaceRoot ? (
+          <div className="flex flex-1 min-h-0 flex-col bg-[var(--bg-canvas)]">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/80 px-3 py-1.5 text-xs shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="rounded bg-[var(--danger-soft)] px-1.5 py-px font-mono-code text-[10px] font-semibold text-[var(--danger)]">
+                  PDF
+                </span>
+                <span className="truncate font-medium text-[var(--text-primary)]">
+                  {activeDoc.title}
+                </span>
+                {typeof activeDoc.fileSize === 'number' && (
+                  <span className="shrink-0 font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
+                    {formatDocSize(activeDoc.fileSize)}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void api.fsOpen(workspaceRoot, activeDoc.filePath!).catch((e) =>
+                      pushToast({ kind: 'error', title: '打开失败', detail: (e as Error).message })
+                    )
+                  }
+                  className="inline-flex h-6 items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer transition-colors"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  <span>用系统默认应用打开</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void api.fsReveal(workspaceRoot, activeDoc.filePath!).catch((e) =>
+                      pushToast({ kind: 'error', title: '定位失败', detail: (e as Error).message })
+                    )
+                  }
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  <span>{IS_MAC ? '在访达中显示' : '在资源管理器中显示'}</span>
+                </button>
+              </div>
             </div>
-            <div className="font-mono-code text-xs text-[var(--text-muted)]">
-              {activeDoc.filePath || activeDoc.title}
+            <iframe
+              src={api.fsRawUrl(workspaceRoot, activeDoc.filePath)}
+              title={activeDoc.title}
+              className="w-full flex-1 border-0 bg-[var(--bg-canvas)]"
+            />
+          </div>
+        ) : activeDoc.isBinary ? (
+          <div className="flex flex-1 flex-col items-center justify-center bg-[var(--bg-canvas)] p-6">
+            <div className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6 text-center shadow-[inset_0_1px_0_var(--specular-edge)] space-y-4">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+                <FileTypeIcon name={activeDoc.title} className="h-6 w-6" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-center gap-2">
+                  <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                    {activeDoc.title}
+                  </span>
+                  {activeDoc.title.includes('.') && (
+                    <span className="shrink-0 rounded bg-[var(--bg-shell)] px-1.5 py-0.5 font-mono-code text-[10px] font-semibold uppercase text-[var(--text-muted)]">
+                      {activeDoc.title.slice(activeDoc.title.lastIndexOf('.') + 1)}
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs text-[var(--text-muted)]">
+                  该文件为二进制文档，不支持在纯文本编辑器中直接修改
+                  {typeof activeDoc.fileSize === 'number'
+                    ? ` · ${formatDocSize(activeDoc.fileSize)}`
+                    : ''}
+                </div>
+                {activeDoc.filePath && (
+                  <div
+                    title={activeDoc.filePath}
+                    className="pt-1 truncate font-mono-code text-[11px] text-[var(--text-muted)]/85"
+                  >
+                    {activeDoc.filePath}
+                  </div>
+                )}
+              </div>
+              {activeDoc.filePath && workspaceRoot && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void api.fsOpen(workspaceRoot, activeDoc.filePath!).catch((e) =>
+                        pushToast({
+                          kind: 'error',
+                          title: '调用系统应用打开失败',
+                          detail: (e as Error).message,
+                        })
+                      )
+                    }
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer transition-colors"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>用系统默认应用打开</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void api.fsReveal(workspaceRoot, activeDoc.filePath!).catch((e) =>
+                        pushToast({
+                          kind: 'error',
+                          title: '定位失败',
+                          detail: (e as Error).message,
+                        })
+                      )
+                    }
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>{IS_MAC ? '在访达中显示' : '在资源管理器中显示'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -1886,11 +2087,21 @@ export const TextEditorWorkspace: React.FC = () => {
                   onMount={(editor, monaco) => {
                     editorRef.current = editor;
                     editor.onDidChangeCursorPosition((ev) => {
-                      setCursorPos({ line: ev.position.lineNumber, col: ev.position.column });
+                      const nextLine = ev.position.lineNumber;
+                      const nextCol = ev.position.column;
+                      if (cursorRafRef.current !== null) cancelAnimationFrame(cursorRafRef.current);
+                      cursorRafRef.current = requestAnimationFrame(() => {
+                        cursorRafRef.current = null;
+                        setCursorPos((prev) =>
+                          prev.line === nextLine && prev.col === nextCol
+                            ? prev
+                            : { line: nextLine, col: nextCol }
+                        );
+                      });
                     });
                     editor.onDidScrollChange((ev) => {
                       if (ev.scrollTopChanged) {
-                        syncEditorToPreviewRef.current();
+                        scheduleEditorToPreviewSyncRef.current();
                       }
                     });
                     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
@@ -1900,15 +2111,7 @@ export const TextEditorWorkspace: React.FC = () => {
                       syncEditorToPreviewRef.current();
                     });
                   }}
-                  options={{
-                    ...DEVDOCK_MONACO_BASE_OPTIONS,
-                    fontSize: settings.editorFontSize,
-                    fontFamily: settings.editorFontFamily,
-                    lineNumbers: settings.sqlLineNumbers ? 'on' : 'off',
-                    wordWrap: wordWrap ? 'on' : 'off',
-                    padding: { top: 10, bottom: 10 },
-                    renderWhitespace: 'selection',
-                  }}
+                  options={editorOptions}
                 />
               </div>
             )}
@@ -1936,7 +2139,7 @@ export const TextEditorWorkspace: React.FC = () => {
       {/* Editor Status Footer */}
       <div className="flex h-6 shrink-0 items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 font-mono-code text-[11px] text-[var(--text-muted)] select-none">
         <div className="flex items-center gap-3 min-w-0">
-          {!activeDoc.isImage && !activeDoc.isBinary && (
+          {!activeDoc.isImage && !activeDoc.isPDF && !activeDoc.isBinary && (
             <>
               <span className="shrink-0">
                 行 {cursorPos.line}, 列 {cursorPos.col}
@@ -1952,9 +2155,15 @@ export const TextEditorWorkspace: React.FC = () => {
           )}
         </div>
         <div className="flex items-center gap-3 shrink-0">
-          <span>{LANGUAGES.find((l) => l.id === activeDoc.language)?.label || activeDoc.language}</span>
+          <span>
+            {activeDoc.isPDF
+              ? 'PDF 文档'
+              : activeDoc.isBinary
+                ? '二进制文件'
+                : LANGUAGES.find((l) => l.id === activeDoc.language)?.label || activeDoc.language}
+          </span>
           {activeDoc.filePath ? (
-            activeDoc.isImage || activeDoc.isBinary ? (
+            activeDoc.isImage || activeDoc.isPDF || activeDoc.isBinary ? (
               <span>只读预览</span>
             ) : activeIsDirty ? (
               <span className="text-[var(--warning)]">有未保存修改 ({formatShortcut('S')})</span>

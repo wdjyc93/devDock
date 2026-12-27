@@ -131,19 +131,29 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ connections = [] }) =>
         aria-label={item.label}
         aria-current={active ? 'page' : undefined}
         onClick={() => handleSelect(item)}
-        className={`flex w-full flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition-all cursor-pointer ${
+        className={`group relative flex w-full flex-col items-center justify-center gap-0.5 rounded-xl border py-1.5 transition-all cursor-pointer ${
           active
-            ? 'bg-[var(--accent)] text-white shadow-sm'
-            : 'text-[var(--chrome-text-muted)] hover:bg-[var(--chrome-hover)] hover:text-[var(--chrome-text)]'
+            ? 'border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] text-[var(--chrome-text)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+            : 'border-transparent text-[var(--chrome-text-muted)] hover:bg-[var(--chrome-hover)] hover:text-[var(--chrome-text)]'
         }`}
       >
+        {/* Glowing optical active rail beam */}
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute -left-[6px] top-1/2 -translate-y-1/2 w-[3px] rounded-full bg-[var(--accent)] transition-all duration-200 ${
+            active ? 'h-5 opacity-100' : 'h-0 opacity-0 group-hover:h-2.5 group-hover:opacity-40'
+          }`}
+          style={active ? { boxShadow: '0 0 10px var(--accent-glow)' } : undefined}
+        />
         <Icon
-          className={`h-4 w-4 shrink-0 ${active ? 'text-white' : item.iconColorClass || ''}`}
-          strokeWidth={active ? 2 : 1.85}
+          className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
+            active ? `${item.iconColorClass || 'text-[var(--accent)]'} scale-[1.04]` : item.iconColorClass || ''
+          }`}
+          strokeWidth={active ? 2.1 : 1.8}
         />
         <span
           className={`text-[11px] leading-tight tracking-tight ${
-            active ? 'font-semibold text-white' : 'font-medium'
+            active ? 'font-semibold text-[var(--chrome-text)]' : 'font-medium'
           }`}
         >
           {item.shortLabel}

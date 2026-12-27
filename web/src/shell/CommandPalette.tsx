@@ -290,15 +290,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[12vh] px-4"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 backdrop-blur-[4px] pt-[12vh] px-4"
       onClick={() => setCommandPaletteOpen(false)}
     >
       <div
         className="devdock-glass devdock-pop w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--border-strong)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
-          <Search className="h-4 w-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.8} />
+        <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3">
+          <Search className="h-4 w-4 text-[var(--accent)] shrink-0" strokeWidth={2} />
           <input
             ref={inputRef}
             type="text"
@@ -322,53 +322,82 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             placeholder="输入连接名、小工具名、环境名或操作..."
             className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
+          <span className="shrink-0 font-mono-code text-[10.5px] text-[var(--text-muted)] tabular-nums">
+            {items.length} 项
+          </span>
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(false)}
+            className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-1.5 py-0.5 font-mono-code text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+          >
+            ESC
+          </button>
         </div>
 
-        <div className="max-h-80 overflow-y-auto p-2">
+        <div className="max-h-80 overflow-y-auto p-2 space-y-0.5">
           {items.length === 0 ? (
             <div className="py-8 text-center text-xs text-[var(--text-muted)]">
               没有匹配的结果
             </div>
           ) : (
-            items.map((item, idx) => (
-              <button
-                key={item.id}
-                ref={(el) => {
-                  itemRefs.current[idx] = el;
-                }}
-                type="button"
-                onMouseEnter={() => setSelectedIdx(idx)}
-                onClick={(e) => execute(item, e.shiftKey)}
-                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition-colors ${
-                  idx === selectedIdx
-                    ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {renderIcon(item.icon)}
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-[var(--text-primary)] truncate">
-                      {item.title}
-                    </div>
-                    {item.subtitle && (
-                      <div className="text-[11px] text-[var(--text-muted)] truncate">
-                        {item.subtitle}
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0 pl-2">
-                  {item.badge && (
-                    <span className="rounded bg-[var(--bg-shell)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
-                      {item.badge}
-                    </span>
+            items.map((item, idx) => {
+              const selected = idx === selectedIdx;
+              return (
+                <button
+                  key={item.id}
+                  ref={(el) => {
+                    itemRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  onMouseEnter={() => setSelectedIdx(idx)}
+                  onClick={(e) => execute(item, e.shiftKey)}
+                  className={`relative flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left transition-all cursor-pointer ${
+                    selected
+                      ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-[inset_0_1px_0_var(--specular-edge)]'
+                      : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {selected && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-1 top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-full bg-[var(--accent)]"
+                      style={{ boxShadow: '0 0 8px var(--accent-glow)' }}
+                    />
                   )}
-                  <span className="text-[11px] text-[var(--text-muted)]">{item.group}</span>
-                </div>
-              </button>
-            ))
+                  <div className="flex items-center gap-2.5 min-w-0 pl-1">
+                    {renderIcon(item.icon)}
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                        {item.title}
+                      </div>
+                      {item.subtitle && (
+                        <div className="text-[11px] text-[var(--text-muted)] truncate">
+                          {item.subtitle}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0 pl-2">
+                    {item.badge && (
+                      <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)]">
+                        {item.badge}
+                      </span>
+                    )}
+                    <span className="text-[11px] text-[var(--text-muted)]">{item.group}</span>
+                  </div>
+                </button>
+              );
+            })
           )}
+        </div>
+
+        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-shell)]/65 px-4 py-2 font-mono-code text-[11px] text-[var(--text-muted)]">
+          <div className="flex items-center gap-3">
+            <span>↑↓ 选择</span>
+            <span>↵ 打开</span>
+            <span>ESC 关闭</span>
+          </div>
+          <span>DevDock 全局指令</span>
         </div>
       </div>
     </div>

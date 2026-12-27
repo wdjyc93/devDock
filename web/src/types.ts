@@ -577,6 +577,7 @@ export interface LocalFSReadResult {
   size: number;
   mod_time: string;
   is_image: boolean;
+  is_pdf?: boolean;
   is_binary: boolean;
   mime_type?: string;
   content: string;

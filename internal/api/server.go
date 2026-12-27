@@ -228,6 +228,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/v1/fs/rename", s.handleFSRename)
 	apiMux.HandleFunc("DELETE /api/v1/fs/entry", s.handleFSDelete)
 	apiMux.HandleFunc("POST /api/v1/fs/reveal", s.handleFSReveal)
+	apiMux.HandleFunc("POST /api/v1/fs/open", s.handleFSOpen)
 
 	mux.Handle("/api/", s.securityMiddleware(apiMux))
 

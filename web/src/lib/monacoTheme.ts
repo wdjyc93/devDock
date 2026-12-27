@@ -1,4 +1,4 @@
-export type DevDockThemePreset = 'obsidian' | 'daylight' | 'graphite' | 'aurora';
+export type DevDockThemePreset = 'telemetry' | 'obsidian' | 'daylight' | 'graphite' | 'aurora';
 
 type MonacoThemeApplier = (theme: 'dark' | 'light', preset?: DevDockThemePreset) => void;
 
@@ -18,6 +18,7 @@ export function getDevDockMonacoTheme(
       ? (document.documentElement.dataset.themePreset as DevDockThemePreset | undefined)
       : undefined);
   if (activePreset === 'daylight' || theme === 'light') return 'devdock-daylight';
+  if (activePreset === 'telemetry') return 'devdock-telemetry';
   if (activePreset === 'graphite') return 'devdock-graphite';
   if (activePreset === 'aurora') return 'devdock-aurora';
   return 'devdock-obsidian';

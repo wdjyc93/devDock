@@ -23,6 +23,18 @@ func TestLocalFSEndpoints(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".DS_Store"), []byte("junk"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root, "~$report.docx"), []byte("lock"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Thumbs.db"), []byte("junk"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "manual.pdf"), []byte("%PDF-1.4\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sheet.xlsx"), []byte("PK\x03\x04"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	s := &Server{}
 	mux := http.NewServeMux()
@@ -32,8 +44,9 @@ func TestLocalFSEndpoints(t *testing.T) {
 	mux.HandleFunc("POST /api/v1/fs/create", s.handleFSCreate)
 	mux.HandleFunc("POST /api/v1/fs/rename", s.handleFSRename)
 	mux.HandleFunc("DELETE /api/v1/fs/entry", s.handleFSDelete)
+	mux.HandleFunc("POST /api/v1/fs/open", s.handleFSOpen)
 
-	// 1. List root: folders first, .DS_Store hidden
+	// 1. List root: folders first, .DS_Store / ~$* / Thumbs.db hidden
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/fs/list?root="+url.QueryEscape(root), nil)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
@@ -46,8 +59,52 @@ func TestLocalFSEndpoints(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &listRes); err != nil {
 		t.Fatal(err)
 	}
-	if len(listRes.Entries) != 2 || listRes.Entries[0].Name != "docs" || !listRes.Entries[0].IsDir || listRes.Entries[1].Name != "hello.md" {
+	if len(listRes.Entries) != 4 ||
+		listRes.Entries[0].Name != "docs" || !listRes.Entries[0].IsDir ||
+		listRes.Entries[1].Name != "hello.md" ||
+		listRes.Entries[2].Name != "manual.pdf" ||
+		listRes.Entries[3].Name != "sheet.xlsx" {
 		t.Fatalf("unexpected entries: %#v", listRes.Entries)
+	}
+
+	// 1b. Read PDF returns is_pdf=true, is_binary=false; read .xlsx returns is_binary=true
+	recPDF := httptest.NewRecorder()
+	mux.ServeHTTP(recPDF, httptest.NewRequest(http.MethodGet, "/api/v1/fs/file?root="+url.QueryEscape(root)+"&path="+url.QueryEscape(filepath.Join(root, "manual.pdf")), nil))
+	if recPDF.Code != http.StatusOK {
+		t.Fatalf("pdf read failed: %d %s", recPDF.Code, recPDF.Body.String())
+	}
+	var pdfRes struct {
+		IsPDF    bool `json:"is_pdf"`
+		IsBinary bool `json:"is_binary"`
+	}
+	_ = json.Unmarshal(recPDF.Body.Bytes(), &pdfRes)
+	if !pdfRes.IsPDF || pdfRes.IsBinary {
+		t.Fatalf("expected is_pdf=true is_binary=false, got %#v", pdfRes)
+	}
+
+	recXlsx := httptest.NewRecorder()
+	mux.ServeHTTP(recXlsx, httptest.NewRequest(http.MethodGet, "/api/v1/fs/file?root="+url.QueryEscape(root)+"&path="+url.QueryEscape(filepath.Join(root, "sheet.xlsx")), nil))
+	if recXlsx.Code != http.StatusOK {
+		t.Fatalf("xlsx read failed: %d %s", recXlsx.Code, recXlsx.Body.String())
+	}
+	var xlsxRes struct {
+		IsPDF    bool `json:"is_pdf"`
+		IsBinary bool `json:"is_binary"`
+	}
+	_ = json.Unmarshal(recXlsx.Body.Bytes(), &xlsxRes)
+	if xlsxRes.IsPDF || !xlsxRes.IsBinary {
+		t.Fatalf("expected is_binary=true is_pdf=false, got %#v", xlsxRes)
+	}
+
+	// 1c. Reject fs/open traversal outside root
+	openEscBody, _ := json.Marshal(map[string]any{
+		"root": root,
+		"path": "../etc/passwd",
+	})
+	recOpenEsc := httptest.NewRecorder()
+	mux.ServeHTTP(recOpenEsc, httptest.NewRequest(http.MethodPost, "/api/v1/fs/open", bytes.NewReader(openEscBody)))
+	if recOpenEsc.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on fs/open traversal, got %d", recOpenEsc.Code)
 	}
 
 	// 2. Reject traversal outside root

@@ -42,3 +42,7 @@ func pickLocalFolder(ctx context.Context, initialDir string) (path string, cance
 func revealLocalPath(ctx context.Context, targetPath string) error {
 	return exec.CommandContext(ctx, "open", "-R", targetPath).Run()
 }
+
+func openLocalPath(ctx context.Context, targetPath string) error {
+	return exec.CommandContext(ctx, "open", targetPath).Run()
+}

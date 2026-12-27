@@ -58,6 +58,13 @@
   --chrome-pill-border: rgba(255, 255, 255, 0.14);
 
   --shadow-elevated: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --specular-edge: rgba(255, 255, 255, 0.7);
+  --accent-glow: rgba(37, 99, 235, 0.22);
+  --glass-blur: 14px;
+  --fx-mult: 1;
+  --fx-dot-opacity: 0;
+  --fx-wash-opacity: 0.12;
+  --fx-spotlight-opacity: 0.55;
   --radius-control: 7px;
   --radius-card: 12px;
   --radius-overlay: 12px;
@@ -240,57 +247,301 @@
   --chrome-pill-border: rgba(148, 184, 235, 0.16);
 
   --shadow-elevated: 0 18px 42px rgba(2, 8, 20, 0.56), 0 2px 8px rgba(2, 8, 20, 0.3);
+  --specular-edge: rgba(255, 255, 255, 0.11);
+  --accent-glow: rgba(56, 189, 248, 0.34);
+  --fx-dot-opacity: 0.3;
+  --fx-wash-opacity: 0.2;
+  --fx-spotlight-opacity: 0.85;
+}
+
+/* Flagship Default: Obsidian Telemetry (Liquid Optical Glass × Mission Control HUD) */
+[data-theme-preset="telemetry"] {
+  color-scheme: dark;
+  --bg-shell: #060a12;
+  --bg-sidebar: #0a101c;
+  --bg-canvas: #0b111e;
+  --bg-panel: #101726;
+  --bg-elevated: rgba(15, 23, 39, 0.88);
+  --bg-hover: rgba(148, 196, 255, 0.075);
+  --bg-active: rgba(56, 189, 248, 0.14);
+  --border-subtle: rgba(148, 186, 242, 0.1);
+  --border-strong: rgba(148, 186, 242, 0.2);
+  --text-primary: #eef4fc;
+  --text-secondary: #a8b9d0;
+  --text-muted: #7e92ad;
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-soft: rgba(56, 189, 248, 0.15);
+  --accent-glow: rgba(56, 189, 248, 0.38);
+  --danger: #fb7185;
+  --danger-soft: rgba(251, 113, 133, 0.14);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  --success: #2dd49c;
+  --success-soft: rgba(45, 212, 156, 0.14);
+
+  --ds-mysql: #60a5fa;
+  --ds-mysql-soft: rgba(96, 165, 250, 0.14);
+  --ds-redis: #fb923c;
+  --ds-redis-soft: rgba(251, 146, 60, 0.14);
+  --ds-es: #2dd4bf;
+  --ds-es-soft: rgba(45, 212, 191, 0.14);
+  --ds-ssh: #34d399;
+  --ds-ssh-soft: rgba(52, 211, 153, 0.14);
+  --ds-http: #a78bfa;
+  --ds-http-soft: rgba(167, 139, 250, 0.14);
+  --ds-kafka: #fbbf24;
+  --ds-kafka-soft: rgba(251, 191, 36, 0.14);
+  --ds-rabbitmq: #f97316;
+  --ds-rabbitmq-soft: rgba(249, 115, 22, 0.14);
+
+  --chrome-bg: #070b14;
+  --chrome-border: rgba(148, 186, 242, 0.12);
+  --chrome-text: #eef4fc;
+  --chrome-text-muted: #7e92ad;
+  --chrome-hover: rgba(148, 196, 255, 0.09);
+  --chrome-pill-bg: rgba(148, 196, 255, 0.065);
+  --chrome-pill-border: rgba(148, 186, 242, 0.18);
+
+  --shadow-elevated: 0 22px 54px rgba(2, 6, 18, 0.64), 0 2px 10px rgba(2, 6, 18, 0.36);
+  --specular-edge: rgba(255, 255, 255, 0.13);
+  --glass-blur: 18px;
+  --fx-dot-opacity: 0.45;
+  --fx-wash-opacity: 0.24;
+  --fx-spotlight-opacity: 1;
+}
+
+/* Visual FX Intensity presets */
+[data-visual-fx="refined"] {
+  --fx-mult: 1;
+}
+
+[data-visual-fx="vivid"] {
+  --fx-mult: 1.65;
+}
+
+[data-visual-fx="minimal"] {
+  --fx-mult: 0;
+  --glass-blur: 0px;
 }
 
 /* Custom accent presets */
+[data-accent-preset="cyan"] {
+  --accent: #0284c7;
+  --accent-hover: #0369a1;
+  --accent-soft: rgba(2, 132, 199, 0.11);
+  --accent-glow: rgba(2, 132, 199, 0.24);
+}
+.dark[data-accent-preset="cyan"] {
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-soft: rgba(56, 189, 248, 0.15);
+  --accent-glow: rgba(56, 189, 248, 0.38);
+}
+
+/* Preserve >= 4.5:1 WCAG AA contrast on solid cyan primary buttons while keeping luminous #38bdf8 for text, icons & light blades */
+.dark[data-accent-preset="cyan"] .bg-\[var\(--accent\)\].text-white {
+  background-color: #0374b5;
+  color: #f8fafc;
+}
+.dark[data-accent-preset="cyan"] .bg-\[var\(--accent\)\].text-white:hover {
+  background-color: #0284c7;
+}
+
 [data-accent-preset="blue"] {
   --accent: #2563eb;
   --accent-hover: #1d4ed8;
   --accent-soft: rgba(37, 99, 235, 0.11);
+  --accent-glow: rgba(37, 99, 235, 0.24);
 }
 .dark[data-accent-preset="blue"] {
   --accent: #4c8dff;
   --accent-hover: #6aa0ff;
   --accent-soft: rgba(76, 141, 255, 0.16);
+  --accent-glow: rgba(76, 141, 255, 0.38);
 }
 
 [data-accent-preset="emerald"] {
   --accent: #059669;
   --accent-hover: #047857;
   --accent-soft: rgba(5, 150, 105, 0.11);
+  --accent-glow: rgba(5, 150, 105, 0.24);
 }
 .dark[data-accent-preset="emerald"] {
   --accent: #27c08e;
   --accent-hover: #47d4a5;
   --accent-soft: rgba(39, 192, 142, 0.16);
+  --accent-glow: rgba(39, 192, 142, 0.38);
 }
 
 [data-accent-preset="violet"] {
   --accent: #7c3aed;
   --accent-hover: #6d28d9;
   --accent-soft: rgba(124, 58, 237, 0.11);
+  --accent-glow: rgba(124, 58, 237, 0.24);
 }
 .dark[data-accent-preset="violet"] {
   --accent: #9575f7;
   --accent-hover: #ae94fa;
   --accent-soft: rgba(149, 117, 247, 0.16);
+  --accent-glow: rgba(149, 117, 247, 0.38);
 }
 
 [data-accent-preset="amber"] {
   --accent: #c96f06;
   --accent-hover: #a85a04;
   --accent-soft: rgba(201, 111, 6, 0.12);
+  --accent-glow: rgba(201, 111, 6, 0.24);
 }
 .dark[data-accent-preset="amber"] {
   --accent: #e6ab42;
   --accent-hover: #f2be62;
   --accent-soft: rgba(230, 171, 66, 0.16);
+  --accent-glow: rgba(230, 171, 66, 0.38);
 }
 
-/* Crisp elevated surface for overlays, dropdowns, context menus, and dialogs */
+/* Optical frosted glass with 1px specular top-edge highlight */
 .devdock-glass {
   background: var(--bg-elevated);
+  backdrop-filter: blur(var(--glass-blur, 16px)) saturate(145%);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 16px)) saturate(145%);
+  box-shadow: inset 0 1px 0 var(--specular-edge, rgba(255, 255, 255, 0.1)), var(--shadow-elevated);
+}
+
+[data-visual-fx="minimal"] .devdock-glass {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: var(--shadow-elevated);
+}
+
+/* Precision micro-dot canvas backdrop (active on telemetry / aurora dark themes) */
+.devdock-canvas-tech {
+  position: relative;
+}
+
+.devdock-canvas-tech::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(125, 211, 252, 0.16) 1px, transparent 1px);
+  background-size: 22px 22px;
+  opacity: calc(var(--fx-dot-opacity, 0) * var(--fx-mult, 1) * 0.45);
+  z-index: 0;
+}
+
+/* Pointer-following optical spotlight card */
+.devdock-spotlight-card {
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 var(--specular-edge, transparent), 0 4px 16px rgba(2, 6, 18, 0.18);
+  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+[data-theme-preset="daylight"] .devdock-spotlight-card {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.devdock-spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    260px circle at var(--mx, -260px) var(--my, -260px),
+    var(--spotlight-color, var(--accent-soft)),
+    transparent 68%
+  );
+  opacity: 0;
+  transition: opacity 200ms ease;
+  z-index: 0;
+}
+
+.devdock-spotlight-card:hover::before {
+  opacity: calc(var(--fx-spotlight-opacity, 0.8) * var(--fx-mult, 1));
+}
+
+.devdock-spotlight-card:hover {
+  transform: translateY(-1px);
+}
+
+[data-visual-fx="minimal"] .devdock-spotlight-card:hover {
+  transform: none;
+}
+
+/* Laser progress beam along SQL / HTTP / AI execution dividers */
+@keyframes devdockLaserSweep {
+  0% {
+    transform: translateX(-115%);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.92;
+  }
+  82% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: translateX(310%);
+    opacity: 0;
+  }
+}
+
+.devdock-laser-beam {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 38%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--accent) 32%,
+    rgba(255, 255, 255, 0.78) 50%,
+    var(--accent) 68%,
+    transparent 100%
+  );
+  box-shadow: 0 0 10px var(--accent-glow, rgba(56, 189, 248, 0.42));
+  animation: devdockLaserSweep 2.8s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+/* AI Assistant streaming subtle luminous pulse */
+@keyframes devdockAiPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 1px var(--accent-glow), 0 0 10px rgba(56, 189, 248, 0.14);
+  }
+  50% {
+    box-shadow: 0 0 0 1px var(--accent), 0 0 16px rgba(56, 189, 248, 0.28);
+  }
+}
+
+.devdock-ai-streaming {
+  animation: devdockAiPulse 3.2s ease-in-out infinite;
+}
+
+[data-visual-fx="minimal"] .devdock-ai-streaming {
+  animation: none;
+}
+
+/* Telemetry heartbeat indicator dot */
+@keyframes devdockHeartbeat {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.5;
+    transform: scale(0.88);
+  }
+}
+
+.devdock-heartbeat {
+  animation: devdockHeartbeat 3s ease-in-out infinite;
+}
+
+[data-visual-fx="minimal"] .devdock-heartbeat {
+  animation: none;
 }
 
 @keyframes devdockPopIn {
@@ -459,6 +710,7 @@ textarea:-webkit-autofill {
 }
 
 .dark .monaco-editor .devdock-sql-run-glyph::before,
+[data-theme-preset="telemetry"] .monaco-editor .devdock-sql-run-glyph::before,
 [data-theme-preset="graphite"] .monaco-editor .devdock-sql-run-glyph::before,
 [data-theme-preset="aurora"] .monaco-editor .devdock-sql-run-glyph::before {
   background-color: rgba(52, 211, 153, 0.14);
@@ -471,6 +723,7 @@ textarea:-webkit-autofill {
 }
 
 .dark .monaco-editor .devdock-sql-run-glyph:hover::before,
+[data-theme-preset="telemetry"] .monaco-editor .devdock-sql-run-glyph:hover::before,
 [data-theme-preset="graphite"] .monaco-editor .devdock-sql-run-glyph:hover::before,
 [data-theme-preset="aurora"] .monaco-editor .devdock-sql-run-glyph:hover::before {
   background-color: rgba(52, 211, 153, 0.26);
@@ -514,6 +767,7 @@ textarea:-webkit-autofill {
 }
 
 .dark .devdock-sql-hover-mark,
+[data-theme-preset="telemetry"] .devdock-sql-hover-mark,
 [data-theme-preset="graphite"] .devdock-sql-hover-mark,
 [data-theme-preset="aurora"] .devdock-sql-hover-mark {
   background-color: rgba(234, 179, 8, 0.35);
@@ -525,6 +779,7 @@ textarea:-webkit-autofill {
 }
 
 .dark .devdock-sql-hover-mark[data-sql-hover-active="true"],
+[data-theme-preset="telemetry"] .devdock-sql-hover-mark[data-sql-hover-active="true"],
 [data-theme-preset="graphite"] .devdock-sql-hover-mark[data-sql-hover-active="true"],
 [data-theme-preset="aurora"] .devdock-sql-hover-mark[data-sql-hover-active="true"] {
   background-color: rgba(234, 179, 8, 0.65);

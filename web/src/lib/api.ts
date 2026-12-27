@@ -817,6 +817,12 @@ export const api = {
       body: JSON.stringify({ root, path }),
     }),
 
+  fsOpen: (root: string, path: string) =>
+    request<{ ok: boolean }>('/api/v1/fs/open', {
+      method: 'POST',
+      body: JSON.stringify({ root, path }),
+    }),
+
   // Kafka Driver
   kafkaOverview: (connId: string) =>
     request<KafkaOverview>(`/api/v1/kafka/${encodeURIComponent(connId)}/overview`),
