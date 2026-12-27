@@ -135,19 +135,23 @@ export const EnvTopBar: React.FC<EnvTopBarProps> = ({
       <header
         onMouseDown={handleHeaderMouseDown}
         onDoubleClick={handleHeaderDoubleClick}
-        className={`relative flex h-11 items-center justify-between gap-3 overflow-hidden border-b border-[var(--chrome-border)] bg-[var(--chrome-bg)] text-[var(--chrome-text)] ${
+        className={`relative z-30 flex h-11 items-center justify-between gap-3 border-b border-[var(--chrome-border)] bg-[var(--chrome-bg)] text-[var(--chrome-text)] ${
           isMacNative ? 'macos-titlebar-inset pr-3' : 'px-3'
         }`}
       >
-        {/* Whisper-soft optical downward ambient glow tied to environment safety */}
+        {/* Whisper-soft optical downward ambient glow tied to environment safety (clipped in its own backdrop layer so dropdowns never clip) */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-11 transition-all duration-300"
-          style={{
-            background: ambientWashGradient,
-            opacity: 'calc(var(--fx-wash-opacity, 0.2) * var(--fx-mult, 1))',
-          }}
-        />
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+        >
+          <div
+            className="absolute inset-x-0 top-0 h-11 transition-all duration-300"
+            style={{
+              background: ambientWashGradient,
+              opacity: 'calc(var(--fx-wash-opacity, 0.2) * var(--fx-mult, 1))',
+            }}
+          />
+        </div>
 
         {/* Left: Sidebar toggle, Brand, Custom Environment Switcher & Read-Only Guard */}
         <div className="relative z-10 flex items-center gap-2 min-w-0">
