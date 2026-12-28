@@ -1,6 +1,15 @@
 package sqldriver
 
-import "testing"
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/csv"
+	"fmt"
+	"testing"
+
+	_ "modernc.org/sqlite"
+)
 
 func TestIsQuerySQL(t *testing.T) {
 	cases := []struct {
@@ -101,5 +110,88 @@ INSERT INTO sys_user (Id, Name) VALUES (3, 'f')
 	got := SplitSQLStatements(script)
 	if len(got) != 3 {
 		t.Fatalf("expected 3 statements, got %d: %#v", len(got), got)
+	}
+}
+
+func TestStreamQueryToCSVExceeds10kAndTruncatesCleanly(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer db.Close()
+
+	if _, err := db.Exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY, company TEXT, note TEXT)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO orders (id, company, note) VALUES (?, ?, ?)`)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	const totalRows = 12500
+	for i := 1; i <= totalRows; i++ {
+		var note any
+		if i%3 == 0 {
+			note = nil
+		} else {
+			note = fmt.Sprintf(`备注,%d "含引号"`, i)
+		}
+		if _, err := stmt.Exec(i, fmt.Sprintf("公司_%d", i), note); err != nil {
+			t.Fatalf("insert %d: %v", i, err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	// 1. Export all 12,500 rows (exceeds UI 10,000 limit)
+	var buf bytes.Buffer
+	res, err := streamQueryToCSV(context.Background(), db, "SELECT id, company, note FROM orders ORDER BY id", 500000, &buf)
+	if err != nil {
+		t.Fatalf("streamQueryToCSV full failed: %v", err)
+	}
+	if res.RowCount != totalRows || res.Truncated {
+		t.Fatalf("expected %d rows truncated=false, got rows=%d truncated=%v", totalRows, res.RowCount, res.Truncated)
+	}
+	raw := buf.Bytes()
+	if !bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}) {
+		t.Fatalf("missing UTF-8 BOM prefix")
+	}
+	records, err := csv.NewReader(bytes.NewReader(raw[3:])).ReadAll()
+	if err != nil {
+		t.Fatalf("parse csv: %v", err)
+	}
+	if len(records) != totalRows+1 {
+		t.Fatalf("expected %d csv lines (header+rows), got %d", totalRows+1, len(records))
+	}
+	if records[0][0] != "id" || records[0][1] != "company" || records[0][2] != "note" {
+		t.Fatalf("unexpected header: %#v", records[0])
+	}
+	if records[1][1] != "公司_1" || records[1][2] != `备注,1 "含引号"` {
+		t.Fatalf("unexpected row 1: %#v", records[1])
+	}
+	if records[3][2] != "" {
+		t.Fatalf("expected NULL note on row 3 to be empty string, got %q", records[3][2])
+	}
+
+	// 2. Cap at maxRows=120 -> truncated=true, exact 120 data rows
+	buf.Reset()
+	resCap, err := streamQueryToCSV(context.Background(), db, "SELECT id, company, note FROM orders ORDER BY id", 120, &buf)
+	if err != nil {
+		t.Fatalf("streamQueryToCSV capped failed: %v", err)
+	}
+	if resCap.RowCount != 120 || !resCap.Truncated {
+		t.Fatalf("expected 120 rows truncated=true, got rows=%d truncated=%v", resCap.RowCount, resCap.Truncated)
+	}
+	capRecords, err := csv.NewReader(bytes.NewReader(buf.Bytes()[3:])).ReadAll()
+	if err != nil {
+		t.Fatalf("parse capped csv: %v", err)
+	}
+	if len(capRecords) != 121 {
+		t.Fatalf("expected 121 csv lines (header+120), got %d", len(capRecords))
 	}
 }

@@ -105,6 +105,43 @@ function methodColorClass(method: HTTPMethod): string {
   }
 }
 
+function methodPillClass(method: HTTPMethod): string {
+  switch (method) {
+    case 'GET':
+      return 'bg-[var(--success-soft)] text-[var(--success)]';
+    case 'POST':
+      return 'bg-[var(--warning-soft)] text-[var(--warning)]';
+    case 'PUT':
+    case 'PATCH':
+      return 'bg-[var(--accent-soft)] text-[var(--accent)]';
+    case 'DELETE':
+      return 'bg-[var(--danger-soft)] text-[var(--danger)]';
+    default:
+      return 'bg-[var(--bg-hover)] text-[var(--text-secondary)]';
+  }
+}
+
+function shortMethodLabel(method: HTTPMethod): string {
+  if (method === 'DELETE') return 'DEL';
+  if (method === 'OPTIONS') return 'OPT';
+  return method;
+}
+
+function formatCompactUrlPath(rawUrl: string): string {
+  const s = rawUrl.trim();
+  if (!s) return '/';
+  // Handle {{var}}/path templates cleanly
+  const tplMatch = /^\{\{[^}]+\}\}(\/.*)$/.exec(s);
+  if (tplMatch) return tplMatch[1];
+  try {
+    const u = new URL(s);
+    const combined = `${u.pathname || '/'}${u.search || ''}`;
+    return combined === '/' ? u.host : combined;
+  } catch {
+    return s.replace(/^https?:\/\/[^/]+/i, '') || s;
+  }
+}
+
 function statusBadgeClass(code: number): string {
   if (code >= 200 && code < 300) return 'bg-[var(--success-soft)] text-[var(--success)]';
   if (code >= 300 && code < 400) return 'bg-[var(--accent-soft)] text-[var(--accent)]';
@@ -1019,64 +1056,83 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
 
   return (
     <div className="flex h-full overflow-hidden bg-[var(--bg-canvas)] text-xs">
-      {/* Left Sidebar: Saved Collections & History */}
+      {/* Left Sidebar: Saved Collections & History (Option B Compact IDE Tree) */}
       {sidebarOpen && (
-        <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none">
-          <div className="flex h-10 shrink-0 items-center justify-between gap-2 px-2.5">
-            <div className="flex flex-1 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-shell)] p-0.5 text-[11px]">
+        <aside className="flex w-[272px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none">
+          <div className="space-y-1.5 border-b border-[var(--border-subtle)] p-2">
+            <div className="flex items-center gap-1.5">
+              <div className="flex flex-1 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-shell)] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setSidebarTab('saved')}
+                  className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 cursor-pointer transition-colors ${
+                    sidebarTab === 'saved'
+                      ? 'bg-[var(--bg-panel)] font-medium text-[var(--text-primary)] shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <FolderOpen className="h-3 w-3 shrink-0" />
+                  <span>收藏</span>
+                  <span className="font-mono-code text-[10.5px] opacity-65 tabular-nums">
+                    ({savedList.length})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidebarTab('history')}
+                  className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 cursor-pointer transition-colors ${
+                    sidebarTab === 'history'
+                      ? 'bg-[var(--bg-panel)] font-medium text-[var(--text-primary)] shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <History className="h-3 w-3 shrink-0" />
+                  <span>历史</span>
+                  <span className="font-mono-code text-[10.5px] opacity-65 tabular-nums">
+                    ({historyList.length})
+                  </span>
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() => setSidebarTab('saved')}
-                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 cursor-pointer transition-colors ${
-                  sidebarTab === 'saved'
-                    ? 'bg-[var(--bg-panel)] font-medium text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
+                onClick={() => {
+                  setDraft(emptyDraft());
+                  setResult(null);
+                  setExecError(null);
+                }}
+                title="新建空白请求"
+                aria-label="新建空白请求"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
               >
-                <FolderOpen className="h-3 w-3 shrink-0" />
-                <span>收藏</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSidebarTab('history')}
-                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 cursor-pointer transition-colors ${
-                  sidebarTab === 'history'
-                    ? 'bg-[var(--bg-panel)] font-medium text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <History className="h-3 w-3 shrink-0" />
-                <span>历史</span>
+                <Plus className="h-3.5 w-3.5" strokeWidth={2} />
               </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setDraft(emptyDraft());
-                setResult(null);
-                setExecError(null);
-              }}
-              title="新建空白请求"
-              aria-label="新建空白请求"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-            >
-              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-            </button>
-          </div>
 
-          <div className="px-2.5 pb-2">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" strokeWidth={1.75} />
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+                strokeWidth={1.75}
+              />
               <input
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
-                placeholder="筛选接口名或 URL..."
-                className="h-7 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-shell)] pl-7 pr-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)] transition-colors"
+                placeholder="搜索接口或路径..."
+                className="h-7 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] pl-7 pr-6 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)] transition-colors"
               />
+              {searchText && (
+                <button
+                  type="button"
+                  onClick={() => setSearchText('')}
+                  aria-label="清除筛选"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-1">
+          <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
             {sidebarTab === 'saved' ? (
               filteredSaved.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[var(--border-strong)] mx-0.5 mt-1 px-3 py-6 text-center text-[11px] text-[var(--text-muted)]">
@@ -1084,7 +1140,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                 </div>
               ) : (
                 (() => {
-                  const renderSavedRow = (item: HTTPSavedRequest, indented = false) => {
+                  const renderSavedRow = (item: HTTPSavedRequest) => {
                     const active = draft.savedId === item.id;
                     return (
                       <div
@@ -1095,31 +1151,30 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                           setResult(null);
                           setExecError(null);
                         }}
-                        className={`group relative flex items-start gap-2 rounded-lg py-1.5 pr-2 cursor-pointer ${
-                          indented ? 'pl-5' : 'pl-2'
-                        } ${
+                        className={`group relative flex items-center gap-2 rounded-lg px-2 py-1.5 cursor-pointer transition-colors ${
                           active
                             ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                             : 'hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]'
                         }`}
                       >
                         <span
-                          className={`mt-px w-10 shrink-0 font-mono-code text-[11px] font-semibold ${methodColorClass(
+                          className={`w-10 shrink-0 rounded py-0.5 text-center font-mono-code text-[10px] font-bold leading-none ${methodPillClass(
                             item.method
                           )}`}
                         >
-                          {item.method}
+                          {shortMethodLabel(item.method)}
                         </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[12px] leading-snug font-medium text-[var(--text-primary)]">
-                            {item.name}
-                          </div>
-                          <div className="truncate font-mono-code text-[11px] leading-snug text-[var(--text-muted)]">
-                            {item.url}
-                          </div>
-                        </div>
+                        <span
+                          className={`min-w-0 flex-1 truncate text-xs leading-snug ${
+                            active
+                              ? 'font-semibold text-[var(--text-primary)]'
+                              : 'font-medium text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {item.name}
+                        </span>
                         <div
-                          className={`absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 rounded-md px-0.5 py-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto ${
+                          className={`absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 rounded-md px-0.5 py-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto ${
                             active ? 'bg-[var(--bg-active)]' : 'bg-[var(--bg-hover)]'
                           }`}
                         >
@@ -1131,7 +1186,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                             }}
                             title="修改名称或分组"
                             aria-label={`编辑接口 ${item.name}`}
-                            className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--accent)] cursor-pointer"
+                            className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-panel)] hover:text-[var(--accent)] cursor-pointer"
                           >
                             <Pencil className="h-3 w-3" />
                           </button>
@@ -1143,7 +1198,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                             }}
                             title="删除接口"
                             aria-label={`删除接口 ${item.name}`}
-                            className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer"
+                            className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -1158,7 +1213,7 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                       {groupedSaved.namedGroups.map(({ folder, items }) => {
                         const isCollapsed = Boolean(collapsedFolders[folder]) && !searchText.trim();
                         return (
-                          <div key={folder} className="space-y-0.5">
+                          <div key={folder}>
                             <div
                               onClick={() =>
                                 setCollapsedFolders((prev) => ({ ...prev, [folder]: !isCollapsed }))
@@ -1170,16 +1225,22 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                                 const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 160));
                                 setFolderCtxMenu({ folder, x, y });
                               }}
-                              className="group relative flex h-7 w-full items-center justify-between gap-1.5 rounded-lg px-1.5 text-left text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                              className="group relative flex h-7 w-full items-center justify-between gap-1.5 rounded-lg bg-[var(--bg-hover)]/75 px-2 text-left text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                             >
-                              <span className="flex items-center gap-1.5 min-w-0 pr-16">
+                              <span className="flex items-center gap-1.5 min-w-0 pr-8 group-hover:pr-16">
                                 {isCollapsed ? (
                                   <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                                 ) : (
                                   <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                                 )}
-                                <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ds-http)]" strokeWidth={1.85} />
+                                <Folder
+                                  className="h-3.5 w-3.5 shrink-0 text-[var(--ds-http)]"
+                                  strokeWidth={1.85}
+                                />
                                 <span className="truncate">{folder}</span>
+                              </span>
+                              <span className="font-mono-code text-[11px] font-medium text-[var(--text-muted)] tabular-nums group-hover:opacity-0 transition-opacity">
+                                {items.length}
                               </span>
                               <div className="absolute right-1 flex items-center gap-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
                                 <button
@@ -1221,8 +1282,8 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                               </div>
                             </div>
                             {!isCollapsed && (
-                              <div className="space-y-0.5">
-                                {items.map((item) => renderSavedRow(item, true))}
+                              <div className="ml-3.5 mt-1 space-y-0.5 border-l border-[var(--border-strong)]/60 pl-2">
+                                {items.map((item) => renderSavedRow(item))}
                               </div>
                             )}
                           </div>
@@ -1230,13 +1291,18 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                       })}
 
                       {groupedSaved.ungrouped.length > 0 && (
-                        <div className="space-y-0.5">
+                        <div>
                           {hasFolders && (
-                            <div className="px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-[var(--text-muted)]">
-                              未分组
+                            <div className="flex items-center justify-between px-2 pt-1.5 pb-1 text-[11px] font-medium text-[var(--text-muted)]">
+                              <span>未分组</span>
+                              <span className="font-mono-code tabular-nums">
+                                {groupedSaved.ungrouped.length}
+                              </span>
                             </div>
                           )}
-                          {groupedSaved.ungrouped.map((item) => renderSavedRow(item, false))}
+                          <div className="space-y-0.5">
+                            {groupedSaved.ungrouped.map((item) => renderSavedRow(item))}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1246,14 +1312,15 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
             ) : (
               <>
                 {historyList.length > 0 && (
-                  <div className="flex justify-end px-1 pb-1">
+                  <div className="flex items-center justify-between px-1 pb-0.5 text-[11px] text-[var(--text-muted)]">
+                    <span className="tabular-nums">共 {filteredHistory.length} 条记录</span>
                     <button
                       type="button"
                       onClick={async () => {
                         await api.clearHTTPHistory();
                         setHistoryList([]);
                       }}
-                      className="text-[11px] text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                      className="text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
                     >
                       清空历史
                     </button>
@@ -1264,46 +1331,51 @@ export const HTTPWorkspace: React.FC<HTTPWorkspaceProps> = ({ env, onRefreshBoot
                     暂无调用历史
                   </div>
                 ) : (
-                  filteredHistory.map((h) => (
-                    <button
-                      key={h.id}
-                      type="button"
-                      onClick={() => restoreFromHistory(h)}
-                      className="w-full rounded-lg px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={`w-10 shrink-0 font-mono-code text-[11px] font-semibold ${methodColorClass(
-                              h.method
-                            )}`}
-                          >
-                            {h.method}
-                          </span>
-                          <span className="truncate font-mono-code text-[11px] text-[var(--text-primary)]">
-                            {h.url}
+                  <div className="space-y-1">
+                    {filteredHistory.map((h) => (
+                      <button
+                        key={h.id}
+                        type="button"
+                        title={`${h.method} ${h.url}`}
+                        onClick={() => restoreFromHistory(h)}
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1.5 text-left hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40 cursor-pointer transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-10 shrink-0 rounded py-0.5 text-center font-mono-code text-[10px] font-bold leading-none ${methodPillClass(
+                                h.method
+                              )}`}
+                            >
+                              {shortMethodLabel(h.method)}
+                            </span>
+                            <span className="truncate font-mono-code text-[11.5px] text-[var(--text-primary)]">
+                              {formatCompactUrlPath(h.url)}
+                            </span>
+                          </div>
+                          {h.status_code > 0 ? (
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 font-mono-code text-[10px] font-semibold leading-none ${statusBadgeClass(
+                                h.status_code
+                              )}`}
+                            >
+                              {h.status_code}
+                            </span>
+                          ) : (
+                            <span className="shrink-0 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 font-mono-code text-[10px] font-semibold leading-none text-[var(--danger)]">
+                              ERR
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 flex items-center justify-between pl-12 font-mono-code text-[10.5px] text-[var(--text-muted)] tabular-nums">
+                          <span>{h.duration_ms}ms</span>
+                          <span>
+                            {new Date(h.created_at).toLocaleTimeString('zh-CN', { hour12: false })}
                           </span>
                         </div>
-                        {h.status_code > 0 ? (
-                          <span
-                            className={`shrink-0 rounded px-1.5 py-px font-mono-code text-[11px] ${statusBadgeClass(
-                              h.status_code
-                            )}`}
-                          >
-                            {h.status_code}
-                          </span>
-                        ) : (
-                          <span className="shrink-0 rounded bg-[var(--danger-soft)] px-1.5 py-px font-mono-code text-[11px] text-[var(--danger)]">
-                            ERR
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-0.5 flex items-center justify-between pl-12 font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
-                        <span>{h.duration_ms}ms</span>
-                        <span>{new Date(h.created_at).toLocaleTimeString('zh-CN', { hour12: false })}</span>
-                      </div>
-                    </button>
-                  ))
+                      </button>
+                    ))}
+                  </div>
                 )}
               </>
             )}

@@ -170,6 +170,16 @@ export interface SQLExecResult {
   truncated: boolean;
 }
 
+export interface SQLExportCSVResult {
+  filename: string;
+  download_url: string;
+  row_count: number;
+  truncated: boolean;
+  max_rows: number;
+  size_bytes: number;
+  duration_ms: number;
+}
+
 export interface RedisKeySummary {
   key: string;
   type: string;

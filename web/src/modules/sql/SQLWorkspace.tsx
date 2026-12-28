@@ -20,6 +20,7 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  Database,
   Download,
   FileCode2,
   FilePlus2,
@@ -150,6 +151,7 @@ interface SubTabExecState {
   error: string;
   lastLimit: number;
   executedSQL?: string;
+  executedDB?: string;
   totalRows?: number | null;
 }
 
@@ -389,6 +391,11 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     y: number;
   } | null>(null);
   const subTabCtxRef = useRef<HTMLDivElement | null>(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const [exportingFull, setExportingFull] = useState(false);
+  const [exportElapsedSec, setExportElapsedSec] = useState(0);
+  const exportAbortRef = useRef<AbortController | null>(null);
 
   const activeSubTab = useMemo(
     () => subTabs.find((t) => t.id === activeSubTabId) || subTabs[0] || null,
@@ -598,17 +605,19 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const crossDbTablesCacheRef = useRef<Map<string, SQLTableInfo[]>>(new Map());
   const inflightDbTablesRef = useRef<Map<string, Promise<SQLTableInfo[]>>>(new Map());
 
-  // Dismiss context menus on outside click / Escape
+  // Dismiss context menus & export dropdown on outside click / Escape
   useEffect(() => {
-    if (!tableCtxMenu && !subTabCtxMenu && !resultCtxMenu) return;
+    if (!tableCtxMenu && !subTabCtxMenu && !resultCtxMenu && !exportMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       if (tableCtxRef.current && tableCtxRef.current.contains(e.target as Node)) return;
       if (subTabCtxRef.current && subTabCtxRef.current.contains(e.target as Node)) return;
       if (resultCtxRef.current && resultCtxRef.current.contains(e.target as Node)) return;
+      if (exportMenuRef.current && exportMenuRef.current.contains(e.target as Node)) return;
       setTableCtxMenu(null);
       setSubTabCtxMenu(null);
       setResultCtxMenu(null);
       setResultSubmenuOpen(false);
+      setExportMenuOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -616,6 +625,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         setSubTabCtxMenu(null);
         setResultCtxMenu(null);
         setResultSubmenuOpen(false);
+        setExportMenuOpen(false);
       }
     };
     const closeAll = () => {
@@ -623,6 +633,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       setSubTabCtxMenu(null);
       setResultCtxMenu(null);
       setResultSubmenuOpen(false);
+      setExportMenuOpen(false);
     };
     window.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
@@ -634,7 +645,23 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       window.removeEventListener('resize', closeAll);
       window.removeEventListener('blur', closeAll);
     };
-  }, [tableCtxMenu, subTabCtxMenu, resultCtxMenu]);
+  }, [tableCtxMenu, subTabCtxMenu, resultCtxMenu, exportMenuOpen]);
+
+  // Live elapsed timer during backend streaming full CSV export
+  useEffect(() => {
+    if (!exportingFull) return;
+    const timer = window.setInterval(() => {
+      setExportElapsedSec((sec) => sec + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [exportingFull]);
+
+  // Abort any in-flight full export when switching/unmounting workspace
+  useEffect(() => {
+    return () => {
+      exportAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     setSelectedRows([]);
@@ -1760,6 +1787,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             error: '',
             lastLimit: maxRows,
             executedSQL: trimmed,
+            executedDB: activeDB,
             totalRows: null,
           },
         }));
@@ -2860,15 +2888,57 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     setCellInspectorExpanded(true);
   };
 
-  const handleExportCSV = async () => {
-    if (!execResult || !execResult.is_query) return;
-    const rowsToExport = processedRows.map((item) => item.row);
+  const buildExportTimestamp = () => {
     const now = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
-    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  };
+
+  const formatExportBytes = (bytes: number): string => {
+    if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes))} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  };
+
+  const triggerFileDownload = (downloadUrl: string, filename: string) => {
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const fullExportTarget = useMemo(() => {
+    if (!execResult?.is_query) return null;
+    if (isTableMode && activeTableName) {
+      const qualified = activeTableDB
+        ? `\`${activeTableDB.replace(/`/g, '``')}\`.\`${activeTableName.replace(/`/g, '``')}\``
+        : `\`${activeTableName.replace(/`/g, '``')}\``;
+      return {
+        sql: `SELECT * FROM ${qualified}`,
+        database: activeTableDB || activeDB,
+        isWholeTable: true,
+      };
+    }
+    const executed = currentExec?.executedSQL?.trim();
+    if (!executed) return null;
+    return {
+      sql: executed,
+      database: currentExec?.executedDB ?? activeDB,
+      isWholeTable: false,
+    };
+  }, [execResult, isTableMode, activeTableName, activeTableDB, activeDB, currentExec?.executedSQL, currentExec?.executedDB]);
+
+  const handleExportCSV = async () => {
+    if (!execResult || !execResult.is_query) return;
+    setExportMenuOpen(false);
+    const rowsToExport = processedRows.map((item) => item.row);
     const baseName =
       (isTableMode ? previewTarget?.tableName : undefined) || selectedTable || 'query_result';
-    const filename = `${baseName}_${stamp}.csv`;
+    const filename = `${baseName}_${buildExportTimestamp()}.csv`;
 
     try {
       const res = await api.prepareCSVExport({
@@ -2876,21 +2946,78 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         columns: execResult.columns,
         rows: rowsToExport,
       });
-      const a = document.createElement('a');
-      a.href = res.download_url;
-      a.download = res.filename;
-      a.style.display = 'none';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      triggerFileDownload(res.download_url, res.filename);
       pushToast({
         kind: 'info',
         title: `正在导出 CSV：${res.filename}`,
-        detail: '含 UTF-8 BOM（Excel 可直接打开，无乱码）',
+        detail: `当前结果 ${rowsToExport.length.toLocaleString()} 行 · 含 UTF-8 BOM（Excel 无乱码）`,
       });
     } catch (e) {
       pushToast({ kind: 'error', title: '导出 CSV 失败', detail: (e as Error).message });
     }
+  };
+
+  const handleExportFullCSV = async (maxRowsLimit = 500000) => {
+    if (exportingFull || !fullExportTarget) return;
+    setExportMenuOpen(false);
+    const baseName =
+      (isTableMode ? previewTarget?.tableName : undefined) || selectedTable || 'query_result';
+    const filename = `${baseName}_full_${buildExportTimestamp()}.csv`;
+
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    setExportingFull(true);
+    setExportElapsedSec(0);
+
+    try {
+      const res = await api.sqlExportCSV(
+        connection.id,
+        {
+          database: fullExportTarget.database,
+          sql: fullExportTarget.sql,
+          filename,
+          max_rows: maxRowsLimit,
+        },
+        controller.signal
+      );
+      triggerFileDownload(res.download_url, res.filename);
+      const secText = res.duration_ms >= 1000
+        ? `${(res.duration_ms / 1000).toFixed(1)}s`
+        : `${res.duration_ms}ms`;
+      if (res.truncated) {
+        pushToast({
+          kind: 'warning',
+          title: `已导出前 ${res.row_count.toLocaleString()} 行（达单次上限）`,
+          detail: `${res.filename} · ${formatExportBytes(res.size_bytes)} · 耗时 ${secText}；如需更多数据请按时间或主键分批导出`,
+        });
+      } else {
+        pushToast({
+          kind: 'success',
+          title: `全量导出完成：${res.filename}`,
+          detail: `共 ${res.row_count.toLocaleString()} 行 · ${formatExportBytes(res.size_bytes)} · 耗时 ${secText}（UTF-8 BOM）`,
+        });
+      }
+    } catch (e) {
+      const err = e as Error;
+      if (err.name === 'AbortError') {
+        pushToast({
+          kind: 'info',
+          title: '已取消全量导出',
+          detail: '已中断流式查询并释放后端数据库连接',
+        });
+      } else {
+        pushToast({ kind: 'error', title: '全量导出失败', detail: err.message });
+      }
+    } finally {
+      if (exportAbortRef.current === controller) {
+        exportAbortRef.current = null;
+      }
+      setExportingFull(false);
+    }
+  };
+
+  const handleCancelFullExport = () => {
+    exportAbortRef.current?.abort();
   };
 
   const handleResizeTreeStart = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -4575,15 +4702,118 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             )}
 
             {!resultCollapsed && resultTab === 'data' && execResult?.is_query && (
-              <button
-                type="button"
-                onClick={() => void handleExportCSV()}
-                title="导出当前查询结果为 CSV 文件（含 UTF-8 BOM，Excel 无乱码）"
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-              >
-                <Download className="h-3 w-3" />
-                <span>导出 CSV</span>
-              </button>
+              exportingFull ? (
+                <div className="inline-flex h-6 items-center gap-1.5 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 text-[11px] text-[var(--accent)]">
+                  <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+                  <span className="tabular-nums font-medium">流式导出中 {exportElapsedSec}s</span>
+                  <button
+                    type="button"
+                    onClick={handleCancelFullExport}
+                    title="取消本次全量导出并断开后台数据库查询"
+                    className="ml-0.5 inline-flex h-4 items-center gap-0.5 rounded px-1 text-[10px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer transition-colors"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                    <span>取消</span>
+                  </button>
+                </div>
+              ) : (
+                <div ref={exportMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setExportMenuOpen((v) => !v)}
+                    title={
+                      execResult.truncated
+                        ? '结果已被展示上限截断，点击可选择「导出全部结果（后端流式 CSV）」'
+                        : '导出 CSV（支持当前结果或后端流式全量导出）'
+                    }
+                    className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] cursor-pointer transition-colors ${
+                      exportMenuOpen
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : execResult.truncated
+                          ? 'border-[var(--warning)]/50 bg-[var(--bg-panel)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>导出 CSV</span>
+                    <ChevronDown className={`h-3 w-3 opacity-70 transition-transform ${exportMenuOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {exportMenuOpen && (
+                    <div className="devdock-glass devdock-pop absolute right-0 top-full z-[65] mt-1.5 w-[312px] overflow-hidden rounded-xl border border-[var(--border-strong)] p-1.5 text-left shadow-lg">
+                      <button
+                        type="button"
+                        onClick={() => void handleExportCSV()}
+                        className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                      >
+                        <Download className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-primary)]">
+                            <span>导出当前结果</span>
+                            <span className="font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                              {processedRows.length.toLocaleString()} 行
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                            {resultFilter.trim()
+                              ? '按当前筛选条件立即下载（含 UTF-8 BOM）'
+                              : '基于当前界面结果立即下载（含 UTF-8 BOM）'}
+                          </div>
+                        </div>
+                      </button>
+
+                      {fullExportTarget && (
+                        <>
+                          <div className="my-1 border-t border-[var(--border-subtle)]" />
+                          <button
+                            type="button"
+                            onClick={() => void handleExportFullCSV(500000)}
+                            className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--accent-soft)] cursor-pointer transition-colors"
+                          >
+                            <Database className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-primary)]">
+                                <span>
+                                  {fullExportTarget.isWholeTable ? '导出整张表' : '导出全部结果'}
+                                </span>
+                                <span className="rounded bg-[var(--accent-soft)] px-1.5 py-px text-[10px] font-medium text-[var(--accent)]">
+                                  突破 1 万行
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                                {currentExec?.totalRows != null
+                                  ? `后端流式直出 · 约 ${currentExec.totalRows.toLocaleString()} 行（上限 50 万行）`
+                                  : '后端独立连接流式写盘 · 上限 50 万行 · 不占界面内存'}
+                              </div>
+                            </div>
+                          </button>
+
+                          {currentExec?.totalRows != null && currentExec.totalRows > 500000 && (
+                            <button
+                              type="button"
+                              onClick={() => void handleExportFullCSV(1000000)}
+                              className="mt-0.5 flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--warning-soft)] cursor-pointer transition-colors"
+                            >
+                              <Zap className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--warning)]" />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-primary)]">
+                                  <span>高上限全量导出</span>
+                                  <span className="font-mono-code text-[10px] text-[var(--warning)]">
+                                    上限 100 万行
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                                  总行数超过 50 万，可尝试拉高单次流式导出上限
+                                </div>
+                              </div>
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
             )}
 
             {!resultCollapsed && resultTab === 'data' && execResult?.is_query && execResult.rows.length > 0 && (
@@ -4612,9 +4842,20 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               <div className="flex items-center gap-2.5 font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                 <span>{execResult.duration_ms} ms</span>
                 {execResult.truncated && (
-                  <span className="rounded bg-[var(--warning-soft)] px-1.5 py-px font-sans text-[11px] text-[var(--warning)]">
-                    已截断 {lastLimit} 行
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!exportingFull) {
+                        setResultCollapsed(false);
+                        setResultTab('data');
+                        setExportMenuOpen(true);
+                      }
+                    }}
+                    title={`当前结果仅预览前 ${lastLimit} 行；点击可选择「导出全部结果（后端流式 CSV）」突破 1 万行限制`}
+                    className="rounded bg-[var(--warning-soft)] px-1.5 py-px font-sans text-[11px] text-[var(--warning)] hover:ring-1 hover:ring-[var(--warning)]/50 cursor-pointer transition-all"
+                  >
+                    已截断 {lastLimit} 行 · 导出全部
+                  </button>
                 )}
               </div>
             )}

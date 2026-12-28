@@ -1,10 +1,13 @@
 package sqldriver
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
+	"encoding/csv"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"sync"
@@ -15,6 +18,11 @@ import (
 	"devdock/internal/tunnel"
 
 	"github.com/go-sql-driver/mysql"
+)
+
+const (
+	DefaultExportMaxRows = 500000
+	MaxExportMaxRows     = 1000000
 )
 
 type TableInfo struct {
@@ -57,6 +65,14 @@ type ExecResult struct {
 	StatementCount int              `json:"statement_count,omitempty"`
 	DurationMs     int64            `json:"duration_ms"`
 	Truncated      bool             `json:"truncated"`
+}
+
+type ExportCSVResult struct {
+	Columns    []string `json:"columns"`
+	RowCount   int64    `json:"row_count"`
+	Truncated  bool     `json:"truncated"`
+	MaxRows    int      `json:"max_rows"`
+	DurationMs int64    `json:"duration_ms"`
 }
 
 type TestResult struct {
@@ -487,6 +503,189 @@ func (m *Manager) killMySQLConnection(conn storage.Connection, sec storage.Conne
 	}
 	defer ctrlDB.Close()
 	_, _ = ctrlDB.ExecContext(killCtx, fmt.Sprintf("KILL %d", mysqlConnID))
+}
+
+// ExportQueryToCSV streams a single read-only SQL query directly into dst as a UTF-8 BOM CSV
+// using a dedicated ephemeral database connection, bypassing the 10,000-row UI preview limit
+// while bounding memory usage via row-by-row streaming.
+func (m *Manager) ExportQueryToCSV(
+	ctx context.Context,
+	conn storage.Connection,
+	sec storage.ConnectionSecret,
+	database, query string,
+	maxRows int,
+	timeout time.Duration,
+	dst io.Writer,
+) (ExportCSVResult, error) {
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return ExportCSVResult{}, errors.New("SQL 语句为空")
+	}
+	stmts := SplitSQLStatements(trimmed)
+	if len(stmts) == 0 {
+		return ExportCSVResult{}, errors.New("SQL 语句为空")
+	}
+	if len(stmts) > 1 {
+		return ExportCSVResult{}, errors.New("全量导出仅支持单条只读查询语句，请选中单条 SELECT 语句后导出")
+	}
+	if !isQuerySQL(stmts[0]) {
+		return ExportCSVResult{}, errors.New("全量导出仅支持只读查询语句（SELECT / WITH / SHOW / EXPLAIN）")
+	}
+
+	if maxRows <= 0 {
+		maxRows = DefaultExportMaxRows
+	} else if maxRows > MaxExportMaxRows {
+		maxRows = MaxExportMaxRows
+	}
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	} else if timeout > 15*time.Minute {
+		timeout = 15 * time.Minute
+	}
+
+	db, err := m.openDBWithReadTimeout(conn, sec, database, timeout+10*time.Second)
+	if err != nil {
+		return ExportCSVResult{}, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(0)
+	defer db.Close()
+
+	execCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	sqlConn, err := db.Conn(execCtx)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(execCtx.Err(), context.DeadlineExceeded) {
+			_ = db.Close()
+			return ExportCSVResult{}, fmt.Errorf("导出连接超过 %d 秒，已断开数据库连接", int(timeout.Seconds()))
+		}
+		return ExportCSVResult{}, err
+	}
+
+	var mysqlConnID int64
+	if conn.Type == "mysql" {
+		_ = sqlConn.QueryRowContext(execCtx, "SELECT CONNECTION_ID()").Scan(&mysqlConnID)
+	}
+
+	res, err := streamQueryToCSV(execCtx, sqlConn, stmts[0], maxRows, dst)
+	_ = sqlConn.Close()
+	_ = db.Close()
+
+	if err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(execCtx.Err(), context.DeadlineExceeded)) {
+		m.killMySQLConnection(conn, sec, mysqlConnID)
+		return ExportCSVResult{}, fmt.Errorf("全量导出超过 %d 秒，已断开数据库连接", int(timeout.Seconds()))
+	}
+	if err != nil && (errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)) {
+		m.killMySQLConnection(conn, sec, mysqlConnID)
+		return ExportCSVResult{}, context.Canceled
+	}
+	if res.Truncated && mysqlConnID > 0 {
+		// Best-effort cleanup if the query had a huge explicit LIMIT beyond maxRows.
+		m.killMySQLConnection(conn, sec, mysqlConnID)
+	}
+	return res, err
+}
+
+func streamQueryToCSV(ctx context.Context, exec sqlExecutor, stmt string, maxRows int, dst io.Writer) (ExportCSVResult, error) {
+	if maxRows <= 0 {
+		maxRows = DefaultExportMaxRows
+	} else if maxRows > MaxExportMaxRows {
+		maxRows = MaxExportMaxRows
+	}
+	start := time.Now()
+
+	queryCtx, cancelQuery := context.WithCancel(ctx)
+	defer cancelQuery()
+
+	execSQL := applyQueryLimit(stmt, maxRows)
+	rows, err := exec.QueryContext(queryCtx, execSQL)
+	if err != nil {
+		return ExportCSVResult{}, err
+	}
+	defer rows.Close()
+
+	cols, err := rows.Columns()
+	if err != nil {
+		return ExportCSVResult{}, err
+	}
+
+	bw := bufio.NewWriterSize(dst, 64*1024)
+	// UTF-8 BOM so Microsoft Excel on macOS / Windows displays Chinese cleanly.
+	if _, err := bw.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
+		return ExportCSVResult{}, err
+	}
+
+	cw := csv.NewWriter(bw)
+	if err := cw.Write(cols); err != nil {
+		return ExportCSVResult{}, err
+	}
+
+	rawVals := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range rawVals {
+		ptrs[i] = &rawVals[i]
+	}
+	record := make([]string, len(cols))
+
+	var rowCount int64
+	truncated := false
+	for rows.Next() {
+		if rowCount >= int64(maxRows) {
+			truncated = true
+			// Cancel query context before deferred rows.Close() so the driver aborts immediately
+			// instead of draining remaining unread rows over the network.
+			cancelQuery()
+			break
+		}
+		if rowCount&2047 == 0 {
+			if err := ctx.Err(); err != nil {
+				return ExportCSVResult{}, err
+			}
+		}
+		for i := range rawVals {
+			rawVals[i] = nil
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return ExportCSVResult{}, err
+		}
+		for i := range cols {
+			v := normalizeSQLValue(rawVals[i])
+			if v == nil {
+				record[i] = ""
+			} else {
+				record[i] = fmt.Sprint(v)
+			}
+		}
+		if err := cw.Write(record); err != nil {
+			return ExportCSVResult{}, err
+		}
+		rowCount++
+	}
+	if !truncated {
+		if err := rows.Err(); err != nil {
+			return ExportCSVResult{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return ExportCSVResult{}, err
+		}
+	}
+
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		return ExportCSVResult{}, err
+	}
+	if err := bw.Flush(); err != nil {
+		return ExportCSVResult{}, err
+	}
+
+	return ExportCSVResult{
+		Columns:    cols,
+		RowCount:   rowCount,
+		Truncated:  truncated,
+		MaxRows:    maxRows,
+		DurationMs: time.Since(start).Milliseconds(),
+	}, nil
 }
 
 func (m *Manager) runSQLStatements(ctx context.Context, exec sqlExecutor, query string, maxRows int) (ExecResult, error) {

@@ -53,6 +53,7 @@ import type {
   RedisScanResult,
   SQLColumnInfo,
   SQLExecResult,
+  SQLExportCSVResult,
   SQLRoutineInfo,
   SQLTableInfo,
   SQLTableSchema,
@@ -313,6 +314,17 @@ export const api = {
     request<SQLExecResult>(`/api/v1/sql/${connId}/execute`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  sqlExportCSV: (
+    connId: string,
+    payload: { database?: string; sql: string; filename?: string; max_rows?: number },
+    signal?: AbortSignal
+  ) =>
+    request<SQLExportCSVResult>(`/api/v1/sql/${encodeURIComponent(connId)}/export`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
     }),
 
   // Redis
