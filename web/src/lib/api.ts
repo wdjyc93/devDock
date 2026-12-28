@@ -1060,7 +1060,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  diaryUpdateMoment: (id: string, payload: { content: string; tags?: string[] }) =>
+  diaryUpdateMoment: (
+    id: string,
+    payload: { content: string; tags?: string[]; meta?: Record<string, unknown> }
+  ) =>
     request<DiaryMoment>(`/api/v1/diary/moments/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(payload),

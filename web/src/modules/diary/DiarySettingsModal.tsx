@@ -88,10 +88,10 @@ export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
       );
       pushToast({
         kind: 'success',
-        title: res.mirror_enabled ? '已开启本地 Markdown 镜像' : '已关闭自动镜像',
+        title: res.mirror_enabled ? '已开启本地 Markdown 自动同步' : '已关闭本地自动同步',
         detail: res.mirror_enabled
           ? `已同步 ${res.synced_count} 篇公开日记到 ${res.mirror_dir}`
-          : '现有本地文件不会被删除',
+          : '已同步到本地的 .md 文件不会被删除',
       });
       onChanged();
     } catch (e) {
@@ -107,11 +107,11 @@ export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
       const res = await api.diarySyncMirror();
       pushToast({
         kind: 'success',
-        title: `已全量镜像 ${res.synced_count} 篇公开日记`,
+        title: `已全量同步 ${res.synced_count} 篇公开日记`,
         detail: res.mirror_dir,
       });
     } catch (e) {
-      pushToast({ kind: 'error', title: '镜像同步失败', detail: (e as Error).message });
+      pushToast({ kind: 'error', title: '同步失败', detail: (e as Error).message });
     } finally {
       setSyncingMirror(false);
     }
@@ -208,7 +208,7 @@ export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
             <ShieldCheck className="h-4 w-4 text-[var(--ds-diary)]" />
-            <span>日记存储镜像与隐私锁</span>
+            <span>日记设置</span>
           </div>
           <button
             type="button"
@@ -230,7 +230,7 @@ export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
             }`}
           >
             <HardDrive className="h-3.5 w-3.5" />
-            <span>Markdown 镜像与导出</span>
+            <span>本地同步与导出</span>
           </button>
           <button
             type="button"
@@ -242,7 +242,7 @@ export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
             }`}
           >
             <KeyRound className="h-3.5 w-3.5" />
-            <span>私密加密锁</span>
+            <span>私密密码锁</span>
           </button>
         </div>
 
@@ -253,10 +253,10 @@ export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
                 <label className="flex items-start justify-between gap-3 cursor-pointer">
                   <div>
                     <div className="font-medium text-[var(--text-primary)]">
-                      自动镜像为本地 Markdown 文件
+                      自动保存为本地 Markdown 文件夹
                     </div>
                     <div className="mt-0.5 text-[11px] text-[var(--text-muted)] leading-relaxed">
-                      保存公开日记时自动写入带 YAML Frontmatter 的 `YYYY/MM/YYYY-MM-DD.md`，方便接入 Git / iCloud / Obsidian。私密加密篇不会写入明文镜像。
+                      每次保存公开日记时，自动同步写入 `年/月/日期.md`（带标准 Frontmatter），方便用 Obsidian、VS Code、Git 或 iCloud 备份管理。私密日记不会导出明文。
                     </div>
                   </div>
                   <input
@@ -269,7 +269,7 @@ export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
 
                 <div className="space-y-1.5">
                   <div className="text-[11px] font-medium text-[var(--text-secondary)]">
-                    镜像输出目录
+                    本地同步目录
                   </div>
                   <div className="flex items-center gap-2">
                     <input
@@ -349,7 +349,7 @@ export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
                         : '尚未设置私密锁密码'}
                     </div>
                     <div className="text-[11px] text-[var(--text-muted)]">
-                      PBKDF2-SHA256 + AES-256-GCM 加密，私密日记不进明文检索、不发给 AI、不写入明文镜像。
+                      私密日记在本地高强度加密保存，且自动隔离：不进明文检索、不发给 AI、不同步明文文件。
                     </div>
                   </div>
                 </div>

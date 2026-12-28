@@ -1191,7 +1191,7 @@ func (s *Store) CreateDiaryMoment(in DiaryMomentInput) (DiaryMoment, error) {
 	return m, err
 }
 
-func (s *Store) UpdateDiaryMoment(id string, content string, tags []string) (DiaryMoment, error) {
+func (s *Store) UpdateDiaryMoment(id string, content string, tags []string, meta map[string]any) (DiaryMoment, error) {
 	clean := strings.TrimSpace(content)
 	if clean == "" {
 		return DiaryMoment{}, errors.New("闪念内容不能为空")
@@ -1199,10 +1199,28 @@ func (s *Store) UpdateDiaryMoment(id string, content string, tags []string) (Dia
 	normTags := NormalizeDiaryTags(tags)
 	tagsBytes, _ := json.Marshal(normTags)
 	now := time.Now().UTC()
-	res, err := s.db.Exec(
-		`UPDATE diary_moments SET content = ?, tags_json = ?, updated_at = ? WHERE id = ?`,
-		clean, string(tagsBytes), now, id,
+
+	var (
+		res sql.Result
+		err error
 	)
+	if meta != nil {
+		metaBytes := []byte("{}")
+		if len(meta) > 0 {
+			if b, mErr := json.Marshal(meta); mErr == nil {
+				metaBytes = b
+			}
+		}
+		res, err = s.db.Exec(
+			`UPDATE diary_moments SET content = ?, tags_json = ?, meta_json = ?, updated_at = ? WHERE id = ?`,
+			clean, string(tagsBytes), string(metaBytes), now, id,
+		)
+	} else {
+		res, err = s.db.Exec(
+			`UPDATE diary_moments SET content = ?, tags_json = ?, updated_at = ? WHERE id = ?`,
+			clean, string(tagsBytes), now, id,
+		)
+	}
 	if err != nil {
 		return DiaryMoment{}, err
 	}

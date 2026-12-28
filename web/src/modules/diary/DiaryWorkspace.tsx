@@ -5,7 +5,6 @@ import {
   BookOpen,
   Calendar,
   CalendarRange,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +14,7 @@ import {
   Eye,
   Flame,
   FolderKanban,
+  FolderSync,
   Grid2x2,
   Hash,
   ImagePlus,
@@ -22,10 +22,10 @@ import {
   Lock,
   PanelLeft,
   Pin,
-  Plus,
   Quote,
   Search,
   Settings2,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Unlock,
@@ -48,6 +48,7 @@ import type {
   Project,
 } from '@/types';
 import { DiarySettingsModal } from './DiarySettingsModal';
+import { DiaryTimelinePane, type MomentKind } from './DiaryTimelinePane';
 import { DIARY_CHANGED_EVENT } from './QuickMomentModal';
 import {
   buildMonthGrid,
@@ -69,9 +70,11 @@ interface DiaryWorkspaceProps {
 }
 
 type ViewMode = 'edit' | 'split' | 'read';
+type LayoutMode = 'both' | 'timeline' | 'note';
 type FilterMode = 'all' | 'daily' | 'weekly' | 'pinned';
 
-const VIEW_MODE_KEY = 'devdock.diary.viewMode.v1';
+const VIEW_MODE_KEY = 'devdock.diary.viewMode.v2';
+const LAYOUT_MODE_KEY = 'devdock.diary.layoutMode.v1';
 
 function readInitialViewMode(): ViewMode {
   try {
@@ -80,7 +83,17 @@ function readInitialViewMode(): ViewMode {
   } catch {
     // ignore
   }
-  return 'split';
+  return 'edit';
+}
+
+function readInitialLayoutMode(): LayoutMode {
+  try {
+    const v = localStorage.getItem(LAYOUT_MODE_KEY);
+    if (v === 'both' || v === 'timeline' || v === 'note') return v;
+  } catch {
+    // ignore
+  }
+  return 'both';
 }
 
 function heatBgClass(level: number): string {
@@ -118,7 +131,9 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
   const [calMonth, setCalMonth] = useState<number>(() => Number(todayStr.slice(5, 7)));
   const [calMode, setCalMode] = useState<'month' | 'heatmap'>('month');
   const [focusMode, setFocusMode] = useState(false);
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>(readInitialLayoutMode);
   const [viewMode, setViewMode] = useState<ViewMode>(readInitialViewMode);
+  const [editorUnlockedForBlank, setEditorUnlockedForBlank] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
@@ -151,13 +166,11 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string>('');
-  const [momentsOpen, setMomentsOpen] = useState(true);
-  const [quickMomentText, setQuickMomentText] = useState('');
-  const [addingMoment, setAddingMoment] = useState(false);
   const [tagDraft, setTagDraft] = useState('');
   const [addingTag, setAddingTag] = useState(false);
   const [moodPickerOpen, setMoodPickerOpen] = useState(false);
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
+  const [diaryMenuOpen, setDiaryMenuOpen] = useState(false);
   const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: 'mirror' | 'lock' }>({
     open: false,
     tab: 'mirror',
@@ -204,6 +217,15 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
     setViewMode(next);
     try {
       localStorage.setItem(VIEW_MODE_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const setAndPersistLayoutMode = (next: LayoutMode) => {
+    setLayoutMode(next);
+    try {
+      localStorage.setItem(LAYOUT_MODE_KEY, next);
     } catch {
       // ignore
     }
@@ -286,6 +308,7 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
           setTags([]);
           setLastSavedAt('');
         }
+        setEditorUnlockedForBlank(false);
         setDirty(false);
       } catch (err) {
         pushToast({ kind: 'error', title: '加载日记失败', detail: (err as Error).message });
@@ -598,10 +621,10 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
     await saveEntryNow({ isPrivate: nextPrivate }, true);
     pushToast({
       kind: nextPrivate ? 'info' : 'success',
-      title: nextPrivate ? '已将该篇设为私密加密' : '已解除本篇私密标记',
+      title: nextPrivate ? '已将该篇设为私密' : '已切换为公开日记',
       detail: nextPrivate
-        ? '正文已加密存储，且已自动从明文搜索、AI 上下文与镜像目录隔离'
-        : '本篇已恢复为常规明文日记',
+        ? '正文已加密保存，不会进入明文搜索、不会发给 AI，也不会同步明文文件'
+        : '本篇已恢复为公开日记',
     });
   };
 
@@ -636,24 +659,39 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
 
   // --- Moments actions ---
 
-  const handleAddMoment = async () => {
-    const clean = quickMomentText.trim();
-    if (!clean || addingMoment || scopeType !== 'daily') return;
-    setAddingMoment(true);
+  const handleCreateMoment = async (text: string, kind: MomentKind) => {
+    if (scopeType !== 'daily') return;
     try {
       const m = await api.diaryCreateMoment({
         entry_date: scopeKey,
-        content: clean,
+        content: text,
         source_module: 'manual',
+        meta: { kind, done: false },
       });
       setMoments((prev) => [...prev, m]);
-      setQuickMomentText('');
       void loadCalendar(calYear, calMonth);
       void loadSidebarMeta();
     } catch (err) {
-      pushToast({ kind: 'error', title: '添加闪念失败', detail: (err as Error).message });
-    } finally {
-      setAddingMoment(false);
+      pushToast({ kind: 'error', title: '添加记录失败', detail: (err as Error).message });
+      throw err;
+    }
+  };
+
+  const handleUpdateMoment = async (
+    id: string,
+    nextContent: string,
+    nextTags: string[],
+    nextMeta: Record<string, unknown>
+  ) => {
+    try {
+      const updated = await api.diaryUpdateMoment(id, {
+        content: nextContent,
+        tags: nextTags,
+        meta: nextMeta,
+      });
+      setMoments((prev) => prev.map((m) => (m.id === id ? updated : m)));
+    } catch (err) {
+      pushToast({ kind: 'error', title: '更新记录失败', detail: (err as Error).message });
     }
   };
 
@@ -664,24 +702,56 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
       void loadCalendar(calYear, calMonth);
       void loadSidebarMeta();
     } catch (err) {
-      pushToast({ kind: 'error', title: '删除闪念失败', detail: (err as Error).message });
+      pushToast({ kind: 'error', title: '删除记录失败', detail: (err as Error).message });
     }
+  };
+
+  const handleInsertSingleMoment = (m: DiaryMoment) => {
+    const ts = formatTimeHHMM(m.created_at);
+    const lines = m.content.replace(/\r\n/g, '\n').trim().split('\n');
+    const formatted =
+      lines.length > 1
+        ? `- **${ts}** ${lines[0]}\n\n\`\`\`\n${lines.slice(1).join('\n')}\n\`\`\``
+        : `- **${ts}** ${lines[0]}`;
+    const next = content.trim() ? `${content.trimEnd()}\n${formatted}\n` : `${formatted}\n`;
+    setContent(next);
+    setEditorUnlockedForBlank(true);
+    setDirty(true);
+    if (layoutMode === 'timeline') {
+      setAndPersistLayoutMode('both');
+    }
+    pushToast({ kind: 'success', title: '已插入右侧正文' });
   };
 
   const handleMergeMomentsIntoBody = () => {
     if (moments.length === 0) return;
     const block =
-      '## 闪念归档\n' +
+      '## 今日时间轴归档\n' +
       moments
-        .map(
-          (m) =>
-            `- **${formatTimeHHMM(m.created_at)}**${m.source_module !== 'manual' ? ` \`${m.source_module}\`` : ''} ${m.content}`
-        )
+        .map((m) => {
+          const ts = formatTimeHHMM(m.created_at);
+          const lines = m.content.replace(/\r\n/g, '\n').trim().split('\n');
+          if (lines.length > 1) {
+            return `- **${ts}** ${lines[0]}\n\n\`\`\`\n${lines.slice(1).join('\n')}\n\`\`\``;
+          }
+          return `- **${ts}**${m.source_module !== 'manual' ? ` \`${m.source_module}\`` : ''} ${lines[0]}`;
+        })
         .join('\n');
     const next = content.trim() ? `${content.trimEnd()}\n\n${block}\n` : `${block}\n`;
     setContent(next);
+    setEditorUnlockedForBlank(true);
     setDirty(true);
-    pushToast({ kind: 'success', title: `已将 ${moments.length} 条闪念插入正文` });
+    if (layoutMode === 'timeline') {
+      setAndPersistLayoutMode('both');
+    }
+    pushToast({ kind: 'success', title: `已将 ${moments.length} 条记录插入正文` });
+  };
+
+  const handleCopyMoment = (text: string) => {
+    void navigator.clipboard
+      ?.writeText(text)
+      .then(() => pushToast({ kind: 'success', title: '已复制记录内容' }))
+      .catch(() => {});
   };
 
   // --- Editor helpers (insert snippet, upload pasted image, toggle todo checkbox) ---
@@ -745,7 +815,7 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
   const handleDeleteEntry = async (item: DiaryEntrySummary) => {
     const ok = await confirmAction({
       title: `删除日记「${item.title || item.scope_key}」？`,
-      description: '删除后不可恢复，关联的本地镜像文件也会同步移除。',
+      description: '删除后不可恢复，如已开启本地 Markdown 同步，对应文件也会一并移除。',
       confirmText: '确认删除',
       danger: true,
     });
@@ -814,6 +884,23 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
   }, [calendarDays]);
 
   const monthCells = useMemo(() => buildMonthGrid(calYear, calMonth), [calYear, calMonth]);
+
+  const monthStats = useMemo(() => {
+    const daysInMonth = new Date(calYear, calMonth, 0).getDate();
+    let activeDays = 0;
+    let totalWords = 0;
+    let totalMoments = 0;
+    calendarDays.forEach((d) => {
+      if (d.has_entry || d.moment_count > 0) activeDays++;
+      totalWords += d.word_count || 0;
+      totalMoments += d.moment_count || 0;
+    });
+    const pct =
+      activeDays > 0 ? Math.max(6, Math.min(100, Math.round((activeDays / daysInMonth) * 100))) : 0;
+    const isCurrentMonth =
+      calYear === Number(todayStr.slice(0, 4)) && calMonth === Number(todayStr.slice(5, 7));
+    return { daysInMonth, activeDays, totalWords, totalMoments, pct, isCurrentMonth };
+  }, [calendarDays, calYear, calMonth, todayStr]);
 
   const heatmapCells = useMemo(() => {
     const map = new Map<string, DiaryCalendarDay>();
@@ -942,54 +1029,105 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
           {/* Calendar or Heatmap */}
           <div className="border-b border-[var(--border-subtle)] p-2.5">
             {calMode === 'month' ? (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => shiftMonth(-1)}
-                      className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                    </button>
-                    <span className="font-medium text-[var(--text-primary)] tabular-nums">
-                      {calYear} 年 {calMonth} 月
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => shiftMonth(1)}
-                      className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
+              <div className="diary-cal-card overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-panel)]">
+                {/* Soft Tinted Header */}
+                <div className="diary-cal-header border-b border-[var(--border-subtle)] px-3 pt-2.5 pb-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-[15px] font-bold tracking-tight text-[var(--text-primary)] tabular-nums">
+                        {calMonth}月
+                      </span>
+                      <span className="font-mono-code text-[11px] font-medium text-[var(--text-muted)] tabular-nums">
+                        {calYear}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="inline-flex items-center gap-0.5 rounded-full bg-[var(--warning-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--warning)] tabular-nums"
+                        title={`最长连续记录 ${stats?.longest_streak ?? 0} 天`}
+                      >
+                        <Flame className="h-3 w-3 shrink-0" />
+                        <span>{stats?.current_streak ?? 0}天</span>
+                      </span>
+
+                      <div className="inline-flex items-center overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)]">
+                        {!monthStats.isCurrentMonth && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCalYear(Number(todayStr.slice(0, 4)));
+                                setCalMonth(Number(todayStr.slice(5, 7)));
+                              }}
+                              title="回到本月"
+                              className="px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                            >
+                              今
+                            </button>
+                            <span className="h-3 w-px bg-[var(--border-subtle)]" />
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          aria-label="上个月"
+                          onClick={() => shiftMonth(-1)}
+                          className="flex h-5 w-5 items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="h-3 w-px bg-[var(--border-subtle)]" />
+                        <button
+                          type="button"
+                          aria-label="下个月"
+                          onClick={() => shiftMonth(1)}
+                          className="flex h-5 w-5 items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <span
-                    className="inline-flex items-center gap-0.5 rounded-md bg-[var(--warning-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--warning)] tabular-nums"
-                    title={`最长连续记录 ${stats?.longest_streak ?? 0} 天`}
-                  >
-                    <Flame className="h-3 w-3" />
-                    <span>连续 {stats?.current_streak ?? 0} 天</span>
-                  </span>
                 </div>
 
-                <div className="grid grid-cols-7 gap-0.5 text-center text-[11px] text-[var(--text-muted)]">
-                  <span>一</span>
-                  <span>二</span>
-                  <span>三</span>
-                  <span>四</span>
-                  <span>五</span>
-                  <span>六</span>
-                  <span>日</span>
+                {/* Weekday Capsule Strip */}
+                <div className="px-2.5 pt-2 pb-1">
+                  <div className="grid grid-cols-7 rounded-lg bg-[var(--bg-canvas)] py-1 text-center text-[11px] font-medium">
+                    <span className="text-[var(--text-muted)]">一</span>
+                    <span className="text-[var(--text-muted)]">二</span>
+                    <span className="text-[var(--text-muted)]">三</span>
+                    <span className="text-[var(--text-muted)]">四</span>
+                    <span className="text-[var(--text-muted)]">五</span>
+                    <span className="text-[var(--ds-diary)]/85">六</span>
+                    <span className="text-[var(--ds-diary)]/85">日</span>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-7 gap-1 text-center text-[11px]">
+                {/* 32px Layered Day Grid */}
+                <div className="grid grid-cols-7 gap-1 px-2.5 py-1.5 text-center">
                   {monthCells.map((cell, idx) => {
                     if (!cell.date) {
-                      return <span key={`blank-${idx}`} className="h-6" />;
+                      return <span key={`blank-${idx}`} className="h-8" />;
                     }
+                    const isWeekend = idx % 7 >= 5;
                     const dayInfo = calDayMap.get(cell.date);
+                    const hasEntry = Boolean(dayInfo?.has_entry);
+                    const hasMoment = Boolean(dayInfo && dayInfo.moment_count > 0);
+                    const hasActivity = hasEntry || hasMoment;
                     const isSelected = scopeType === 'daily' && scopeKey === cell.date;
                     const isToday = cell.date === todayStr;
+
+                    const dotPrimaryColor = dayInfo?.is_private
+                      ? 'var(--warning)'
+                      : hasEntry
+                        ? isSelected
+                          ? '#fbcfe8'
+                          : 'var(--ds-diary)'
+                        : isSelected
+                          ? '#bae6fd'
+                          : 'var(--accent)';
+                    const showSecondDot = hasEntry && hasMoment;
+
                     return (
                       <button
                         key={cell.date}
@@ -997,53 +1135,106 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
                         onClick={() => void navigateToEntry('daily', cell.date!)}
                         title={
                           dayInfo
-                            ? `${cell.date} · ${dayInfo.has_entry ? `${dayInfo.word_count} 字` : ''}${dayInfo.moment_count ? ` ${dayInfo.moment_count} 条闪念` : ''}`
+                            ? `${cell.date}${hasEntry ? ` · ${dayInfo.word_count} 字` : ''}${hasMoment ? ` · ${dayInfo.moment_count} 条闪念` : ''}${dayInfo.is_private ? ' · 私密加密' : ''}`
                             : cell.date
                         }
-                        className={`relative flex h-6 flex-col items-center justify-center rounded-md transition-colors cursor-pointer tabular-nums ${
+                        style={
                           isSelected
-                            ? 'bg-[var(--accent)] font-semibold text-white'
+                            ? {
+                                background: 'linear-gradient(135deg, var(--accent), #4f46e5)',
+                                boxShadow: '0 3px 10px -2px var(--accent-glow)',
+                              }
+                            : undefined
+                        }
+                        className={`flex h-8 flex-col items-center justify-center rounded-lg transition-all cursor-pointer tabular-nums ${
+                          isSelected
+                            ? 'font-semibold text-white'
                             : isToday
-                              ? 'border border-[var(--accent)] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)]'
-                              : dayInfo?.has_entry || dayInfo?.moment_count
-                                ? 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                                : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
+                              ? `ring-1 ring-inset ring-[var(--accent)] font-semibold text-[var(--accent)] ${
+                                  hasEntry
+                                    ? 'bg-[var(--ds-diary-soft)]'
+                                    : hasMoment
+                                      ? 'bg-[var(--accent-soft)]'
+                                      : 'bg-[var(--bg-canvas)] hover:bg-[var(--accent-soft)]'
+                                }`
+                              : hasEntry
+                                ? 'bg-[var(--ds-diary-soft)] font-semibold text-[var(--text-primary)] hover:brightness-95'
+                                : hasMoment
+                                  ? 'bg-[var(--accent-soft)] font-medium text-[var(--text-primary)] hover:brightness-95'
+                                  : isWeekend
+                                    ? 'bg-[var(--ds-diary)]/[0.045] text-[var(--ds-diary)]/80 hover:bg-[var(--bg-hover)]'
+                                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                         }`}
                       >
-                        <span>{cell.day}</span>
-                        {!isSelected && (dayInfo?.has_entry || dayInfo?.moment_count) && (
-                          <span
-                            className="absolute bottom-0.5 h-1 w-1 rounded-full"
-                            style={{
-                              backgroundColor: dayInfo.is_private
-                                ? 'var(--warning)'
-                                : dayInfo.has_entry
-                                  ? 'var(--ds-diary)'
-                                  : 'var(--accent)',
-                            }}
-                          />
-                        )}
+                        <span className="text-[11.5px] leading-none">{cell.day}</span>
+                        <span className="mt-1 flex h-1.5 items-center justify-center gap-0.5">
+                          {hasActivity && (
+                            <span
+                              className="h-1 w-1 rounded-full"
+                              style={{ backgroundColor: dotPrimaryColor }}
+                            />
+                          )}
+                          {showSecondDot && (
+                            <span
+                              className="h-1 w-1 rounded-full"
+                              style={{
+                                backgroundColor: isSelected ? '#bae6fd' : 'var(--accent)',
+                              }}
+                            />
+                          )}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
+
+                {/* Bottom Month Progress Footer */}
+                <div className="space-y-1.5 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[var(--text-secondary)] tabular-nums">
+                      本月已记{' '}
+                      <strong className="font-semibold text-[var(--text-primary)]">
+                        {monthStats.activeDays}
+                      </strong>{' '}
+                      / {monthStats.daysInMonth} 天
+                    </span>
+                    <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
+                      {monthStats.totalWords > 0
+                        ? monthStats.totalWords >= 1000
+                          ? `${(monthStats.totalWords / 1000).toFixed(1)}k 字`
+                          : `${monthStats.totalWords} 字`
+                        : monthStats.totalMoments > 0
+                          ? `${monthStats.totalMoments} 条闪念`
+                          : '开始记录'}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-hover)]">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${monthStats.pct}%`,
+                        background: 'linear-gradient(90deg, var(--ds-diary), var(--accent))',
+                      }}
+                    />
+                  </div>
+                </div>
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="diary-cal-card overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2.5 space-y-2">
                 <div className="grid grid-cols-3 gap-1.5 text-center">
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] py-1.5">
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-1.5">
                     <div className="text-[10.5px] text-[var(--text-muted)]">总篇数</div>
                     <div className="text-xs font-semibold text-[var(--text-primary)] tabular-nums">
                       {stats?.total_entries ?? 0}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] py-1.5">
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-1.5">
                     <div className="text-[10.5px] text-[var(--text-muted)]">连续</div>
                     <div className="text-xs font-semibold text-[var(--warning)] tabular-nums">
                       {stats?.current_streak ?? 0} 天
                     </div>
                   </div>
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] py-1.5">
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-1.5">
                     <div className="text-[10.5px] text-[var(--text-muted)]">总字数</div>
                     <div className="text-xs font-semibold text-[var(--accent)] tabular-nums">
                       {(stats?.total_words ?? 0) >= 10000
@@ -1078,7 +1269,7 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
                         className={`rounded-full px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer ${
                           filterTag === t.tag
                             ? 'bg-[var(--ds-diary)] text-white'
-                            : 'bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                            : 'bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                         }`}
                       >
                         #{t.tag} ({t.count})
@@ -1234,82 +1425,39 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
               <span>本周周报</span>
             </button>
 
-            {/* Template Picker */}
-            <div className="relative">
-              <button
-                type="button"
-                disabled={entryLocked}
-                onClick={() => setTemplateMenuOpen((o) => !o)}
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer"
-              >
-                <span>套用模板</span>
-                <ChevronDown className="h-3 w-3" />
-              </button>
-              {templateMenuOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setTemplateMenuOpen(false)}
-                  />
-                  <div className="devdock-glass devdock-pop absolute left-0 top-8 z-40 w-60 rounded-xl border border-[var(--border-strong)] p-1.5 text-xs">
-                    {templates.map((tpl) => (
+            {scopeType === 'daily' && (
+              <>
+                <span className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" />
+                <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-0.5 text-xs">
+                  {(
+                    [
+                      { id: 'both', label: '双栏' },
+                      { id: 'timeline', label: '纯时间轴' },
+                      { id: 'note', label: '纯正文' },
+                    ] as const
+                  ).map((item) => {
+                    const act = layoutMode === item.id;
+                    return (
                       <button
-                        key={tpl.id}
+                        key={item.id}
                         type="button"
-                        onClick={() => {
-                          const next = content.trim()
-                            ? `${content.trimEnd()}\n\n${tpl.content}`
-                            : tpl.content;
-                          setContent(next);
-                          setDirty(true);
-                          setTemplateMenuOpen(false);
-                        }}
-                        className="w-full rounded-lg px-2.5 py-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        onClick={() => setAndPersistLayoutMode(item.id)}
+                        className={`rounded-md px-2.5 py-0.5 transition-colors cursor-pointer ${
+                          act
+                            ? 'bg-[var(--bg-panel)] font-medium text-[var(--accent)] shadow-xs'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
                       >
-                        <div className="font-medium text-[var(--text-primary)]">{tpl.name}</div>
-                        {tpl.description && (
-                          <div className="mt-0.5 text-[11px] text-[var(--text-muted)] truncate">
-                            {tpl.description}
-                          </div>
-                        )}
+                        {item.label}
                       </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
-            {/* View Mode Toggle */}
-            <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-0.5 text-xs">
-              {(
-                [
-                  { id: 'edit', label: '编辑', icon: Edit3 },
-                  { id: 'split', label: '分屏预览', icon: BookOpen },
-                  { id: 'read', label: '阅读', icon: Eye },
-                ] as const
-              ).map((m) => {
-                const Icon = m.icon;
-                const act = viewMode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setAndPersistViewMode(m.id)}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors cursor-pointer ${
-                      act
-                        ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    <span>{m.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
             {/* AI Summarize Day / Week */}
             <button
               type="button"
@@ -1332,38 +1480,134 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
               </span>
             </button>
 
-            {/* Mirror / Privacy Settings */}
-            <button
-              type="button"
-              onClick={() => setSettingsModal({ open: true, tab: 'mirror' })}
-              className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs transition-colors cursor-pointer ${
-                diarySettings?.mirror_enabled
-                  ? 'border-[var(--success)]/35 bg-[var(--success-soft)] text-[var(--success)]'
-                  : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-              }`}
-              title="配置本地 Markdown 镜像目录与私密加密锁"
-            >
-              {diarySettings?.mirror_enabled ? (
+            {/* Diary Settings & Backup Popover Menu */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setDiaryMenuOpen((o) => !o)}
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                title="本地 Markdown 同步、私密密码锁与导出备份"
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+                <span>日记设置</span>
+                {diarySettings?.mirror_enabled && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-[var(--success)]"
+                    title="已开启本地 Markdown 自动同步"
+                  />
+                )}
+                <ChevronDown className="h-3 w-3 opacity-70" />
+              </button>
+
+              {diaryMenuOpen && (
                 <>
-                  <Check className="h-3 w-3" />
-                  <span>已镜像 .md</span>
-                </>
-              ) : (
-                <>
-                  <Settings2 className="h-3.5 w-3.5" />
-                  <span>镜像与锁</span>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setDiaryMenuOpen(false)}
+                  />
+                  <div className="devdock-glass devdock-pop absolute right-0 top-8 z-40 w-72 overflow-hidden rounded-2xl border border-[var(--border-strong)] p-1.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiaryMenuOpen(false);
+                        setSettingsModal({ open: true, tab: 'mirror' });
+                      }}
+                      className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                    >
+                      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                        <FolderSync className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-[var(--text-primary)]">
+                            本地 Markdown 同步
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-px text-[10.5px] font-medium ${
+                              diarySettings?.mirror_enabled
+                                ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                                : 'bg-[var(--bg-canvas)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {diarySettings?.mirror_enabled ? '已开启' : '未开启'}
+                          </span>
+                        </div>
+                        <div
+                          className={`mt-0.5 text-[11px] text-[var(--text-muted)] ${
+                            diarySettings?.mirror_enabled && diarySettings.mirror_dir ? 'truncate' : ''
+                          }`}
+                        >
+                          {diarySettings?.mirror_enabled && diarySettings.mirror_dir
+                            ? diarySettings.mirror_dir
+                            : '自动保存 .md 到本地目录，适配 Obsidian / Git'}
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiaryMenuOpen(false);
+                        setSettingsModal({ open: true, tab: 'lock' });
+                      }}
+                      className="mt-0.5 flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                    >
+                      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--ds-diary-soft)] text-[var(--ds-diary)]">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-[var(--text-primary)]">
+                            私密密码锁
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-px text-[10.5px] font-medium ${
+                              diarySettings?.lock_configured
+                                ? diarySettings.lock_unlocked
+                                  ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                                  : 'bg-[var(--ds-diary-soft)] text-[var(--ds-diary)]'
+                                : 'bg-[var(--bg-canvas)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {diarySettings?.lock_configured
+                              ? diarySettings.lock_unlocked
+                                ? '已解锁'
+                                : '已锁定'
+                              : '未设置'}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          给私密日记设密码，锁定后不可搜索且不发给 AI
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="my-1.5 border-t border-[var(--border-subtle)]" />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiaryMenuOpen(false);
+                        void handleQuickExportZip();
+                      }}
+                      className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                    >
+                      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
+                        <Download className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium text-[var(--text-primary)]">
+                          导出备份包 (.zip)
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          打包下载全部公开日记、周报与粘贴的图片
+                        </div>
+                      </div>
+                    </button>
+                  </div>
                 </>
               )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleQuickExportZip()}
-              title="打包导出所有公开日记与图片 (.zip)"
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-            </button>
+            </div>
           </div>
         </div>
 
@@ -1382,7 +1626,7 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
                 {formatChineseDatePill(scopeType, scopeKey)} · 私密日记已加密锁定
               </div>
               <div className="text-xs leading-relaxed text-[var(--text-muted)]">
-                本篇正文以 AES-256-GCM 密文保存在本地数据库，锁定期间不进明文索引、不写入明文 Markdown 镜像，也严禁发送给 AI 助手。
+                本篇正文已在本地高强度加密保存，锁定期间不会进入明文搜索、不会同步明文文件，也严禁发送给 AI 助手。
               </div>
             </div>
             <form onSubmit={handleUnlockPin} className="flex items-center gap-2">
@@ -1448,7 +1692,11 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
                   <button
                     type="button"
                     onClick={() => void handleTogglePrivate()}
-                    title={isPrivate ? '当前为私密加密篇，点击切换回常规' : '设为私密加密篇'}
+                    title={
+                      isPrivate
+                        ? '当前为私密加密日记，点击切换回公开'
+                        : '当前为公开日记，点击设为私密（需密码查看、不发给 AI、不同步明文）'
+                    }
                     className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors cursor-pointer ${
                       isPrivate
                         ? 'border-[var(--ds-diary)]/40 bg-[var(--ds-diary-soft)] font-medium text-[var(--ds-diary)]'
@@ -1456,7 +1704,7 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
                     }`}
                   >
                     {isPrivate ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
-                    <span>{isPrivate ? '私密加密' : '常规'}</span>
+                    <span>{isPrivate ? '私密' : '公开'}</span>
                   </button>
 
                   {diarySettings?.lock_configured && diarySettings.lock_unlocked && (
@@ -1600,214 +1848,297 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
                     </select>
                   </div>
                 </div>
-
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  {uploadingImg ? '正在上传图片...' : '支持直接粘贴截图 (⌘/Ctrl+V)'}
-                </div>
               </div>
             </div>
 
-            {/* Collapsible Daily Moments Timeline */}
-            {scopeType === 'daily' && (
-              <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setMomentsOpen((o) => !o)}
-                    className="inline-flex items-center gap-1.5 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    {momentsOpen ? (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    )}
-                    <span>今日闪念时间轴</span>
-                    <span className="rounded-full bg-[var(--accent-soft)] px-1.5 py-px text-[10.5px] font-semibold text-[var(--accent)] tabular-nums">
-                      {moments.length}
-                    </span>
-                  </button>
-
-                  {moments.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleMergeMomentsIntoBody}
-                      className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
-                    >
-                      一键插入正文
-                    </button>
-                  )}
-                </div>
-
-                {momentsOpen && (
-                  <div className="mt-2 space-y-1.5">
-                    {moments.length > 0 && (
-                      <div className="max-h-28 space-y-1 overflow-y-auto pr-0.5">
-                        {moments.map((m) => (
-                          <div
-                            key={m.id}
-                            className="group flex items-start gap-2 rounded-lg bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs"
-                          >
-                            <span className="shrink-0 font-mono-code text-[11px] text-[var(--accent)] tabular-nums">
-                              {formatTimeHHMM(m.created_at)}
-                            </span>
-                            <span className="flex-1 break-words text-[var(--text-primary)]">
-                              {m.content}
-                            </span>
-                            {m.tags.length > 0 && (
-                              <span className="shrink-0 text-[10.5px] text-[var(--text-muted)]">
-                                {m.tags.map((t) => `#${t}`).join(' ')}
-                              </span>
-                            )}
-                            {m.source_module !== 'manual' && (
-                              <span className="shrink-0 rounded bg-[var(--bg-canvas)] px-1.5 py-px text-[10.5px] text-[var(--text-muted)]">
-                                {m.source_module}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteMoment(m.id)}
-                              className="shrink-0 rounded p-0.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--danger)] cursor-pointer transition-opacity"
-                              title="删除闪念"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={quickMomentText}
-                        onChange={(e) => setQuickMomentText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            void handleAddMoment();
-                          }
-                        }}
-                        placeholder="随手记一条带时间戳的闪念，按 Enter 立即保存..."
-                        className="h-7 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
-                      />
-                      <button
-                        type="button"
-                        disabled={!quickMomentText.trim() || addingMoment}
-                        onClick={() => void handleAddMoment()}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-45 cursor-pointer"
-                      >
-                        <Plus className="h-3 w-3" />
-                        <span>记录</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Split Editor & Interactive Preview */}
+            {/* Plan A Split Workbench: Left Full-Height Vertical Timeline | Right Clean Daily Note */}
             <div className="flex flex-1 min-h-0 overflow-hidden">
-              {viewMode !== 'read' && (
-                <div
-                  onPasteCapture={handleEditorPasteCapture}
-                  className={`flex min-w-0 flex-col overflow-hidden ${
-                    viewMode === 'split'
-                      ? 'w-1/2 border-r border-[var(--border-subtle)]'
-                      : 'flex-1'
-                  }`}
-                >
-                  {/* Markdown quick formatting bar */}
-                  <div className="flex h-8 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 text-[11px] text-[var(--text-muted)] select-none">
-                    <span className="font-mono-code font-medium text-[var(--text-secondary)]">
-                      Markdown
-                    </span>
-                    <span className="mx-1 opacity-40">·</span>
-                    <button
-                      type="button"
-                      onClick={() => insertAtCursor('\n- [ ] ')}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                    >
-                      <ListTodo className="h-3 w-3" />
-                      <span>待办</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertAtCursor('\n```sql\n\n```\n')}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                    >
-                      <Code2 className="h-3 w-3" />
-                      <span>代码块</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertAtCursor('\n> 💡 思考：\n')}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                    >
-                      <Quote className="h-3 w-3" />
-                      <span>引用</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                    >
-                      <ImagePlus className="h-3 w-3" />
-                      <span>插入图片</span>
-                    </button>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) void uploadAndInsertImage(file);
-                        e.target.value = '';
-                      }}
-                    />
-                  </div>
-
-                  <div className="flex-1 min-h-0">
-                    <Editor
-                      language="markdown"
-                      value={content}
-                      theme={getDevDockMonacoTheme(settings.theme, settings.themePreset)}
-                      onMount={(ed) => {
-                        editorRef.current = ed;
-                      }}
-                      onChange={(val) => {
-                        setContent(val ?? '');
-                        setDirty(true);
-                      }}
-                      options={{
-                        ...DEVDOCK_MONACO_BASE_OPTIONS,
-                        fontSize: settings.editorFontSize,
-                        fontFamily: settings.editorFontFamily,
-                        wordWrap: 'on',
-                        lineNumbers: 'off',
-                        folding: false,
-                        glyphMargin: false,
-                        lineDecorationsWidth: 12,
-                        padding: { top: 14, bottom: 16 },
-                        renderLineHighlight: 'line',
-                      }}
-                    />
-                  </div>
-                </div>
+              {scopeType === 'daily' && layoutMode !== 'note' && (
+                <DiaryTimelinePane
+                  moments={moments}
+                  fullWidth={layoutMode === 'timeline'}
+                  canInsertToNote={layoutMode !== 'timeline' || true}
+                  onCreateMoment={handleCreateMoment}
+                  onUpdateMoment={handleUpdateMoment}
+                  onDeleteMoment={handleDeleteMoment}
+                  onInsertSingleToNote={handleInsertSingleMoment}
+                  onMergeAllToNote={handleMergeMomentsIntoBody}
+                  onCopyMoment={handleCopyMoment}
+                />
               )}
 
-              {viewMode !== 'edit' && (
-                <div className={viewMode === 'split' ? 'w-1/2 min-w-0 h-full overflow-hidden' : 'flex-1 min-w-0 h-full overflow-hidden'}>
-                  <MarkdownPreview
-                    content={content}
-                    onToggleTodoLine={handleToggleTodo}
-                    emptyPlaceholder="开始记录今天的开发进度、排查备忘或生活随想，支持 Markdown 与待办勾选"
-                    className={
-                      viewMode === 'read'
-                        ? 'mx-auto h-full max-w-3xl overflow-y-auto px-8 py-6'
-                        : 'h-full overflow-y-auto p-5'
-                    }
-                  />
+              {(scopeType !== 'daily' || layoutMode !== 'timeline') && (
+                <div className="flex flex-1 min-w-0 flex-col overflow-hidden bg-[var(--bg-panel)]">
+                  {/* Daily Note Sub-Header */}
+                  <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3.5 text-[11px] text-[var(--text-muted)] select-none">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="font-semibold text-[var(--text-primary)] mr-1">
+                        {scopeType === 'weekly' ? '本周复盘周报' : '今日正文 / 复盘'}
+                      </span>
+
+                      {viewMode !== 'read' && (
+                        <>
+                          <span className="opacity-35">·</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditorUnlockedForBlank(true);
+                              insertAtCursor('\n- [ ] ');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <ListTodo className="h-3 w-3" />
+                            <span>待办</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditorUnlockedForBlank(true);
+                              insertAtCursor('\n```sql\n\n```\n');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Code2 className="h-3 w-3" />
+                            <span>代码</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditorUnlockedForBlank(true);
+                              insertAtCursor('\n> 思考：\n');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Quote className="h-3 w-3" />
+                            <span>引用</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditorUnlockedForBlank(true);
+                              fileInputRef.current?.click();
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <ImagePlus className="h-3 w-3" />
+                            <span>{uploadingImg ? '上传中...' : '贴图'}</span>
+                          </button>
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) void uploadAndInsertImage(file);
+                              e.target.value = '';
+                            }}
+                          />
+
+                          {/* Template Picker */}
+                          <div className="relative">
+                            <button
+                              type="button"
+                              disabled={entryLocked}
+                              onClick={() => setTemplateMenuOpen((o) => !o)}
+                              className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <span>模板</span>
+                              <ChevronDown className="h-3 w-3" />
+                            </button>
+                            {templateMenuOpen && (
+                              <>
+                                <div
+                                  className="fixed inset-0 z-30"
+                                  onClick={() => setTemplateMenuOpen(false)}
+                                />
+                                <div className="devdock-glass devdock-pop absolute left-0 top-7 z-40 w-60 rounded-xl border border-[var(--border-strong)] p-1.5 text-xs">
+                                  {templates.map((tpl) => (
+                                    <button
+                                      key={tpl.id}
+                                      type="button"
+                                      onClick={() => {
+                                        const next = content.trim()
+                                          ? `${content.trimEnd()}\n\n${tpl.content}`
+                                          : tpl.content;
+                                        setContent(next);
+                                        setEditorUnlockedForBlank(true);
+                                        setDirty(true);
+                                        setTemplateMenuOpen(false);
+                                      }}
+                                      className="w-full rounded-lg px-2.5 py-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                                    >
+                                      <div className="font-medium text-[var(--text-primary)]">
+                                        {tpl.name}
+                                      </div>
+                                      {tpl.description && (
+                                        <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                                          {tpl.description}
+                                        </div>
+                                      )}
+                                    </button>
+                                  ))}
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Right Pane View Mode Switcher */}
+                    <div className="inline-flex shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-0.5 text-[11px]">
+                      {(
+                        [
+                          { id: 'edit', label: '编辑', icon: Edit3 },
+                          { id: 'split', label: '分屏', icon: BookOpen },
+                          { id: 'read', label: '阅读', icon: Eye },
+                        ] as const
+                      ).map((m) => {
+                        const Icon = m.icon;
+                        const act = viewMode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setAndPersistViewMode(m.id)}
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors cursor-pointer ${
+                              act
+                                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <Icon className="h-3 w-3" />
+                            <span>{m.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Smart Inviting Empty State OR Active Editor/Preview */}
+                  {!content.trim() && !editorUnlockedForBlank && viewMode !== 'read' ? (
+                    <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8 py-10 text-center">
+                      <div className="max-w-sm space-y-1.5">
+                        <div className="text-sm font-semibold text-[var(--text-primary)]">
+                          {scopeType === 'weekly' ? '本周周报尚为空白' : '今日正文尚为空白'}
+                        </div>
+                        <div className="text-xs leading-relaxed text-[var(--text-muted)]">
+                          {scopeType === 'weekly'
+                            ? '点击下方按钮自动汇总本周公开日记，或套用周报模板开始复盘。'
+                            : moments.length > 0
+                              ? `左侧时间轴已有 ${moments.length} 条记录，下班前可一键让 AI 整理成结构化日报，也可以直接空白开写。`
+                              : '白天随手在左侧时间轴记录工作流水与多行参数，也可以在这里直接写每日复盘或套用模板。'}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+                        <button
+                          type="button"
+                          disabled={aiPreparing}
+                          onClick={() => void handleAISummarize()}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer transition-colors"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>
+                            {scopeType === 'weekly'
+                              ? 'AI 汇总本周公开日记'
+                              : moments.length > 0
+                                ? `AI 根据左侧 ${moments.length} 条记录生成日报`
+                                : 'AI 整理今日工作'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const defaultTpl =
+                              templates.find((t) => t.scope_type === scopeType) || templates[0];
+                            if (defaultTpl) {
+                              setContent(defaultTpl.content);
+                              setDirty(true);
+                            }
+                            setEditorUnlockedForBlank(true);
+                          }}
+                          className="h-8 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                        >
+                          {scopeType === 'weekly' ? '套用周报模板' : '套用开发日记模板'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditorUnlockedForBlank(true);
+                            setTimeout(() => editorRef.current?.focus(), 40);
+                          }}
+                          className="h-8 rounded-xl border border-[var(--border-subtle)] px-3 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                        >
+                          直接空白写作
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-1 min-h-0 overflow-hidden">
+                      {viewMode !== 'read' && (
+                        <div
+                          onPasteCapture={handleEditorPasteCapture}
+                          className={`flex min-w-0 flex-col overflow-hidden ${
+                            viewMode === 'split'
+                              ? 'w-1/2 border-r border-[var(--border-subtle)]'
+                              : 'flex-1'
+                          }`}
+                        >
+                          <div className="flex-1 min-h-0">
+                            <Editor
+                              language="markdown"
+                              value={content}
+                              theme={getDevDockMonacoTheme(settings.theme, settings.themePreset)}
+                              onMount={(ed) => {
+                                editorRef.current = ed;
+                              }}
+                              onChange={(val) => {
+                                setContent(val ?? '');
+                                setDirty(true);
+                              }}
+                              options={{
+                                ...DEVDOCK_MONACO_BASE_OPTIONS,
+                                fontSize: settings.editorFontSize,
+                                fontFamily: settings.editorFontFamily,
+                                wordWrap: 'on',
+                                lineNumbers: 'off',
+                                folding: false,
+                                glyphMargin: false,
+                                lineDecorationsWidth: 16,
+                                padding: { top: 14, bottom: 16 },
+                                renderLineHighlight: 'none',
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {viewMode !== 'edit' && (
+                        <div
+                          className={
+                            viewMode === 'split'
+                              ? 'w-1/2 min-w-0 h-full overflow-hidden bg-[var(--bg-canvas)]'
+                              : 'flex-1 min-w-0 h-full overflow-hidden bg-[var(--bg-canvas)]'
+                          }
+                        >
+                          <MarkdownPreview
+                            content={content}
+                            onToggleTodoLine={handleToggleTodo}
+                            emptyPlaceholder="开始记录今天的开发进度、排查备忘或生活随想，支持 Markdown 与待办勾选"
+                            className={
+                              viewMode === 'read'
+                                ? 'mx-auto h-full max-w-3xl overflow-y-auto px-8 py-6'
+                                : 'h-full overflow-y-auto p-5'
+                            }
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1815,22 +2146,26 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
             {/* Footer Metrics Strip */}
             <div className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 text-[11px] text-[var(--text-muted)] select-none">
               <div className="flex items-center gap-3 tabular-nums">
-                <span>字数 {liveWordCount}</span>
+                {scopeType === 'daily' && <span>时间轴 {moments.length} 条</span>}
+                <span>正文 {liveWordCount} 字</span>
                 {liveTodos.total > 0 && (
                   <span className="text-[var(--success)]">
                     待办 {liveTodos.done}/{liveTodos.total}
                   </span>
                 )}
-                <span>预计阅读 {readMinutes} 分钟</span>
+                {liveWordCount > 0 && <span>预计阅读 {readMinutes} 分钟</span>}
               </div>
 
               <div className="flex items-center gap-3">
+                <span className="hidden sm:inline text-[var(--text-muted)]">
+                  支持 ⌘/Ctrl+V 贴图
+                </span>
                 <span className="font-mono-code truncate max-w-xs">
                   {isPrivate
-                    ? 'AES-256-GCM 密文存储（已隔离 AI 与明文镜像）'
+                    ? '私密加密保护中（不进检索 · 不发 AI · 不同步明文）'
                     : diarySettings?.mirror_enabled
-                      ? `镜像：${diarySettings.mirror_dir}`
-                      : '本地 SQLite 持久化'}
+                      ? `已同步本地目录：${diarySettings.mirror_dir}`
+                      : '数据保存在本地'}
                 </span>
               </div>
             </div>

@@ -479,14 +479,15 @@ func (s *Server) handleDiaryCreateMoment(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleDiaryUpdateMoment(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		Content string   `json:"content"`
-		Tags    []string `json:"tags"`
+		Content string         `json:"content"`
+		Tags    []string       `json:"tags"`
+		Meta    map[string]any `json:"meta"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid moment payload")
 		return
 	}
-	m, err := s.store.UpdateDiaryMoment(id, body.Content, body.Tags)
+	m, err := s.store.UpdateDiaryMoment(id, body.Content, body.Tags, body.Meta)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "闪念不存在")
 		return
