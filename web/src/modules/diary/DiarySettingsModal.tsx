@@ -1,12 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Clock,
   Download,
+  FolderGit2,
   FolderOpen,
   HardDrive,
   KeyRound,
   Lock,
+  Plus,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
+  Trash2,
   Unlock,
   X,
 } from 'lucide-react';
@@ -16,20 +21,27 @@ import { useWorkspaceStore } from '@/stores/workspace';
 
 interface DiarySettingsModalProps {
   open: boolean;
-  initialTab?: 'mirror' | 'lock';
+  initialTab?: 'ai' | 'mirror' | 'lock';
   onClose: () => void;
   onChanged: () => void;
 }
 
 export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
   open,
-  initialTab = 'mirror',
+  initialTab = 'ai',
   onClose,
   onChanged,
 }) => {
   const { pushToast } = useWorkspaceStore();
-  const [tab, setTab] = useState<'mirror' | 'lock'>(initialTab);
+  const [tab, setTab] = useState<'ai' | 'mirror' | 'lock'>(initialTab);
   const [settings, setSettings] = useState<DiarySettingsResponse | null>(null);
+  const [autoSummaryEnabled, setAutoSummaryEnabled] = useState(true);
+  const [autoSummaryTime, setAutoSummaryTime] = useState('18:00');
+  const [gitRepos, setGitRepos] = useState<string[]>([]);
+  const [gitRepoInput, setGitRepoInput] = useState('');
+  const [gitAuthor, setGitAuthor] = useState('');
+  const [savingAI, setSavingAI] = useState(false);
+
   const [mirrorEnabled, setMirrorEnabled] = useState(false);
   const [mirrorDir, setMirrorDir] = useState('');
   const [savingMirror, setSavingMirror] = useState(false);
@@ -52,6 +64,11 @@ export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
       .diaryGetSettings()
       .then((res) => {
         setSettings(res);
+        setAutoSummaryEnabled(res.auto_summary_enabled ?? true);
+        setAutoSummaryTime(res.auto_summary_time || '18:00');
+        setGitRepos(res.git_repos || []);
+        setGitAuthor(res.git_author || '');
+        setGitRepoInput('');
         setMirrorEnabled(res.mirror_enabled);
         setMirrorDir(res.mirror_dir || '');
         setTimeoutMinutes(res.timeout_minutes || 15);
@@ -62,6 +79,63 @@ export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
   }, [open, initialTab, pushToast]);
 
   if (!open) return null;
+
+  const handlePickGitRepoDir = async () => {
+    try {
+      const res = await api.fsPickFolder();
+      if (!res.canceled && res.path) {
+        setGitRepos((prev) => (prev.includes(res.path) ? prev : [...prev, res.path]));
+      }
+    } catch (e) {
+      pushToast({ kind: 'error', title: '选择代码目录失败', detail: (e as Error).message });
+    }
+  };
+
+  const handleAddManualGitRepo = () => {
+    const clean = gitRepoInput.trim();
+    if (!clean) return;
+    setGitRepos((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+    setGitRepoInput('');
+  };
+
+  const handleSaveAISettings = async () => {
+    setSavingAI(true);
+    try {
+      const pending = gitRepoInput.trim();
+      const nextRepos = pending && !gitRepos.includes(pending) ? [...gitRepos, pending] : gitRepos;
+      const res = await api.diarySaveSettings({
+        auto_summary_enabled: autoSummaryEnabled,
+        auto_summary_time: autoSummaryTime || '18:00',
+        git_repos: nextRepos,
+        git_author: gitAuthor.trim(),
+      });
+      setGitRepos(res.git_repos || []);
+      setGitRepoInput('');
+      setSettings((prev) =>
+        prev
+          ? {
+              ...prev,
+              auto_summary_enabled: res.auto_summary_enabled,
+              auto_summary_time: res.auto_summary_time,
+              git_repos: res.git_repos,
+              git_author: res.git_author,
+            }
+          : prev
+      );
+      pushToast({
+        kind: 'success',
+        title: '已保存 AI 自动日报设置',
+        detail: res.auto_summary_enabled
+          ? `每日 ${res.auto_summary_time} 后正文为空自动总结 · 已关联 ${res.git_repos.length} 个代码目录`
+          : `已关闭自动触发（仍可手动一键总结） · 已关联 ${res.git_repos.length} 个代码目录`,
+      });
+      onChanged();
+    } catch (e) {
+      pushToast({ kind: 'error', title: '保存失败', detail: (e as Error).message });
+    } finally {
+      setSavingAI(false);
+    }
+  };
 
   const handlePickMirrorDir = async () => {
     try {
@@ -222,6 +296,18 @@ export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
         <div className="flex gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2 text-xs">
           <button
             type="button"
+            onClick={() => setTab('ai')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors cursor-pointer ${
+              tab === 'ai'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>AI 自动日报</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('mirror')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors cursor-pointer ${
               tab === 'mirror'
@@ -247,7 +333,147 @@ export const DiarySettingsModal: React.FC<DiarySettingsModalProps> = ({
         </div>
 
         <div className="p-4 text-xs">
-          {tab === 'mirror' ? (
+          {tab === 'ai' ? (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 space-y-3">
+                <label className="flex items-start justify-between gap-3 cursor-pointer">
+                  <div>
+                    <div className="font-medium text-[var(--text-primary)]">
+                      到了下班时间且正文为空时，自动汇总写入今日正文
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)] leading-relaxed">
+                      综合左侧时间轴、工作台 SQL/HTTP 脱敏操作记录与关联的 Git 提交，直接生成结构化日报写进正文（支持一键撤销；正文已有内容时绝不覆盖，仅提示增量更新）。
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={autoSummaryEnabled}
+                    onChange={(e) => setAutoSummaryEnabled(e.target.checked)}
+                    className="mt-1 h-4 w-4 accent-[var(--accent)] cursor-pointer"
+                  />
+                </label>
+
+                <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                    <Clock className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                    <span>自动触发时间（下班点）</span>
+                  </div>
+                  <input
+                    type="time"
+                    value={autoSummaryTime}
+                    onChange={(e) => setAutoSummaryTime(e.target.value)}
+                    disabled={!autoSummaryEnabled}
+                    className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono-code text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                      <FolderGit2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span>关联本地 Git 仓库 / 代码工作区</span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      可直接选择单个项目，或选择父级代码目录（自动向下扫描 2 层内的 Git 仓库）采集当天代码提交。
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handlePickGitRepoDir()}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>添加目录</span>
+                  </button>
+                </div>
+
+                {gitRepos.length > 0 ? (
+                  <div className="max-h-32 space-y-1 overflow-y-auto">
+                    {gitRepos.map((repo) => (
+                      <div
+                        key={repo}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5"
+                      >
+                        <span className="truncate font-mono-code text-[11px] text-[var(--text-primary)]">
+                          {repo}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setGitRepos((prev) => prev.filter((x) => x !== repo))}
+                          title="移除该目录"
+                          className="shrink-0 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-dashed border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 px-3 py-2 text-[11px] text-[var(--text-muted)]">
+                    暂未关联本地代码目录（不影响使用时间轴和工作台操作生成日报）
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={gitRepoInput}
+                    onChange={(e) => setGitRepoInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddManualGitRepo();
+                      }
+                    }}
+                    placeholder="或手动粘贴路径，如 ~/codeSpace/work"
+                    className="h-7 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono-code text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddManualGitRepo}
+                    disabled={!gitRepoInput.trim()}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>加入</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <label className="text-[11px] text-[var(--text-secondary)] shrink-0">
+                    Git 提交作者过滤（可选）
+                  </label>
+                  <input
+                    type="text"
+                    value={gitAuthor}
+                    onChange={(e) => setGitAuthor(e.target.value)}
+                    placeholder="留空自动读取本机 git config"
+                    className="h-7 w-56 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono-code text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="h-8 rounded-lg border border-[var(--border-subtle)] px-3 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={savingAI}
+                  onClick={() => void handleSaveAISettings()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer"
+                >
+                  <span>{savingAI ? '保存中...' : '保存设置'}</span>
+                </button>
+              </div>
+            </div>
+          ) : tab === 'mirror' ? (
             <div className="space-y-4">
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 space-y-3">
                 <label className="flex items-start justify-between gap-3 cursor-pointer">

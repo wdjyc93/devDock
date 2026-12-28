@@ -13,20 +13,22 @@ import {
   Edit3,
   Eye,
   Flame,
-  FolderKanban,
   FolderSync,
   Grid2x2,
-  Hash,
   ImagePlus,
   ListTodo,
+  Loader2,
   Lock,
   PanelLeft,
   Pin,
   Quote,
+  RefreshCw,
+  RotateCcw,
   Search,
   Settings2,
   ShieldCheck,
   Sparkles,
+  Square,
   Trash2,
   Unlock,
   X,
@@ -45,6 +47,7 @@ import type {
   DiaryStats,
   DiaryTagStat,
   DiaryTemplate,
+  DiaryWorkContext,
   Project,
 } from '@/types';
 import { DiarySettingsModal } from './DiarySettingsModal';
@@ -61,9 +64,44 @@ import {
   getISOWeekKey,
   getMoodOption,
   getTodayDateStr,
-  MOOD_OPTIONS,
   toggleTodoLineInMarkdown,
 } from './diaryUtils';
+
+interface DiaryAIMetaRecord {
+  fingerprint: string;
+  materialCount: number;
+  generatedAt: number;
+  autoAttempted?: boolean;
+}
+
+function aiMetaStorageKey(scopeKey: string): string {
+  return `devdock.diary.ai_meta.v1.${scopeKey}`;
+}
+
+function readDiaryAIMeta(scopeKey: string): DiaryAIMetaRecord | null {
+  try {
+    const raw = localStorage.getItem(aiMetaStorageKey(scopeKey));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DiaryAIMetaRecord;
+    if (parsed && typeof parsed === 'object') return parsed;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function saveDiaryAIMeta(scopeKey: string, meta: DiaryAIMetaRecord) {
+  try {
+    localStorage.setItem(aiMetaStorageKey(scopeKey), JSON.stringify(meta));
+  } catch {
+    // ignore
+  }
+}
+
+function currentLocalHHMM(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
 
 interface DiaryWorkspaceProps {
   projects: Project[];
@@ -111,12 +149,11 @@ function heatBgClass(level: number): string {
   }
 }
 
-export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
+export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = () => {
   const {
     settings,
     activeTabId,
     setAIContext,
-    openAIDrawer,
     pushToast,
     confirmAction,
   } = useWorkspaceStore();
@@ -166,18 +203,26 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string>('');
-  const [tagDraft, setTagDraft] = useState('');
-  const [addingTag, setAddingTag] = useState(false);
-  const [moodPickerOpen, setMoodPickerOpen] = useState(false);
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
   const [diaryMenuOpen, setDiaryMenuOpen] = useState(false);
-  const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: 'mirror' | 'lock' }>({
+  const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: 'ai' | 'mirror' | 'lock' }>({
     open: false,
-    tab: 'mirror',
+    tab: 'ai',
   });
   const [unlockPin, setUnlockPin] = useState('');
   const [unlocking, setUnlocking] = useState(false);
   const [aiPreparing, setAiPreparing] = useState(false);
+  const [aiStreaming, setAiStreaming] = useState(false);
+  const [aiStatusText, setAiStatusText] = useState('');
+  const [aiUndoSnapshot, setAiUndoSnapshot] = useState<{
+    prevContent: string;
+    scopeKey: string;
+    summaryLabel: string;
+  } | null>(null);
+  const [workContext, setWorkContext] = useState<DiaryWorkContext | null>(null);
+  const [aiMeta, setAiMeta] = useState<DiaryAIMetaRecord | null>(() => readDiaryAIMeta(todayStr));
+  const [dismissedUpdateFp, setDismissedUpdateFp] = useState<string>('');
+  const aiAbortRef = useRef<AbortController | null>(null);
   const [uploadingImg, setUploadingImg] = useState(false);
 
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -337,7 +382,51 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
 
   useEffect(() => {
     void loadActiveEntry(scopeType, scopeKey);
+    setAiMeta(readDiaryAIMeta(scopeKey));
+    setAiUndoSnapshot(null);
+    setDismissedUpdateFp('');
   }, [scopeType, scopeKey, loadActiveEntry]);
+
+  // Fetch today's / active day's enriched work context (moments + SQL/HTTP/audit + Git commits)
+  const refreshWorkContext = useCallback(async () => {
+    if (scopeType !== 'daily' || isPrivate || entryLocked) {
+      setWorkContext(null);
+      return;
+    }
+    try {
+      const ctxData = await api.diaryWorkContext(scopeKey);
+      setWorkContext(ctxData);
+    } catch {
+      // ignore background poll error
+    }
+  }, [scopeType, scopeKey, isPrivate, entryLocked]);
+
+  useEffect(() => {
+    void refreshWorkContext();
+  }, [refreshWorkContext, moments]);
+
+  useEffect(() => {
+    if (scopeType !== 'daily' || scopeKey !== todayStr) return;
+    const onFocus = () => {
+      void refreshWorkContext();
+    };
+    window.addEventListener('focus', onFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshWorkContext();
+      }
+    }, 60_000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(interval);
+    };
+  }, [scopeType, scopeKey, todayStr, refreshWorkContext]);
+
+  useEffect(() => {
+    return () => {
+      aiAbortRef.current?.abort();
+    };
+  }, []);
 
   // Refresh when QuickMomentModal saves a moment from elsewhere
   useEffect(() => {
@@ -540,63 +629,228 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
     }
   }, [activeTabId, diaryAIContext, isPrivate, entryLocked, applyTextFromAI, setAIContext]);
 
+  const runDirectAISummary = useCallback(
+    async (mode: 'generate' | 'incremental' | 'regenerate', isAuto = false) => {
+      if (aiStreaming) return;
+      if (activeDraftRef.current.isPrivate || activeDraftRef.current.entryLocked) {
+        if (!isAuto) {
+          pushToast({
+            kind: 'warning',
+            title: '私密日记已启用隐私保护',
+            detail: '私密篇正文默认严禁发送给 AI；请切换至公开日记后再使用 AI 总结。',
+          });
+        }
+        return;
+      }
+
+      const targetScopeType = activeDraftRef.current.scopeType;
+      const targetScopeKey = activeDraftRef.current.scopeKey;
+      const prevContent = activeDraftRef.current.content;
+
+      const controller = new AbortController();
+      aiAbortRef.current = controller;
+      setAiPreparing(true);
+      setAiStreaming(true);
+      setAiStatusText(
+        isAuto
+          ? '已到下班时间，正在自动汇总今日时间轴与本地记录…'
+          : mode === 'incremental'
+            ? '正在增量融合最新动态到正文…'
+            : targetScopeType === 'weekly'
+              ? '正在汇总本周公开日记生成周报…'
+              : '正在汇总时间轴、工作台操作与 Git 提交…'
+      );
+      setEditorUnlockedForBlank(true);
+      if (layoutMode === 'timeline') {
+        setAndPersistLayoutMode('both');
+      }
+
+      let streamedText = '';
+      let latestMeta: {
+        moments_count?: number;
+        audit_total?: number;
+        http_total?: number;
+        git_total?: number;
+        material_count?: number;
+        source_fingerprint?: string;
+        provider_name?: string;
+      } = {};
+      let hadError = false;
+
+      try {
+        await api.diaryAISummarizeStream(
+          {
+            scope_type: targetScopeType,
+            scope_key: targetScopeKey,
+            mode,
+            existing_content: prevContent,
+            provider: settings.aiProvider,
+            model: settings.aiModel,
+            effort: settings.aiEffort,
+            custom_paths: settings.aiCustomPaths,
+            custom_instruction: settings.aiCustomInstruction,
+          },
+          {
+            onMeta: (m) => {
+              latestMeta = m;
+              if (targetScopeType === 'weekly') {
+                setAiStatusText(
+                  `${m.provider_name || 'AI'} 正在整理本周 ${m.entry_count ?? 0} 篇公开日记…`
+                );
+              } else {
+                const parts: string[] = [];
+                if (m.moments_count) parts.push(`${m.moments_count} 条时间轴`);
+                if (m.git_total) parts.push(`${m.git_total} 次 Git 提交`);
+                const wb = (m.audit_total || 0) + (m.http_total || 0);
+                if (wb > 0) parts.push(`${wb} 条工作台记录`);
+                const src = parts.length > 0 ? parts.join(' · ') : '今日素材';
+                setAiStatusText(
+                  `${m.provider_name || 'AI'} 正在${mode === 'incremental' ? '增量更新' : '总结写入正文'}（${src}）…`
+                );
+              }
+            },
+            onDelta: (chunk) => {
+              if (!chunk) return;
+              streamedText += chunk;
+              if (
+                activeDraftRef.current.scopeType === targetScopeType &&
+                activeDraftRef.current.scopeKey === targetScopeKey
+              ) {
+                setContent(streamedText);
+              }
+            },
+            onDone: (done) => {
+              const finalText = (done.content || streamedText).trim();
+              if (
+                finalText &&
+                activeDraftRef.current.scopeType === targetScopeType &&
+                activeDraftRef.current.scopeKey === targetScopeKey
+              ) {
+                setContent(finalText);
+                setDirty(true);
+                const labelParts: string[] = [];
+                if (latestMeta.moments_count) labelParts.push(`时间轴 ${latestMeta.moments_count}`);
+                if (latestMeta.git_total) labelParts.push(`Git ${latestMeta.git_total}`);
+                const wb = (latestMeta.audit_total || 0) + (latestMeta.http_total || 0);
+                if (wb > 0) labelParts.push(`工作台 ${wb}`);
+                setAiUndoSnapshot({
+                  prevContent,
+                  scopeKey: targetScopeKey,
+                  summaryLabel:
+                    labelParts.length > 0 ? labelParts.join(' · ') : '已由 AI 汇总写入',
+                });
+                const fp = done.source_fingerprint || latestMeta.source_fingerprint || '';
+                const mc = done.material_count ?? latestMeta.material_count ?? 0;
+                const nextMeta: DiaryAIMetaRecord = {
+                  fingerprint: fp,
+                  materialCount: mc,
+                  generatedAt: Date.now(),
+                  autoAttempted: true,
+                };
+                saveDiaryAIMeta(targetScopeKey, nextMeta);
+                setAiMeta(nextMeta);
+                setDismissedUpdateFp('');
+                // Save straight to SQLite + Markdown mirror
+                void saveEntryNow({ content: finalText }, true);
+              }
+            },
+            onError: (msg) => {
+              hadError = true;
+              pushToast({ kind: 'error', title: 'AI 自动总结失败', detail: msg });
+            },
+          },
+          controller.signal
+        );
+      } catch (err) {
+        const e = err as Error;
+        if (e.name === 'AbortError') {
+          if (!streamedText.trim()) {
+            setContent(prevContent);
+          }
+          pushToast({ kind: 'info', title: '已停止 AI 总结' });
+        } else if (!hadError) {
+          if (!streamedText.trim()) {
+            setContent(prevContent);
+          }
+          if (!isAuto) {
+            pushToast({ kind: 'error', title: 'AI 总结失败', detail: e.message });
+          }
+        }
+      } finally {
+        if (aiAbortRef.current === controller) {
+          aiAbortRef.current = null;
+        }
+        setAiPreparing(false);
+        setAiStreaming(false);
+        setAiStatusText('');
+      }
+    },
+    [
+      aiStreaming,
+      layoutMode,
+      pushToast,
+      saveEntryNow,
+      settings.aiCustomInstruction,
+      settings.aiCustomPaths,
+      settings.aiEffort,
+      settings.aiModel,
+      settings.aiProvider,
+    ]
+  );
+
+  // Auto-generate today's daily report directly into body when past off-work time and body is empty
+  useEffect(() => {
+    if (loadingEntry || aiStreaming) return;
+    if (scopeType !== 'daily' || scopeKey !== todayStr) return;
+    if (isPrivate || entryLocked) return;
+    if (diarySettings && diarySettings.auto_summary_enabled === false) return;
+    if (content.trim() !== '') return;
+    if (!workContext || workContext.material_count === 0) return;
+
+    const triggerTime = diarySettings?.auto_summary_time || '18:00';
+    if (currentLocalHHMM() < triggerTime) return;
+
+    const existingMeta = readDiaryAIMeta(scopeKey);
+    if (existingMeta?.autoAttempted) return;
+
+    const marked: DiaryAIMetaRecord = {
+      fingerprint: existingMeta?.fingerprint || '',
+      materialCount: existingMeta?.materialCount || 0,
+      generatedAt: existingMeta?.generatedAt || 0,
+      autoAttempted: true,
+    };
+    saveDiaryAIMeta(scopeKey, marked);
+    setAiMeta(marked);
+    void runDirectAISummary('generate', true);
+  }, [
+    loadingEntry,
+    aiStreaming,
+    scopeType,
+    scopeKey,
+    todayStr,
+    isPrivate,
+    entryLocked,
+    diarySettings,
+    content,
+    workContext,
+    runDirectAISummary,
+  ]);
+
   const handleAISummarize = async () => {
-    if (isPrivate || entryLocked) {
-      pushToast({
-        kind: 'warning',
-        title: '私密日记已启用隐私保护',
-        detail: '私密篇正文默认严禁发送给 AI；请切换至公开日记后再使用 AI 整理。',
-      });
+    if (aiStreaming) {
+      aiAbortRef.current?.abort();
       return;
     }
-    setAiPreparing(true);
-    try {
-      if (scopeType === 'weekly') {
-        const res = await api.diaryWeeklySource(scopeKey);
-        if (res.entry_count === 0) {
-          pushToast({
-            kind: 'info',
-            title: `${res.week_key} 暂无公开日记可汇总`,
-            detail: '写几篇日常日记后再试（私密日记会自动排除）',
-          });
-          return;
-        }
-        openAIDrawer({
-          task: 'diary_weekly',
-          prompt: `请基于以下 ${res.week_key}（${res.from} ~ ${res.to}）的 ${res.entry_count} 篇公开日记，帮我整理一份结构清晰、精炼务实的本周复盘周报（Markdown 格式，含本周核心产出、问题复盘、下周计划），完成后我可直接一键写入当前周报：\n\n${res.prompt_text}`,
-          context: diaryAIContext,
-          autoSend: true,
-        });
-      } else {
-        const ctxData = await api.diaryWorkContext(scopeKey);
-        const hasMaterials =
-          ctxData.moments.length > 0 ||
-          ctxData.audit_items.length > 0 ||
-          ctxData.http_items.length > 0 ||
-          content.trim().length > 0;
-        if (!hasMaterials) {
-          pushToast({
-            kind: 'info',
-            title: '今日暂无操作审计、闪念或正文素材',
-            detail: '可以先随手记几条闪念，或在工作台执行查询/调试后再一键整理',
-          });
-          return;
-        }
-        const existingDraft = content.trim()
-          ? `\n\n【当前已有日记草稿】\n${content.trim().slice(0, 3000)}`
-          : '';
-        openAIDrawer({
-          task: 'diary_daily',
-          prompt: `请根据以下 ${scopeKey} 的今日闪念和工作台脱敏操作摘要，帮我整理一份简洁真实的今日开发工作日记（标准 Markdown，含待办勾选框），方便我一键追加到当前日记：\n\n${ctxData.prompt_block}${existingDraft}`,
-          context: diaryAIContext,
-          autoSend: true,
-        });
-      }
-    } catch (err) {
-      pushToast({ kind: 'error', title: '汇总工作上下文失败', detail: (err as Error).message });
-    } finally {
-      setAiPreparing(false);
-    }
+    const mode = content.trim() ? 'incremental' : 'generate';
+    await runDirectAISummary(mode, false);
+  };
+
+  const handleUndoAISummary = () => {
+    if (!aiUndoSnapshot) return;
+    setContent(aiUndoSnapshot.prevContent);
+    setDirty(true);
+    setAiUndoSnapshot(null);
+    pushToast({ kind: 'info', title: '已撤销本次 AI 总结，恢复原正文' });
   };
 
   // --- Privacy lock actions ---
@@ -842,20 +1096,6 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
     }
   };
 
-  const handleAddTag = () => {
-    const clean = tagDraft.replace(/^#/, '').trim();
-    if (!clean) {
-      setAddingTag(false);
-      return;
-    }
-    if (!tags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
-      setTags((prev) => [...prev, clean]);
-      setDirty(true);
-    }
-    setTagDraft('');
-    setAddingTag(false);
-  };
-
   const handleQuickExportZip = async () => {
     try {
       const res = await api.diaryExportZIP();
@@ -929,7 +1169,15 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
   const liveWordCount = useMemo(() => countDiaryWords(content), [content]);
   const liveTodos = useMemo(() => countMarkdownTodos(content), [content]);
   const readMinutes = Math.max(1, Math.ceil(liveWordCount / 260));
-  const activeMoodObj = getMoodOption(mood);
+  const newMaterialsDelta = useMemo(() => {
+    if (scopeType !== 'daily' || isPrivate || entryLocked || aiStreaming) return 0;
+    if (!workContext || workContext.material_count === 0) return 0;
+    if (!content.trim()) return 0;
+    if (dismissedUpdateFp && dismissedUpdateFp === workContext.source_fingerprint) return 0;
+    if (aiMeta?.fingerprint && aiMeta.fingerprint === workContext.source_fingerprint) return 0;
+    const diff = workContext.material_count - (aiMeta?.materialCount ?? 0);
+    return diff > 0 ? diff : aiMeta?.fingerprint ? 1 : 0;
+  }, [scopeType, isPrivate, entryLocked, aiStreaming, workContext, content, aiMeta, dismissedUpdateFp]);
 
   const shiftMonth = (delta: number) => {
     const d = new Date(calYear, calMonth - 1 + delta, 1);
@@ -1458,25 +1706,40 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
           </div>
 
           <div className="flex items-center gap-2">
-            {/* AI Summarize Day / Week */}
+            {/* AI Summarize Day / Week directly into right body */}
             <button
               type="button"
-              disabled={aiPreparing}
               onClick={() => void handleAISummarize()}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 text-xs font-medium text-[var(--accent)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium cursor-pointer transition-colors ${
+                aiStreaming
+                  ? 'border-[var(--danger)]/40 bg-[var(--danger-soft)] text-[var(--danger)] hover:opacity-90'
+                  : 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90'
+              }`}
               title={
-                scopeType === 'weekly'
-                  ? '汇总本周公开日记生成周报（自动排除私密篇）'
-                  : '结合今日脱敏审计日志、HTTP 调试记录与闪念生成开发日记'
+                aiStreaming
+                  ? '点击停止当前 AI 总结'
+                  : scopeType === 'weekly'
+                    ? '直接汇总本周公开日记生成周报到正文（自动排除私密篇）'
+                    : content.trim()
+                      ? '结合今日时间轴、工作台操作与 Git 提交，增量更新右侧正文'
+                      : '结合今日时间轴、工作台操作与 Git 提交，直接生成今日日报到正文'
               }
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              {aiStreaming ? (
+                <Square className="h-3 w-3 fill-current" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
               <span>
-                {aiPreparing
-                  ? '汇总中...'
-                  : scopeType === 'weekly'
-                    ? 'AI 生成周报'
-                    : 'AI 整理今日'}
+                {aiStreaming
+                  ? '停止总结'
+                  : aiPreparing
+                    ? '汇总中...'
+                    : scopeType === 'weekly'
+                      ? 'AI 生成周报'
+                      : content.trim()
+                        ? 'AI 增量更新'
+                        : 'AI 总结今日'}
               </span>
             </button>
 
@@ -1510,9 +1773,45 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
                       type="button"
                       onClick={() => {
                         setDiaryMenuOpen(false);
-                        setSettingsModal({ open: true, tab: 'mirror' });
+                        setSettingsModal({ open: true, tab: 'ai' });
                       }}
                       className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                    >
+                      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                        <Sparkles className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-[var(--text-primary)]">
+                            AI 自动日报 & Git
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-px text-[10.5px] font-medium ${
+                              diarySettings?.auto_summary_enabled !== false
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'bg-[var(--bg-canvas)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {diarySettings?.auto_summary_enabled !== false
+                              ? `${diarySettings?.auto_summary_time || '18:00'} 自动`
+                              : '手动模式'}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                          {diarySettings?.git_repos && diarySettings.git_repos.length > 0
+                            ? `已关联 ${diarySettings.git_repos.length} 个代码目录采集提交`
+                            : '设置下班自动汇总时间与关联 Git 仓库'}
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiaryMenuOpen(false);
+                        setSettingsModal({ open: true, tab: 'mirror' });
+                      }}
+                      className="mt-0.5 flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                     >
                       <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
                         <FolderSync className="h-3.5 w-3.5" />
@@ -1649,8 +1948,8 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
           </div>
         ) : (
           <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
-            {/* Meta Header */}
-            <div className="space-y-2 border-b border-[var(--border-subtle)] px-4 pt-3 pb-2.5">
+            {/* Clean Single-Row Title Header */}
+            <div className="border-b border-[var(--border-subtle)] px-4 py-2.5">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex flex-1 min-w-0 items-center gap-2">
                   <span className="shrink-0 rounded-md bg-[var(--ds-diary-soft)] px-2 py-0.5 font-mono-code text-xs font-medium text-[var(--ds-diary)]">
@@ -1728,125 +2027,6 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
                           ? `已保存 · ${lastSavedAt}`
                           : '新建空白页'}
                   </span>
-                </div>
-              </div>
-
-              {/* Mood + Tags + Project Row */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {/* Mood Picker */}
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setMoodPickerOpen((o) => !o)}
-                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] transition-colors cursor-pointer ${
-                        activeMoodObj
-                          ? 'border-[var(--success)]/35 bg-[var(--success-soft)] font-medium text-[var(--success)]'
-                          : 'border-[var(--border-subtle)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
-                      }`}
-                    >
-                      <span>{activeMoodObj ? `${activeMoodObj.emoji} ${activeMoodObj.label}` : '+ 心情'}</span>
-                    </button>
-                    {moodPickerOpen && (
-                      <>
-                        <div
-                          className="fixed inset-0 z-30"
-                          onClick={() => setMoodPickerOpen(false)}
-                        />
-                        <div className="devdock-glass devdock-pop absolute left-0 top-7 z-40 flex items-center gap-1 rounded-xl border border-[var(--border-strong)] p-1.5">
-                          {MOOD_OPTIONS.map((opt) => (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => {
-                                setMood(opt.id === mood ? '' : opt.id);
-                                setDirty(true);
-                                setMoodPickerOpen(false);
-                              }}
-                              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs cursor-pointer ${
-                                mood === opt.id
-                                  ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                              }`}
-                            >
-                              <span>{opt.emoji}</span>
-                              <span>{opt.label}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Tags */}
-                  {tags.map((t) => (
-                    <span
-                      key={t}
-                      className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] text-[var(--accent)]"
-                    >
-                      <span>#{t}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTags((prev) => prev.filter((x) => x !== t));
-                          setDirty(true);
-                        }}
-                        className="hover:opacity-70 cursor-pointer"
-                      >
-                        <X className="h-2.5 w-2.5" />
-                      </button>
-                    </span>
-                  ))}
-
-                  {addingTag ? (
-                    <input
-                      type="text"
-                      autoFocus
-                      value={tagDraft}
-                      onChange={(e) => setTagDraft(e.target.value)}
-                      onBlur={handleAddTag}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddTag();
-                        } else if (e.key === 'Escape') {
-                          setTagDraft('');
-                          setAddingTag(false);
-                        }
-                      }}
-                      placeholder="输入标签回车"
-                      className="h-5 w-24 rounded-full border border-[var(--accent)] bg-[var(--bg-panel)] px-2 text-[11px] text-[var(--text-primary)] outline-none"
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setAddingTag(true)}
-                      className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-[var(--border-strong)] px-2 py-0.5 text-[11px] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
-                    >
-                      <Hash className="h-2.5 w-2.5" />
-                      <span>标签</span>
-                    </button>
-                  )}
-
-                  {/* Optional Project Selector */}
-                  <div className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                    <FolderKanban className="h-3 w-3 text-[var(--text-muted)]" />
-                    <select
-                      value={projectId}
-                      onChange={(e) => {
-                        setProjectId(e.target.value);
-                        setDirty(true);
-                      }}
-                      className="bg-transparent text-[11px] text-[var(--text-secondary)] outline-none cursor-pointer"
-                    >
-                      <option value="">个人 / 不限项目</option>
-                      {projects.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
                 </div>
               </div>
             </div>
@@ -2016,8 +2196,96 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
                     </div>
                   </div>
 
+                  {/* Inline AI Summary Status / Undo / Incremental Update Bar */}
+                  {aiStreaming ? (
+                    <div className="flex items-center justify-between gap-2 border-b border-[var(--accent)]/25 bg-[var(--accent-soft)]/70 px-3.5 py-1.5 text-[11.5px] text-[var(--accent)]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                        <span className="truncate font-medium">
+                          {aiStatusText || 'AI 正在生成日报正文…'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => aiAbortRef.current?.abort()}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--danger)]/35 bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                      >
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                        <span>停止</span>
+                      </button>
+                    </div>
+                  ) : aiUndoSnapshot && aiUndoSnapshot.scopeKey === scopeKey ? (
+                    <div className="flex items-center justify-between gap-2 border-b border-[var(--success)]/25 bg-[var(--success-soft)]/60 px-3.5 py-1.5 text-[11.5px] text-[var(--text-primary)]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
+                        <span className="truncate">
+                          已由 AI 总结写入正文
+                          <span className="ml-1.5 text-[11px] text-[var(--text-muted)]">
+                            （{aiUndoSnapshot.summaryLabel}）
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleUndoAISummary}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>撤销</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void runDirectAISummary('regenerate', false)}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>重新总结</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAiUndoSnapshot(null)}
+                          className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                          title="收起提示"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ) : newMaterialsDelta > 0 && workContext ? (
+                    <div className="flex items-center justify-between gap-2 border-b border-[var(--accent)]/25 bg-[var(--accent-soft)]/50 px-3.5 py-1.5 text-[11.5px] text-[var(--text-primary)]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                        <span className="truncate">
+                          检测到 <strong className="font-semibold text-[var(--accent)]">{newMaterialsDelta}</strong> 条新动态
+                          <span className="ml-1.5 text-[11px] text-[var(--text-muted)]">
+                            （时间轴 {workContext.moments.length} · 工作台 {workContext.audit_total + workContext.http_total}
+                            {workContext.git_total > 0 ? ` · Git ${workContext.git_total}` : ''}）
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void runDirectAISummary('incremental', false)}
+                          className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          <span>一键增量更新日报</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDismissedUpdateFp(workContext.source_fingerprint)}
+                          className="rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                          忽略
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
                   {/* Smart Inviting Empty State OR Active Editor/Preview */}
-                  {!content.trim() && !editorUnlockedForBlank && viewMode !== 'read' ? (
+                  {!content.trim() && !editorUnlockedForBlank && !aiStreaming && viewMode !== 'read' ? (
                     <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8 py-10 text-center">
                       <div className="max-w-sm space-y-1.5">
                         <div className="text-sm font-semibold text-[var(--text-primary)]">
@@ -2025,10 +2293,10 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
                         </div>
                         <div className="text-xs leading-relaxed text-[var(--text-muted)]">
                           {scopeType === 'weekly'
-                            ? '点击下方按钮自动汇总本周公开日记，或套用周报模板开始复盘。'
-                            : moments.length > 0
-                              ? `左侧时间轴已有 ${moments.length} 条记录，下班前可一键让 AI 整理成结构化日报，也可以直接空白开写。`
-                              : '白天随手在左侧时间轴记录工作流水与多行参数，也可以在这里直接写每日复盘或套用模板。'}
+                            ? '点击下方按钮自动汇总本周公开日记直写正文，或套用周报模板开始复盘。'
+                            : workContext && workContext.material_count > 0
+                              ? `已采集今日 ${workContext.moments.length} 条时间轴、${workContext.audit_total + workContext.http_total} 条工作台记录${workContext.git_total > 0 ? `、${workContext.git_total} 次 Git 提交` : ''}，可一键直接生成结构化日报${diarySettings?.auto_summary_enabled !== false ? `（${diarySettings?.auto_summary_time || '18:00'} 后也会自动汇总）` : ''}。`
+                              : '白天随手在左侧时间轴记录工作流水与多行参数，到了下班点自动由 AI 总结到正文，也可以直接空白开写。'}
                         </div>
                       </div>
 
@@ -2036,16 +2304,16 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
                         <button
                           type="button"
                           disabled={aiPreparing}
-                          onClick={() => void handleAISummarize()}
+                          onClick={() => void runDirectAISummary('generate', false)}
                           className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer transition-colors"
                         >
                           <Sparkles className="h-3.5 w-3.5" />
                           <span>
                             {scopeType === 'weekly'
                               ? 'AI 汇总本周公开日记'
-                              : moments.length > 0
-                                ? `AI 根据左侧 ${moments.length} 条记录生成日报`
-                                : 'AI 整理今日工作'}
+                              : workContext && workContext.material_count > 0
+                                ? `AI 自动生成今日日报（${workContext.material_count} 条素材）`
+                                : 'AI 总结今日工作'}
                           </span>
                         </button>
 
@@ -2181,6 +2449,7 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = ({ projects }) => {
           void loadSidebarMeta();
           void loadActiveEntry(scopeType, scopeKey);
           void loadEntriesList();
+          void refreshWorkContext();
         }}
       />
     </div>

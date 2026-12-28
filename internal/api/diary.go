@@ -42,8 +42,31 @@ type diaryLockConfig struct {
 }
 
 type diarySettingsConfig struct {
-	MirrorEnabled bool   `json:"mirror_enabled"`
-	MirrorDir     string `json:"mirror_dir"`
+	MirrorEnabled      bool     `json:"mirror_enabled"`
+	MirrorDir          string   `json:"mirror_dir"`
+	AutoSummaryEnabled *bool    `json:"auto_summary_enabled,omitempty"`
+	AutoSummaryTime    string   `json:"auto_summary_time,omitempty"` // HH:MM, default 18:00
+	GitRepos           []string `json:"git_repos,omitempty"`
+	GitAuthor          string   `json:"git_author,omitempty"`
+}
+
+func (c diarySettingsConfig) effectiveAutoSummaryEnabled() bool {
+	if c.AutoSummaryEnabled == nil {
+		return true
+	}
+	return *c.AutoSummaryEnabled
+}
+
+func (c diarySettingsConfig) effectiveAutoSummaryTime() string {
+	t := strings.TrimSpace(c.AutoSummaryTime)
+	if len(t) == 5 && t[2] == ':' {
+		if h, err1 := strconv.Atoi(t[:2]); err1 == nil && h >= 0 && h <= 23 {
+			if m, err2 := strconv.Atoi(t[3:]); err2 == nil && m >= 0 && m <= 59 {
+				return t
+			}
+		}
+	}
+	return "18:00"
 }
 
 type diaryLockSession struct {
@@ -549,7 +572,7 @@ func (s *Server) handleDiaryWorkContext(w http.ResponseWriter, r *http.Request) 
 	if dateStr == "" {
 		dateStr = time.Now().Format("2006-01-02")
 	}
-	ctxData, err := s.store.GetDiaryWorkContext(dateStr)
+	ctxData, err := s.buildEnrichedDiaryWorkContext(r.Context(), dateStr)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -772,48 +795,94 @@ func (s *Server) handleDiaryGetSettings(w http.ResponseWriter, r *http.Request) 
 	cfg := s.loadDiarySettings()
 	lockCfg, lockConfigured, _ := s.loadDiaryLockConfig()
 	unlocked, expiresAt := s.diaryLock.status()
+	repos := cfg.GitRepos
+	if repos == nil {
+		repos = []string{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"mirror_enabled":  cfg.MirrorEnabled,
-		"mirror_dir":      cfg.MirrorDir,
-		"lock_configured": lockConfigured,
-		"lock_unlocked":   unlocked,
-		"lock_expires_at": expiresAt,
-		"timeout_minutes": lockCfg.TimeoutMinutes,
+		"mirror_enabled":       cfg.MirrorEnabled,
+		"mirror_dir":           cfg.MirrorDir,
+		"auto_summary_enabled": cfg.effectiveAutoSummaryEnabled(),
+		"auto_summary_time":    cfg.effectiveAutoSummaryTime(),
+		"git_repos":            repos,
+		"git_author":           strings.TrimSpace(cfg.GitAuthor),
+		"lock_configured":      lockConfigured,
+		"lock_unlocked":        unlocked,
+		"lock_expires_at":      expiresAt,
+		"timeout_minutes":      lockCfg.TimeoutMinutes,
 	})
 }
 
 func (s *Server) handleDiarySaveSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		MirrorEnabled bool   `json:"mirror_enabled"`
-		MirrorDir     string `json:"mirror_dir"`
+		MirrorEnabled      *bool     `json:"mirror_enabled"`
+		MirrorDir          *string   `json:"mirror_dir"`
+		AutoSummaryEnabled *bool     `json:"auto_summary_enabled"`
+		AutoSummaryTime    *string   `json:"auto_summary_time"`
+		GitRepos           *[]string `json:"git_repos"`
+		GitAuthor          *string   `json:"git_author"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid settings payload")
 		return
 	}
-	dir := strings.TrimSpace(body.MirrorDir)
-	if dir == "" {
-		dir = filepath.Join(s.store.DataDir(), "diary")
+	cfg := s.loadDiarySettings()
+	if body.MirrorEnabled != nil {
+		cfg.MirrorEnabled = *body.MirrorEnabled
 	}
-	cfg := diarySettingsConfig{
-		MirrorEnabled: body.MirrorEnabled,
-		MirrorDir:     dir,
+	if body.MirrorDir != nil {
+		dir := strings.TrimSpace(*body.MirrorDir)
+		if dir == "" {
+			dir = filepath.Join(s.store.DataDir(), "diary")
+		}
+		cfg.MirrorDir = dir
+	}
+	if body.AutoSummaryEnabled != nil {
+		v := *body.AutoSummaryEnabled
+		cfg.AutoSummaryEnabled = &v
+	}
+	if body.AutoSummaryTime != nil {
+		cfg.AutoSummaryTime = strings.TrimSpace(*body.AutoSummaryTime)
+	}
+	if body.GitRepos != nil {
+		cleaned := make([]string, 0, len(*body.GitRepos))
+		seen := make(map[string]bool)
+		for _, p := range *body.GitRepos {
+			p = strings.TrimSpace(p)
+			if p == "" || seen[p] {
+				continue
+			}
+			seen[p] = true
+			cleaned = append(cleaned, p)
+		}
+		cfg.GitRepos = cleaned
+	}
+	if body.GitAuthor != nil {
+		cfg.GitAuthor = strings.TrimSpace(*body.GitAuthor)
 	}
 	if err := s.store.SaveIntegration(diarySettingsProvider, cfg, nil); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	synced := 0
-	if cfg.MirrorEnabled {
+	if cfg.MirrorEnabled && body.MirrorEnabled != nil {
 		if n, err := s.syncAllPlaintextMirrors(cfg.MirrorDir); err == nil {
 			synced = n
 		}
 	}
+	repos := cfg.GitRepos
+	if repos == nil {
+		repos = []string{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":             true,
-		"mirror_enabled": cfg.MirrorEnabled,
-		"mirror_dir":     cfg.MirrorDir,
-		"synced_count":   synced,
+		"ok":                   true,
+		"mirror_enabled":       cfg.MirrorEnabled,
+		"mirror_dir":           cfg.MirrorDir,
+		"auto_summary_enabled": cfg.effectiveAutoSummaryEnabled(),
+		"auto_summary_time":    cfg.effectiveAutoSummaryTime(),
+		"git_repos":            repos,
+		"git_author":           cfg.GitAuthor,
+		"synced_count":         synced,
 	})
 }
 

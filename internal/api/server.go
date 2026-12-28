@@ -251,6 +251,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("DELETE /api/v1/diary/templates/{id}", s.handleDiaryDeleteTemplate)
 	apiMux.HandleFunc("GET /api/v1/diary/work-context", s.handleDiaryWorkContext)
 	apiMux.HandleFunc("GET /api/v1/diary/weekly-source", s.handleDiaryWeeklySource)
+	apiMux.HandleFunc("POST /api/v1/diary/ai-summarize", s.handleDiaryAISummarize)
 	apiMux.HandleFunc("GET /api/v1/diary/lock/status", s.handleDiaryLockStatus)
 	apiMux.HandleFunc("POST /api/v1/diary/lock/setup", s.handleDiaryLockSetup)
 	apiMux.HandleFunc("POST /api/v1/diary/lock/unlock", s.handleDiaryLockUnlock)

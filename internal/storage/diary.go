@@ -1,7 +1,9 @@
 package storage
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -156,12 +158,14 @@ type DiaryStats struct {
 }
 
 type DiaryWorkAuditItem struct {
-	Time       string `json:"time"`
-	Module     string `json:"module"`
-	Action     string `json:"action"`
-	Summary    string `json:"summary"`
-	Status     string `json:"status"`
-	DurationMs int64  `json:"duration_ms"`
+	Time           string `json:"time"`
+	Module         string `json:"module"`
+	Action         string `json:"action"`
+	ConnectionName string `json:"connection_name,omitempty"`
+	EnvName        string `json:"env_name,omitempty"`
+	Summary        string `json:"summary"`
+	Status         string `json:"status"`
+	DurationMs     int64  `json:"duration_ms"`
 }
 
 type DiaryWorkHTTPItem struct {
@@ -170,16 +174,39 @@ type DiaryWorkHTTPItem struct {
 	Endpoint   string `json:"endpoint"`
 	StatusCode int    `json:"status_code"`
 	DurationMs int64  `json:"duration_ms"`
+	Count      int    `json:"count,omitempty"`
+}
+
+type DiaryWorkGitItem struct {
+	Repo    string `json:"repo"`
+	Hash    string `json:"hash"`
+	Time    string `json:"time"`
+	Subject string `json:"subject"`
+	Stats   string `json:"stats,omitempty"`
+}
+
+type DiaryWorkGroupSummary struct {
+	Module         string         `json:"module"`
+	ConnectionName string         `json:"connection_name,omitempty"`
+	EnvName        string         `json:"env_name,omitempty"`
+	Total          int            `json:"total"`
+	Actions        map[string]int `json:"actions,omitempty"`
+	Tables         []string       `json:"tables,omitempty"`
 }
 
 type DiaryWorkContext struct {
-	Date        string               `json:"date"`
-	Moments     []DiaryMoment        `json:"moments"`
-	AuditItems  []DiaryWorkAuditItem `json:"audit_items"`
-	HTTPItems   []DiaryWorkHTTPItem  `json:"http_items"`
-	AuditTotal  int                  `json:"audit_total"`
-	HTTPTotal   int                  `json:"http_total"`
-	PromptBlock string               `json:"prompt_block"`
+	Date              string                  `json:"date"`
+	Moments           []DiaryMoment           `json:"moments"`
+	AuditItems        []DiaryWorkAuditItem    `json:"audit_items"`
+	HTTPItems         []DiaryWorkHTTPItem     `json:"http_items"`
+	GitItems          []DiaryWorkGitItem      `json:"git_items"`
+	WorkGroups        []DiaryWorkGroupSummary `json:"work_groups,omitempty"`
+	AuditTotal        int                     `json:"audit_total"`
+	HTTPTotal         int                     `json:"http_total"`
+	GitTotal          int                     `json:"git_total"`
+	MaterialCount     int                     `json:"material_count"`
+	SourceFingerprint string                  `json:"source_fingerprint"`
+	PromptBlock       string                  `json:"prompt_block"`
 }
 
 var (
@@ -1354,6 +1381,166 @@ func truncateText(s string, maxRunes int) string {
 	return string(runes[:maxRunes]) + "…"
 }
 
+var (
+	reSQLTableRef   = regexp.MustCompile(`(?i)\b(?:FROM|JOIN|UPDATE|INTO)\s+[` + "`" + `"]?([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)?)[` + "`" + `"]?`)
+	reSecretKV      = regexp.MustCompile(`(?i)((?:CURRENT_CORP_ID|CORP_ID|APP_SECRET|API_KEY|ACCESS_TOKEN|SECRET_KEY|PASSWORD|PASSWD|TOKEN|AUTHORIZATION)\s*[:=]\s*)([^\s,;'"}\]]+)`)
+	reBearerSecret  = regexp.MustCompile(`(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}`)
+)
+
+func redactSensitiveForAI(s string) string {
+	s = reSecretKV.ReplaceAllString(s, `${1}[已脱敏]`)
+	s = reBearerSecret.ReplaceAllString(s, `${1}[已脱敏]`)
+	return s
+}
+
+func extractSQLTablesFromText(sqlText string) []string {
+	matches := reSQLTableRef.FindAllStringSubmatch(sqlText, 8)
+	if len(matches) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		name := strings.TrimSpace(m[1])
+		lower := strings.ToLower(name)
+		if name == "" || lower == "select" || lower == "dual" || lower == "information_schema" || strings.HasPrefix(lower, "information_schema.") {
+			continue
+		}
+		if !seen[lower] {
+			seen[lower] = true
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func momentCategoryLabel(meta map[string]any) (catLabel string, done bool) {
+	cat := "进展"
+	if meta != nil {
+		if raw, ok := meta["category"].(string); ok {
+			switch strings.ToLower(strings.TrimSpace(raw)) {
+			case "troubleshoot":
+				cat = "排障"
+			case "deploy":
+				cat = "部署"
+			case "progress":
+				cat = "进展"
+			}
+		}
+		if b, ok := meta["done"].(bool); ok {
+			done = b
+		}
+	}
+	return cat, done
+}
+
+func (c *DiaryWorkContext) RebuildSummaryAndFingerprint() {
+	c.GitTotal = len(c.GitItems)
+	c.MaterialCount = len(c.Moments) + c.AuditTotal + c.HTTPTotal + c.GitTotal
+
+	// Deterministic fingerprint for new-material detection
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "d=%s|m=%d|a=%d|h=%d|g=%d", c.Date, len(c.Moments), c.AuditTotal, c.HTTPTotal, c.GitTotal)
+	for _, m := range c.Moments {
+		cat, done := momentCategoryLabel(m.Meta)
+		_, _ = fmt.Fprintf(h, "|M:%s:%d:%s:%v:%s", m.ID, m.UpdatedAt.Unix(), cat, done, m.Content)
+	}
+	if len(c.AuditItems) > 0 {
+		_, _ = fmt.Fprintf(h, "|A0:%s:%s:%s", c.AuditItems[0].Time, c.AuditItems[0].Module, c.AuditItems[0].Summary)
+	}
+	if len(c.HTTPItems) > 0 {
+		_, _ = fmt.Fprintf(h, "|H0:%s:%s:%s:%d", c.HTTPItems[0].Time, c.HTTPItems[0].Method, c.HTTPItems[0].Endpoint, c.HTTPItems[0].Count)
+	}
+	for _, g := range c.GitItems {
+		_, _ = fmt.Fprintf(h, "|G:%s:%s", g.Repo, g.Hash)
+	}
+	c.SourceFingerprint = hex.EncodeToString(h.Sum(nil))[:16]
+
+	// Build a clean, structured, privacy-sanitized prompt block for AI
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("日期：%s\n", c.Date))
+
+	if len(c.Moments) > 0 {
+		b.WriteString(fmt.Sprintf("\n【今日时间轴记录（共 %d 条）】\n", len(c.Moments)))
+		for _, m := range c.Moments {
+			cat, done := momentCategoryLabel(m.Meta)
+			statusTag := "进行中"
+			if done {
+				statusTag = "已完成"
+			}
+			cleanText := redactSensitiveForAI(strings.TrimSpace(m.Content))
+			// Cap single huge deployment parameter paste while preserving key service names
+			runes := []rune(cleanText)
+			if len(runes) > 500 {
+				cleanText = string(runes[:500]) + "…（完整原始参数保留在左侧时间轴）"
+			}
+			b.WriteString(fmt.Sprintf("- %s [%s｜%s] %s\n", m.CreatedAt.In(time.Local).Format("15:04"), cat, statusTag, cleanText))
+		}
+	}
+
+	if len(c.GitItems) > 0 {
+		b.WriteString(fmt.Sprintf("\n【今日 Git 代码提交（共 %d 次）】\n", len(c.GitItems)))
+		for _, g := range c.GitItems {
+			line := fmt.Sprintf("- %s [%s] %s (%s)", g.Time, g.Repo, g.Subject, g.Hash)
+			if g.Stats != "" {
+				line += " · " + g.Stats
+			}
+			b.WriteString(line + "\n")
+		}
+	}
+
+	if len(c.WorkGroups) > 0 {
+		b.WriteString(fmt.Sprintf("\n【今日工作台操作聚合（共 %d 次，按连接/环境汇总）】\n", c.AuditTotal))
+		for _, grp := range c.WorkGroups {
+			target := strings.ToUpper(grp.Module)
+			if grp.ConnectionName != "" {
+				if grp.EnvName != "" {
+					target = fmt.Sprintf("%s（%s）%s", grp.ConnectionName, grp.EnvName, target)
+				} else {
+					target = fmt.Sprintf("%s %s", grp.ConnectionName, target)
+				}
+			}
+			actParts := make([]string, 0, len(grp.Actions))
+			for act, cnt := range grp.Actions {
+				actParts = append(actParts, fmt.Sprintf("%s×%d", act, cnt))
+			}
+			sort.Strings(actParts)
+			line := fmt.Sprintf("- %s：共 %d 次（%s）", target, grp.Total, strings.Join(actParts, ", "))
+			if len(grp.Tables) > 0 {
+				line += "；涉及表/对象：" + strings.Join(grp.Tables, ", ")
+			}
+			b.WriteString(line + "\n")
+		}
+	}
+
+	if len(c.AuditItems) > 0 {
+		b.WriteString("\n【代表性工作台操作明细（已去重脱敏）】\n")
+		for _, a := range c.AuditItems {
+			prefix := strings.ToUpper(a.Module)
+			if a.ConnectionName != "" {
+				prefix = a.ConnectionName + "/" + prefix
+			}
+			b.WriteString(fmt.Sprintf("- %s [%s:%s %s] %s\n", a.Time, prefix, a.Action, a.Status, redactSensitiveForAI(a.Summary)))
+		}
+	}
+
+	if len(c.HTTPItems) > 0 {
+		b.WriteString(fmt.Sprintf("\n【今日 HTTP 接口调试（共 %d 次，已去重并去除敏感参数）】\n", c.HTTPTotal))
+		for _, item := range c.HTTPItems {
+			cntSuffix := ""
+			if item.Count > 1 {
+				cntSuffix = fmt.Sprintf(" ×%d", item.Count)
+			}
+			b.WriteString(fmt.Sprintf("- %s %s %s%s -> %d (%dms)\n", item.Time, item.Method, item.Endpoint, cntSuffix, item.StatusCode, item.DurationMs))
+		}
+	}
+
+	c.PromptBlock = strings.TrimSpace(b.String())
+}
+
 func (s *Store) GetDiaryWorkContext(dateStr string) (DiaryWorkContext, error) {
 	if !reDailyScope.MatchString(dateStr) {
 		dateStr = time.Now().Format("2006-01-02")
@@ -1364,54 +1551,155 @@ func (s *Store) GetDiaryWorkContext(dateStr string) (DiaryWorkContext, error) {
 	}
 	startUTC := localDay.UTC()
 	endUTC := localDay.AddDate(0, 0, 1).UTC()
+	startMs := localDay.UnixMilli()
+	endMs := localDay.AddDate(0, 0, 1).UnixMilli()
 
 	ctx := DiaryWorkContext{
 		Date:       dateStr,
 		Moments:    []DiaryMoment{},
 		AuditItems: []DiaryWorkAuditItem{},
 		HTTPItems:  []DiaryWorkHTTPItem{},
+		GitItems:   []DiaryWorkGitItem{},
+		WorkGroups: []DiaryWorkGroupSummary{},
 	}
 
 	if moments, err := s.ListDiaryMoments(dateStr); err == nil {
 		ctx.Moments = moments
 	}
 
+	// Exclude diary's own AI summary audit records so summarizing does not falsely trigger "new materials"
 	_ = s.db.QueryRow(
-		`SELECT COUNT(*) FROM audit_logs WHERE created_at >= ? AND created_at < ?`,
+		`SELECT COUNT(*) FROM audit_logs
+		 WHERE created_at >= ? AND created_at < ?
+		   AND NOT (module = 'ai' AND action = 'diary_summarize')`,
 		startUTC, endUTC,
 	).Scan(&ctx.AuditTotal)
 
+	type groupAcc struct {
+		summary DiaryWorkGroupSummary
+		tables  map[string]bool
+	}
+	groupMap := make(map[string]*groupAcc)
+	getGroup := func(module, connName, envName string) *groupAcc {
+		key := module + "|" + connName + "|" + envName
+		g, ok := groupMap[key]
+		if !ok {
+			g = &groupAcc{
+				summary: DiaryWorkGroupSummary{
+					Module:         module,
+					ConnectionName: connName,
+					EnvName:        envName,
+					Actions:        make(map[string]int),
+				},
+				tables: make(map[string]bool),
+			}
+			groupMap[key] = g
+		}
+		return g
+	}
+
+	seenAuditDedup := make(map[string]bool)
 	if rows, err := s.db.Query(
-		`SELECT module, action, summary, status, duration_ms, created_at
-		 FROM audit_logs
-		 WHERE created_at >= ? AND created_at < ?
-		 ORDER BY created_at DESC
-		 LIMIT 25`,
+		`SELECT a.module, a.action, a.summary, a.status, a.duration_ms, a.created_at,
+		        COALESCE(c.name, ''), COALESCE(e.name, '')
+		 FROM audit_logs a
+		 LEFT JOIN connections c ON c.id = a.connection_id
+		 LEFT JOIN environments e ON e.id = a.env_id
+		 WHERE a.created_at >= ? AND a.created_at < ?
+		   AND NOT (a.module = 'ai' AND a.action = 'diary_summarize')
+		 ORDER BY a.created_at DESC
+		 LIMIT 200`,
 		startUTC, endUTC,
 	); err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var it DiaryWorkAuditItem
 			var ts time.Time
-			if err := rows.Scan(&it.Module, &it.Action, &it.Summary, &it.Status, &it.DurationMs, &ts); err == nil {
+			if err := rows.Scan(&it.Module, &it.Action, &it.Summary, &it.Status, &it.DurationMs, &ts, &it.ConnectionName, &it.EnvName); err == nil {
+				g := getGroup(it.Module, it.ConnectionName, it.EnvName)
+				g.summary.Total++
+				g.summary.Actions[it.Action]++
+				if it.Module == "sql" {
+					for _, tbl := range extractSQLTablesFromText(it.Summary) {
+						if len(g.tables) < 8 {
+							g.tables[tbl] = true
+						}
+					}
+				}
 				it.Time = ts.In(time.Local).Format("15:04")
 				it.Summary = truncateText(it.Summary, 140)
-				ctx.AuditItems = append(ctx.AuditItems, it)
+				dedupKey := it.Module + "|" + it.ConnectionName + "|" + it.Action + "|" + it.Summary
+				if !seenAuditDedup[dedupKey] && len(ctx.AuditItems) < 18 {
+					seenAuditDedup[dedupKey] = true
+					ctx.AuditItems = append(ctx.AuditItems, it)
+				}
 			}
 		}
 	}
+
+	// Enrich SQL table references from today's persisted SQL workspace history (full SQL text)
+	if rows, err := s.db.Query(
+		`SELECT w.history_json, COALESCE(c.name, ''), COALESCE(e.name, '')
+		 FROM sql_workspace_state w
+		 JOIN connections c ON c.id = w.connection_id
+		 LEFT JOIN environments e ON e.id = c.env_id`,
+	); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var histRaw, connName, envName string
+			if rows.Scan(&histRaw, &connName, &envName) != nil {
+				continue
+			}
+			var hist []SQLHistoryEntry
+			if json.Unmarshal([]byte(histRaw), &hist) != nil {
+				continue
+			}
+			for _, item := range hist {
+				if item.ExecutedAt < startMs || item.ExecutedAt >= endMs {
+					continue
+				}
+				key := "sql|" + connName + "|" + envName
+				if g, ok := groupMap[key]; ok {
+					for _, tbl := range extractSQLTablesFromText(item.SQL) {
+						if len(g.tables) < 8 {
+							g.tables[tbl] = true
+						}
+					}
+				}
+			}
+		}
+	}
+
+	for _, g := range groupMap {
+		if len(g.tables) > 0 {
+			tbls := make([]string, 0, len(g.tables))
+			for tbl := range g.tables {
+				tbls = append(tbls, tbl)
+			}
+			sort.Strings(tbls)
+			g.summary.Tables = tbls
+		}
+		ctx.WorkGroups = append(ctx.WorkGroups, g.summary)
+	}
+	sort.Slice(ctx.WorkGroups, func(i, j int) bool {
+		if ctx.WorkGroups[i].Total != ctx.WorkGroups[j].Total {
+			return ctx.WorkGroups[i].Total > ctx.WorkGroups[j].Total
+		}
+		return ctx.WorkGroups[i].ConnectionName < ctx.WorkGroups[j].ConnectionName
+	})
 
 	_ = s.db.QueryRow(
 		`SELECT COUNT(*) FROM http_history WHERE created_at >= ? AND created_at < ?`,
 		startUTC, endUTC,
 	).Scan(&ctx.HTTPTotal)
 
+	httpDedup := make(map[string]int)
 	if rows, err := s.db.Query(
 		`SELECT method, url, status_code, duration_ms, created_at
 		 FROM http_history
 		 WHERE created_at >= ? AND created_at < ?
 		 ORDER BY created_at DESC
-		 LIMIT 20`,
+		 LIMIT 100`,
 		startUTC, endUTC,
 	); err == nil {
 		defer rows.Close()
@@ -1422,32 +1710,18 @@ func (s *Store) GetDiaryWorkContext(dateStr string) (DiaryWorkContext, error) {
 			if err := rows.Scan(&it.Method, &rawURL, &it.StatusCode, &it.DurationMs, &ts); err == nil {
 				it.Time = ts.In(time.Local).Format("15:04")
 				it.Endpoint = sanitizeEndpointURL(rawURL)
-				ctx.HTTPItems = append(ctx.HTTPItems, it)
+				key := it.Method + " " + it.Endpoint
+				if idx, exists := httpDedup[key]; exists {
+					ctx.HTTPItems[idx].Count++
+				} else if len(ctx.HTTPItems) < 16 {
+					it.Count = 1
+					httpDedup[key] = len(ctx.HTTPItems)
+					ctx.HTTPItems = append(ctx.HTTPItems, it)
+				}
 			}
 		}
 	}
 
-	// Build a clean sanitized prompt block for AI
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("日期：%s\n", dateStr))
-	if len(ctx.Moments) > 0 {
-		b.WriteString("\n【今日闪念时间轴】\n")
-		for _, m := range ctx.Moments {
-			b.WriteString(fmt.Sprintf("- %s [%s] %s\n", m.CreatedAt.In(time.Local).Format("15:04"), m.SourceModule, m.Content))
-		}
-	}
-	if len(ctx.AuditItems) > 0 {
-		b.WriteString(fmt.Sprintf("\n【今日工作台操作摘要（共 %d 条，展示最近 %d 条已脱敏记录）】\n", ctx.AuditTotal, len(ctx.AuditItems)))
-		for _, a := range ctx.AuditItems {
-			b.WriteString(fmt.Sprintf("- %s [%s/%s %s] %s\n", a.Time, a.Module, a.Action, a.Status, a.Summary))
-		}
-	}
-	if len(ctx.HTTPItems) > 0 {
-		b.WriteString(fmt.Sprintf("\n【今日 HTTP 接口调试记录（共 %d 条，已去除 Query 参数与鉴权头）】\n", ctx.HTTPTotal))
-		for _, h := range ctx.HTTPItems {
-			b.WriteString(fmt.Sprintf("- %s %s %s -> %d (%dms)\n", h.Time, h.Method, h.Endpoint, h.StatusCode, h.DurationMs))
-		}
-	}
-	ctx.PromptBlock = strings.TrimSpace(b.String())
+	ctx.RebuildSummaryAndFingerprint()
 	return ctx, nil
 }

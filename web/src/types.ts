@@ -1002,6 +1002,23 @@ export interface DiaryGetEntryResponse {
   on_this_day: DiaryEntrySummary[];
 }
 
+export interface DiaryWorkGitItem {
+  repo: string;
+  hash: string;
+  time: string;
+  subject: string;
+  stats?: string;
+}
+
+export interface DiaryWorkGroupSummary {
+  module: string;
+  connection_name?: string;
+  env_name?: string;
+  total: number;
+  actions?: Record<string, number>;
+  tables?: string[];
+}
+
 export interface DiaryWorkContext {
   date: string;
   moments: DiaryMoment[];
@@ -1009,6 +1026,8 @@ export interface DiaryWorkContext {
     time: string;
     module: string;
     action: string;
+    connection_name?: string;
+    env_name?: string;
     summary: string;
     status: string;
     duration_ms: number;
@@ -1019,9 +1038,15 @@ export interface DiaryWorkContext {
     endpoint: string;
     status_code: number;
     duration_ms: number;
+    count?: number;
   }>;
+  git_items: DiaryWorkGitItem[];
+  work_groups?: DiaryWorkGroupSummary[];
   audit_total: number;
   http_total: number;
+  git_total: number;
+  material_count: number;
+  source_fingerprint: string;
   prompt_block: string;
 }
 
@@ -1043,6 +1068,10 @@ export interface DiaryLockStatus {
 export interface DiarySettingsResponse {
   mirror_enabled: boolean;
   mirror_dir: string;
+  auto_summary_enabled: boolean;
+  auto_summary_time: string;
+  git_repos: string[];
+  git_author: string;
   lock_configured: boolean;
   lock_unlocked: boolean;
   lock_expires_at?: string;

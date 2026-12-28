@@ -1154,14 +1154,119 @@ export const api = {
 
   diaryGetSettings: () => request<DiarySettingsResponse>('/api/v1/diary/settings'),
 
-  diarySaveSettings: (payload: { mirror_enabled: boolean; mirror_dir: string }) =>
-    request<{ ok: boolean; mirror_enabled: boolean; mirror_dir: string; synced_count: number }>(
-      '/api/v1/diary/settings',
-      {
-        method: 'PUT',
-        body: JSON.stringify(payload),
+  diarySaveSettings: (payload: {
+    mirror_enabled?: boolean;
+    mirror_dir?: string;
+    auto_summary_enabled?: boolean;
+    auto_summary_time?: string;
+    git_repos?: string[];
+    git_author?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      mirror_enabled: boolean;
+      mirror_dir: string;
+      auto_summary_enabled: boolean;
+      auto_summary_time: string;
+      git_repos: string[];
+      git_author: string;
+      synced_count: number;
+    }>('/api/v1/diary/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  diaryAISummarizeStream: async (
+    payload: {
+      scope_type: DiaryScopeType;
+      scope_key: string;
+      mode: 'generate' | 'incremental' | 'regenerate';
+      existing_content?: string;
+      provider?: AIProviderId;
+      model?: string;
+      effort?: '' | 'low' | 'medium' | 'high';
+      custom_paths?: Record<string, string>;
+      custom_instruction?: string;
+    },
+    handlers: {
+      onMeta?: (meta: {
+        provider?: string;
+        provider_name?: string;
+        moments_count?: number;
+        audit_total?: number;
+        http_total?: number;
+        git_total?: number;
+        entry_count?: number;
+        material_count?: number;
+        source_fingerprint?: string;
+      }) => void;
+      onDelta?: (text: string) => void;
+      onDone?: (done: {
+        duration_ms: number;
+        content: string;
+        material_count?: number;
+        source_fingerprint?: string;
+      }) => void;
+      onError?: (message: string) => void;
+    },
+    signal?: AbortSignal
+  ) => {
+    const res = await fetch('/api/v1/diary/ai-summarize', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new ApiError(data.error || `AI 总结失败 (${res.status})`, res.status);
+    }
+    if (!res.body) {
+      throw new Error('响应流不可用');
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let currentEvent = '';
+    let dataLines: string[] = [];
+
+    const dispatch = () => {
+      if (!currentEvent && dataLines.length === 0) return;
+      const rawData = dataLines.join('\n');
+      const evt = currentEvent || 'message';
+      currentEvent = '';
+      dataLines = [];
+      if (!rawData) return;
+      try {
+        const parsed = JSON.parse(rawData);
+        if (evt === 'meta') handlers.onMeta?.(parsed);
+        else if (evt === 'delta') handlers.onDelta?.(parsed.text || '');
+        else if (evt === 'done') handlers.onDone?.(parsed);
+        else if (evt === 'error') handlers.onError?.(parsed.message || 'AI 总结失败');
+      } catch {
+        // ignore malformed SSE chunk
       }
-    ),
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line === '') {
+          dispatch();
+        } else if (line.startsWith('event:')) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trimStart());
+        }
+      }
+    }
+    dispatch();
+  },
 
   diarySyncMirror: () =>
     request<{ ok: boolean; mirror_dir: string; synced_count: number }>('/api/v1/diary/mirror/sync', {
