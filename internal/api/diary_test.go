@@ -401,8 +401,8 @@ func TestDiaryEnrichedWorkContextGitAndPrivacyGuard(t *testing.T) {
 		t.Fatalf("expected 403 for private entry ai-summarize, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// Verify markdown fence stripper
-	if got := stripMarkdownOuterFence("```markdown\n## 今日完成\n- [x] 测试\n```"); got != "## 今日完成\n- [x] 测试" {
+	// Verify markdown fence & checkbox stripper
+	if got := stripMarkdownOuterFence("```markdown\n## 今日完成\n- [x] 测试已完成\n- [ ] 待跟进项\n```"); got != "## 今日完成\n- 测试已完成\n- 待跟进项" {
 		t.Fatalf("stripMarkdownOuterFence got %q", got)
 	}
 }

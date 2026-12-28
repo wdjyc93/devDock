@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,7 +24,7 @@ func buildDiaryDirectSummaryPrompt(scopeType, scopeKey, mode, materials, existin
 1. 直接输出最终的纯 Markdown 周报正文，禁止输出任何开场白（如“好的，以下是周报…”）、解释文字或结尾客套话。
 2. 禁止用外层 `+"```markdown"+` 代码块包裹正文。
 3. 保留用户在【已有周报正文】中手动撰写或改写的内容与口吻，仅将本周日记里尚未体现的新产出、新问题或待跟进事项自然合并到对应小节中，避免重复堆砌。
-4. 语言精炼客观、符合真实研发周报风格，可使用标准待办勾选框（- [x] / - [ ]）。
+4. 列表统一使用普通无序列表（`+"`- `"+`），禁止使用 `+"`[x]`"+`、`+"`[ ]`"+` 等复选框标记（已有正文里的复选框也请一并去掉）。
 
 【已有周报正文】
 %s
@@ -35,10 +36,10 @@ func buildDiaryDirectSummaryPrompt(scopeType, scopeKey, mode, materials, existin
 
 【严格输出要求】
 1. 直接输出纯 Markdown 周报正文，禁止输出任何开场白、解释文字或结尾客套话，禁止用外层 `+"```markdown"+` 代码块包裹。
-2. 结构简洁实用，使用以下小节（无相关内容的节可省略）：
-   - ## 本周核心产出（按业务/系统归类，提炼交付结果，用 - [x] 标注已完成项）
+2. 结构简洁实用，统一使用普通无序列表（`+"`- `"+`），禁止使用 `+"`[x]`"+`、`+"`[ ]`"+` 等复选框标记；无相关内容的小节直接省略：
+   - ## 本周核心产出（按业务/系统归类，提炼交付结果）
    - ## 问题排查与复盘（提炼核心排障结论或线上变更经验）
-   - ## 下周重点计划（延续未完成事项，用 - [ ] 标注）
+   - ## 下周重点计划（延续未完成事项）
 3. 事实全部基于下方素材，严禁编造不存在的数据或项目；将零散日志/参数提炼为人话摘要。
 
 【本周公开日记素材（%s）】
@@ -51,9 +52,10 @@ func buildDiaryDirectSummaryPrompt(scopeType, scopeKey, mode, materials, existin
 
 【严格输出要求】
 1. 直接输出更新后的完整纯 Markdown 日报正文，禁止输出任何开场白（如“好的”“已为您更新”）、说明文字或结尾总结，禁止用外层 `+"```markdown"+` 代码块包裹。
-2. 务必保留用户在【当前日报正文】中已经手写或修改过的段落与措辞，不要删除用户的个人思考与补充；只把【今日最新素材】中尚未收录的新进展、新排障、新部署或新代码提交自然融合进对应小节（去重、不重复列举）。
-3. 面对时间轴里的长串部署参数/环境变量/仓库地址，只提炼出关键环境与服务名（例如“完成鲨鱼会话存档 3 套生产服务部署（yxbyt / bytdyf / bsjb）”），不要把原始大段启动参数照抄进正文。
-4. 对工作台 SQL/HTTP 操作，只结合时间轴和业务语境提炼成“做了什么事”，不要机械罗列原始 SQL 语句或接口 URL。
+2. 列表统一使用普通无序列表（`+"`- `"+`），禁止使用 `+"`[x]`"+`、`+"`[ ]`"+` 等复选框标记（已有正文里如残留 [x] 或 [ ] 也请顺手清理掉）。
+3. 务必保留用户在【当前日报正文】中已经手写或修改过的段落与措辞，不要删除用户的个人思考与补充；只把【今日最新素材】中尚未收录的新进展、新排障、新部署或新代码提交自然融合进对应小节（去重、不重复列举）。
+4. 面对时间轴里的长串部署参数/环境变量/仓库地址，只提炼出关键环境与服务名（例如“完成鲨鱼会话存档 3 套生产服务部署（yxbyt / bytdyf / bsjb）”），不要把原始大段启动参数照抄进正文。
+5. 对工作台 SQL/HTTP 操作，只结合时间轴和业务语境提炼成“做了什么事”，不要机械罗列原始 SQL 语句或接口 URL。
 
 【当前日报正文】
 %s
@@ -70,11 +72,12 @@ func buildDiaryDirectSummaryPrompt(scopeType, scopeKey, mode, materials, existin
 
 【严格输出要求】
 1. 直接输出纯 Markdown 日报正文，禁止输出任何开场白（如“好的，以下是今天的日报…”）、解释文字或结尾客套话，禁止用外层 `+"```markdown"+` 代码块包裹。
-2. 推荐采用以下精炼结构（没有对应内容的小节直接省略，不要留空占位符）：
-   - ## 今日完成（按事情合并归类，用 - [x] 列出已完成事项，进行中事项用 - [ ]）
+2. 列表统一使用简洁的普通无序列表（`+"`- `"+`），禁止使用 `+"`[x]`"+`、`+"`[ ]`"+` 等复选框标记。
+3. 推荐采用以下精炼结构（没有对应内容的小节直接省略，不要留空占位符）：
+   - ## 今日完成（按事情合并归类，简明写清产出结果）
    - ## 问题排查与处理（如有排障记录、数据修复或接口排查则简明写清问题与结论）
-   - ## 待跟进 / 明日计划（如有未完待办则用 - [ ] 列出）
-3. 信息提炼原则：
+   - ## 待跟进 / 明日计划（如有未完事项则列出）
+4. 信息提炼原则：
    - 严禁编造素材里没有的工作内容；
    - 时间轴里的多行部署参数/环境变量只概括环境与服务名，不要整段照抄原始配置；
    - 工作台 SQL/HTTP 聚合记录与时间轴相互印证后合并成自然语言（如“在泛微生产库排查付款单数据并导出核对”），不要逐条机械堆砌 SQL。
@@ -83,27 +86,25 @@ func buildDiaryDirectSummaryPrompt(scopeType, scopeKey, mode, materials, existin
 %s%s`, scopeKey, materials, existingHint)
 }
 
+var reSummaryCheckboxLine = regexp.MustCompile(`(?m)^(\s*[-*+]\s+)\[[ xX]\]\s+`)
+
 func stripMarkdownOuterFence(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if !strings.HasPrefix(trimmed, "```") {
-		return trimmed
-	}
-	nl := strings.IndexByte(trimmed, '\n')
-	if nl < 0 {
-		return trimmed
-	}
-	firstLine := strings.TrimSpace(trimmed[:nl])
-	if firstLine != "```" && !strings.EqualFold(firstLine, "```markdown") && !strings.EqualFold(firstLine, "```md") {
-		return trimmed
-	}
-	body := trimmed[nl+1:]
-	if strings.HasSuffix(strings.TrimSpace(body), "```") {
-		idx := strings.LastIndex(body, "```")
-		if idx >= 0 {
-			body = body[:idx]
+	if strings.HasPrefix(trimmed, "```") {
+		if nl := strings.IndexByte(trimmed, '\n'); nl >= 0 {
+			firstLine := strings.TrimSpace(trimmed[:nl])
+			if firstLine == "```" || strings.EqualFold(firstLine, "```markdown") || strings.EqualFold(firstLine, "```md") {
+				body := trimmed[nl+1:]
+				if strings.HasSuffix(strings.TrimSpace(body), "```") {
+					if idx := strings.LastIndex(body, "```"); idx >= 0 {
+						body = body[:idx]
+					}
+				}
+				trimmed = strings.TrimSpace(body)
+			}
 		}
 	}
-	return strings.TrimSpace(body)
+	return strings.TrimSpace(reSummaryCheckboxLine.ReplaceAllString(trimmed, "$1"))
 }
 
 func (s *Server) buildEnrichedDiaryWorkContext(ctx context.Context, dateStr string) (storage.DiaryWorkContext, error) {

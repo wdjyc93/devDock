@@ -367,6 +367,16 @@ func (s *Store) seedDiaryTemplates() error {
 		return err
 	}
 	if count > 0 {
+		// Upgrade untouched legacy built-in templates to clean plain bullets (no [x]/[ ] checkboxes)
+		_, _ = s.db.Exec(`UPDATE diary_templates SET content = ? WHERE id = 'tpl_dev_daily' AND is_builtin = 1 AND content = ?`,
+			"## 今日完成\n- \n\n## 问题排查与技术备忘\n- \n\n## 明日计划\n- \n",
+			"## 今日完成\n- [ ] \n\n## 问题排查与技术备忘\n- \n\n## 明日计划\n- [ ] \n")
+		_, _ = s.db.Exec(`UPDATE diary_templates SET content = ? WHERE id = 'tpl_retro_daily' AND is_builtin = 1 AND content = ?`,
+			"## 今天最有成就感的一件事\n\n\n## 遇到的阻力或可以做得更好的地方\n\n\n## 明天最重要的一件事\n- \n",
+			"## 今天最有成就感的一件事\n\n\n## 遇到的阻力或可以做得更好的地方\n\n\n## 明天最重要的一件事\n- [ ] \n")
+		_, _ = s.db.Exec(`UPDATE diary_templates SET content = ? WHERE id = 'tpl_weekly_review' AND is_builtin = 1 AND content = ?`,
+			"## 本周核心产出\n- \n\n## 关键数据与里程碑\n- \n\n## 问题与复盘\n- \n\n## 下周重点计划\n- \n",
+			"## 本周核心产出\n- [x] \n\n## 关键数据与里程碑\n- \n\n## 问题与复盘\n- \n\n## 下周重点计划\n- [ ] \n")
 		return nil
 	}
 	now := time.Now().UTC()
@@ -376,7 +386,7 @@ func (s *Store) seedDiaryTemplates() error {
 			Name:        "开发工作日记",
 			ScopeType:   "daily",
 			Description: "记录今日开发目标、问题排查、关键 SQL/代码片段与明日计划",
-			Content:     "## 今日完成\n- [ ] \n\n## 问题排查与技术备忘\n- \n\n## 明日计划\n- [ ] \n",
+			Content:     "## 今日完成\n- \n\n## 问题排查与技术备忘\n- \n\n## 明日计划\n- \n",
 			IsBuiltin:   true,
 			SortOrder:   1,
 			UpdatedAt:   now,
@@ -386,7 +396,7 @@ func (s *Store) seedDiaryTemplates() error {
 			Name:        "每日三问复盘",
 			ScopeType:   "daily",
 			Description: "聚焦成就感、阻力反思与明日最重要的一件事",
-			Content:     "## 今天最有成就感的一件事\n\n\n## 遇到的阻力或可以做得更好的地方\n\n\n## 明天最重要的一件事\n- [ ] \n",
+			Content:     "## 今天最有成就感的一件事\n\n\n## 遇到的阻力或可以做得更好的地方\n\n\n## 明天最重要的一件事\n- \n",
 			IsBuiltin:   true,
 			SortOrder:   2,
 			UpdatedAt:   now,
@@ -406,7 +416,7 @@ func (s *Store) seedDiaryTemplates() error {
 			Name:        "本周复盘周报",
 			ScopeType:   "weekly",
 			Description: "汇总本周关键产出、踩坑经验与下周重点",
-			Content:     "## 本周核心产出\n- [x] \n\n## 关键数据与里程碑\n- \n\n## 问题与复盘\n- \n\n## 下周重点计划\n- [ ] \n",
+			Content:     "## 本周核心产出\n- \n\n## 关键数据与里程碑\n- \n\n## 问题与复盘\n- \n\n## 下周重点计划\n- \n",
 			IsBuiltin:   true,
 			SortOrder:   4,
 			UpdatedAt:   now,
