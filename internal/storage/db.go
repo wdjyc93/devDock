@@ -104,6 +104,15 @@ func (s *Store) migrate() error {
 		updated_at DATETIME NOT NULL
 	);
 
+	CREATE TABLE IF NOT EXISTS sql_workspace_state (
+		connection_id TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE,
+		active_db TEXT NOT NULL DEFAULT '',
+		active_tab_id TEXT NOT NULL DEFAULT '',
+		sub_tabs_json TEXT NOT NULL DEFAULT '[]',
+		history_json TEXT NOT NULL DEFAULT '[]',
+		updated_at DATETIME NOT NULL
+	);
+
 	CREATE TABLE IF NOT EXISTS audit_logs (
 		id TEXT PRIMARY KEY,
 		env_id TEXT NOT NULL DEFAULT '',

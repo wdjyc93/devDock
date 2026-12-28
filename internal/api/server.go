@@ -144,6 +144,8 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/v1/sql/{id}/schema", s.handleSQLSchema)
 	apiMux.HandleFunc("POST /api/v1/sql/{id}/execute", s.handleSQLExecute)
 	apiMux.HandleFunc("POST /api/v1/sql/{id}/export", s.handleSQLExportCSV)
+	apiMux.HandleFunc("GET /api/v1/sql/{id}/workspace", s.handleGetSQLWorkspace)
+	apiMux.HandleFunc("PUT /api/v1/sql/{id}/workspace", s.handleSaveSQLWorkspace)
 	apiMux.HandleFunc("POST /api/v1/export/csv", s.handlePrepareCSVExport)
 	apiMux.HandleFunc("POST /api/v1/export/text", s.handlePrepareTextExport)
 	apiMux.HandleFunc("GET /api/v1/export/download/{id}", s.handleDownloadExport)

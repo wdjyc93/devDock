@@ -48,6 +48,7 @@ import type {
   SQLColumnInfo,
   SQLExecResult,
   SQLRoutineInfo,
+  SQLSubTab,
   SQLTableInfo,
   SQLTableSchema,
   SavedQuery,
@@ -148,15 +149,7 @@ function estimateCellTextPx(text: string, asciiPx = 7.4, widePx = 13): number {
   return width;
 }
 
-interface SQLSubTab {
-  id: string;
-  title: string;
-  kind: 'query' | 'preview';
-  sql: string;
-  savedQueryId?: string | null;
-  savedQueryTitle?: string;
-  tableName?: string;
-}
+const MAX_SQL_HISTORY_ITEMS = 200;
 
 interface SubTabExecState {
   result: SQLExecResult | null;
@@ -225,11 +218,44 @@ function loadSavedHistory(connId: string): SQLHistoryEntry[] {
     const raw = localStorage.getItem(historyStorageKey(connId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed.slice(0, 50);
+    if (Array.isArray(parsed)) return parsed.slice(0, MAX_SQL_HISTORY_ITEMS);
   } catch {
     // ignore
   }
   return [];
+}
+
+function mergeClientSQLHistory(
+  primary: SQLHistoryEntry[],
+  secondary: SQLHistoryEntry[]
+): { merged: SQLHistoryEntry[]; extraFromSecondary: SQLHistoryEntry[] } {
+  const byKey = new Map<string, SQLHistoryEntry>();
+  const keyOf = (item: SQLHistoryEntry) => `${item.database}\u0000${item.sql.trim()}`;
+  for (const item of primary) {
+    if (!item.sql?.trim()) continue;
+    byKey.set(keyOf(item), item);
+  }
+  const extraFromSecondary: SQLHistoryEntry[] = [];
+  for (const item of secondary) {
+    if (!item.sql?.trim()) continue;
+    const k = keyOf(item);
+    const prev = byKey.get(k);
+    if (!prev) {
+      byKey.set(k, item);
+      extraFromSecondary.push(item);
+    } else {
+      const starred = Boolean(prev.starred || item.starred);
+      if (item.executedAt > prev.executedAt || starred !== Boolean(prev.starred)) {
+        const winner = item.executedAt > prev.executedAt ? { ...item, starred } : { ...prev, starred };
+        byKey.set(k, winner);
+        extraFromSecondary.push(winner);
+      }
+    }
+  }
+  const merged = Array.from(byKey.values())
+    .sort((a, b) => b.executedAt - a.executedAt)
+    .slice(0, MAX_SQL_HISTORY_ITEMS);
+  return { merged, extraFromSecondary };
 }
 
 function readSavedActiveDB(connId: string, fallback = ''): string {
@@ -585,6 +611,10 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     loadSavedHistory(connection.id)
   );
   const [historyOpen, setHistoryOpen] = useState(false);
+  const workspaceHydratedRef = useRef(false);
+  const userEditedTabsBeforeHydrateRef = useRef(false);
+  const userPickedDBBeforeHydrateRef = useRef(false);
+  const workspacePromiseRef = useRef<Promise<import('@/types').SQLWorkspaceState | null> | null>(null);
 
   // Guard confirm state
   const [pendingGuard, setPendingGuard] = useState<{
@@ -897,6 +927,117 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     [connection.id]
   );
 
+  // Hydrate durable SQL workspace state (history, query sub-tabs, active DB) from local SQLite
+  useEffect(() => {
+    let cancelled = false;
+    workspaceHydratedRef.current = false;
+    userEditedTabsBeforeHydrateRef.current = false;
+    userPickedDBBeforeHydrateRef.current = false;
+
+    const connId = connection.id;
+    const req = api.sqlGetWorkspace(connId).catch(() => null);
+    workspacePromiseRef.current = req;
+
+    req.then((ws) => {
+      if (cancelled) return;
+      workspaceHydratedRef.current = true;
+      if (!ws) return;
+
+      const localHist = loadSavedHistory(connId);
+      const localTabsState = loadInitialSubTabs(connId);
+      const localActiveDB = readSavedActiveDB(connId, '');
+
+      if (!ws.exists) {
+        // First time on this DB (e.g. Windows / browser): seed SQLite from current localStorage
+        const hasAnyLocal =
+          localHist.length > 0 ||
+          localTabsState.tabs.some((t) => t.sql.trim() !== '') ||
+          localTabsState.tabs.length > 1 ||
+          Boolean(localActiveDB);
+        if (hasAnyLocal) {
+          void api
+            .sqlSaveWorkspace(connId, {
+              active_db: localActiveDB || activeDBRef.current || '',
+              active_tab_id: localTabsState.activeId,
+              sub_tabs: localTabsState.tabs,
+              history: localHist,
+            })
+            .catch(() => {});
+        }
+        return;
+      }
+
+      // 1. Merge backend history with any local-only history items so zero records are lost
+      const backendHist = Array.isArray(ws.history) ? ws.history : [];
+      const { merged, extraFromSecondary } = mergeClientSQLHistory(backendHist, localHist);
+      setHistoryList((cur) => {
+        const { merged: finalMerged } = mergeClientSQLHistory(merged, cur);
+        try {
+          localStorage.setItem(historyStorageKey(connId), JSON.stringify(finalMerged));
+        } catch {
+          // ignore
+        }
+        return finalMerged;
+      });
+      if (extraFromSecondary.length > 0) {
+        void api
+          .sqlSaveWorkspace(connId, { merge_history: extraFromSecondary })
+          .catch(() => {});
+      }
+
+      // 2. Hydrate query sub-tabs from SQLite unless the user already typed before hydration completed
+      const backendTabs = (ws.sub_tabs || []).filter((t) => t.kind === 'query');
+      if (backendTabs.length > 0 && !userEditedTabsBeforeHydrateRef.current) {
+        const nextActiveId =
+          ws.active_tab_id && backendTabs.some((t) => t.id === ws.active_tab_id)
+            ? ws.active_tab_id
+            : backendTabs[0].id;
+        setSubTabs(backendTabs);
+        setActiveSubTabId(nextActiveId);
+        try {
+          localStorage.setItem(
+            subTabsStorageKey(connId),
+            JSON.stringify({ tabs: backendTabs, activeId: nextActiveId })
+          );
+        } catch {
+          // ignore
+        }
+        const activeTabObj = backendTabs.find((t) => t.id === nextActiveId) || backendTabs[0];
+        if (activeTabObj && liveViewIdRef.current !== PREVIEW_VIEW_ID) {
+          const nextSQL = activeTabObj.sql || '';
+          liveSQLRef.current = nextSQL;
+          syncHasSQLText(nextSQL);
+          const ed = editorRef.current;
+          const model = ed?.getModel();
+          if (ed && model && model.getValue() !== nextSQL) {
+            suppressEditorChangeRef.current = true;
+            try {
+              model.setValue(nextSQL);
+            } finally {
+              suppressEditorChangeRef.current = false;
+            }
+          }
+        }
+      }
+
+      // 3. Hydrate active DB from SQLite if user has not manually picked one
+      if (ws.active_db && !userPickedDBBeforeHydrateRef.current) {
+        activeDBRef.current = ws.active_db;
+        setActiveDB(ws.active_db);
+        try {
+          localStorage.setItem(activeDBStorageKey(connId), ws.active_db);
+        } catch {
+          // ignore
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connection.id]);
+
   const loadMetadata = useCallback(async () => {
     setLoadingMeta(true);
     crossDbTablesCacheRef.current.clear();
@@ -904,9 +1045,13 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     inflightDbTablesRef.current.clear();
     tableSchemaCacheRef.current.clear();
     try {
-      const [dbRes] = await Promise.all([api.sqlDatabases(connection.id), loadSavedQueries()]);
+      const [dbRes, , wsState] = await Promise.all([
+        api.sqlDatabases(connection.id),
+        loadSavedQueries(),
+        workspacePromiseRef.current ?? Promise.resolve(null),
+      ]);
       setDatabases(dbRes.databases);
-      const current = activeDBRef.current;
+      const current = (wsState?.exists && wsState.active_db) || activeDBRef.current;
       const hideSys = useWorkspaceStore.getState().settings.sqlHideSystemDatabases;
       const keepCurrent =
         Boolean(current && dbRes.databases.includes(current)) &&
@@ -976,7 +1121,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     activeId: activeSubTab?.id || '',
   };
 
-  const flushSubTabsToStorage = useCallback(() => {
+  const flushSubTabsToStorage = useCallback((keepalive = false) => {
     if (subTabsPersistTimerRef.current !== null) {
       window.clearTimeout(subTabsPersistTimerRef.current);
       subTabsPersistTimerRef.current = null;
@@ -995,10 +1140,20 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     } catch {
       // ignore
     }
+    if (workspaceHydratedRef.current) {
+      void api
+        .sqlSaveWorkspace(
+          connId,
+          { sub_tabs: mergedTabs, active_tab_id: activeId },
+          keepalive
+        )
+        .catch(() => {});
+    }
   }, []);
 
   // Persist sub-tabs & active sub-tab per connection (debounced to avoid main-thread jank on typing)
   useEffect(() => {
+    if (!workspaceHydratedRef.current) return;
     if (subTabsPersistTimerRef.current !== null) {
       window.clearTimeout(subTabsPersistTimerRef.current);
     }
@@ -1015,6 +1170,12 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       } catch {
         // ignore
       }
+      void api
+        .sqlSaveWorkspace(connId, {
+          sub_tabs: tabsSnapshot,
+          active_tab_id: activeIdSnapshot,
+        })
+        .catch(() => {});
     }, 450);
     return () => {
       if (subTabsPersistTimerRef.current !== null) {
@@ -1026,12 +1187,12 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
 
   useEffect(() => {
     const onBeforeUnload = () => {
-      flushSubTabsToStorage();
+      flushSubTabsToStorage(true);
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
-      flushSubTabsToStorage();
+      flushSubTabsToStorage(true);
     };
   }, [flushSubTabsToStorage]);
 
@@ -1041,6 +1202,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       localStorage.setItem(activeDBStorageKey(connection.id), activeDB);
     } catch {
       // ignore
+    }
+    if (workspaceHydratedRef.current) {
+      void api.sqlSaveWorkspace(connection.id, { active_db: activeDB }).catch(() => {});
     }
   }, [connection.id, activeDB]);
 
@@ -1434,12 +1598,13 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         const dedup = prev.filter(
           (x) => !(x.sql.trim() === item.sql.trim() && x.database === item.database)
         );
-        const next = [item, ...dedup].slice(0, 50);
+        const next = [item, ...dedup].slice(0, MAX_SQL_HISTORY_ITEMS);
         try {
           localStorage.setItem(historyStorageKey(connection.id), JSON.stringify(next));
         } catch {
           // ignore
         }
+        void api.sqlSaveWorkspace(connection.id, { history: next }).catch(() => {});
         return next;
       });
     },
@@ -1455,6 +1620,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         } catch {
           // ignore
         }
+        void api.sqlSaveWorkspace(connection.id, { history: next }).catch(() => {});
         return next;
       });
     },
@@ -1474,11 +1640,13 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       } catch {
         // ignore
       }
+      void api.sqlSaveWorkspace(connection.id, { history: next }).catch(() => {});
       return next;
     });
   };
 
   const handleSelectDB = async (db: string) => {
+    userPickedDBBeforeHydrateRef.current = true;
     setActiveDB(db);
     setSelectedTable('');
     setTableSchema(null);
@@ -4545,6 +4713,15 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 setSQLCompletionSchema(uri, latestSchemaRef.current);
               }
               liveViewIdRef.current = activeViewId;
+              const desiredSQL = liveSQLRef.current;
+              if (desiredSQL && editor.getValue() !== desiredSQL) {
+                suppressEditorChangeRef.current = true;
+                try {
+                  editor.getModel()?.setValue(desiredSQL);
+                } finally {
+                  suppressEditorChangeRef.current = false;
+                }
+              }
               liveSQLRef.current = editor.getValue();
               syncHasSQLText(liveSQLRef.current);
               editor.onDidChangeCursorSelection((ev) => {
@@ -4556,6 +4733,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
               });
               editor.onDidChangeModelContent(() => {
                 if (suppressEditorChangeRef.current) return;
+                userEditedTabsBeforeHydrateRef.current = true;
                 const model = editor.getModel();
                 const nextVal = model ? model.getValue() : '';
                 liveSQLRef.current = nextVal;

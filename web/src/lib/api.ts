@@ -57,6 +57,8 @@ import type {
   SQLRoutineInfo,
   SQLTableInfo,
   SQLTableSchema,
+  SQLWorkspaceState,
+  SQLWorkspaceStatePatch,
   SSHTunnel,
   SFTPListResult,
   SavedQuery,
@@ -325,6 +327,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
       signal,
+    }),
+
+  sqlGetWorkspace: (connId: string) =>
+    request<SQLWorkspaceState>(`/api/v1/sql/${encodeURIComponent(connId)}/workspace`),
+
+  sqlSaveWorkspace: (connId: string, patch: SQLWorkspaceStatePatch, keepalive = false) =>
+    request<SQLWorkspaceState>(`/api/v1/sql/${encodeURIComponent(connId)}/workspace`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+      keepalive,
     }),
 
   // Redis

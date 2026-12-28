@@ -12,19 +12,8 @@ import {
   X,
 } from 'lucide-react';
 
-export interface SQLHistoryEntry {
-  id: string;
-  sql: string;
-  database: string;
-  executedAt: number;
-  durationMs: number;
-  rowCount?: number;
-  affectedRows?: number;
-  isQuery: boolean;
-  ok: boolean;
-  error?: string;
-  starred?: boolean;
-}
+import type { SQLHistoryEntry } from '@/types';
+export type { SQLHistoryEntry };
 
 type HistoryScope = 'all' | 'db' | 'ok' | 'fail' | 'starred';
 

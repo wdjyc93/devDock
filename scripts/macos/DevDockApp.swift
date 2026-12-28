@@ -324,21 +324,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         webView.reload()
     }
 
-    private func findFreePort(start: Int = 19820) -> Int {
-        for port in start..<(start + 100) {
-            let sock = socket(AF_INET, SOCK_STREAM, 0)
-            if sock < 0 { continue }
-            var addr = sockaddr_in()
-            addr.sin_family = sa_family_t(AF_INET)
-            addr.sin_port = in_port_t(port).bigEndian
-            addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-            let bindResult = withUnsafePointer(to: &addr) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                }
+    private func isPortBindable(_ port: Int) -> Bool {
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        if sock < 0 { return false }
+        var reuse: Int32 = 1
+        setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(port).bigEndian
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bindResult = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
-            close(sock)
-            if bindResult == 0 {
+        }
+        close(sock)
+        return bindResult == 0
+    }
+
+    private func findFreePort(start: Int = 19820) -> Int {
+        // Wait briefly (up to ~1.5s) for preferred port 19820 to be released during restart/update
+        // so we stay on the same origin instead of drifting to 19821.
+        for attempt in 0..<15 {
+            if isPortBindable(start) {
+                return start
+            }
+            if attempt < 14 {
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+        }
+        for port in (start + 1)..<(start + 100) {
+            if isPortBindable(port) {
                 return port
             }
         }

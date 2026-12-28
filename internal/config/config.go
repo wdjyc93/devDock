@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	AppVersion = "0.2.50"
+	AppVersion = "0.2.51"
 	GitHubRepo = "wdjyc93/devDock"
 )
 

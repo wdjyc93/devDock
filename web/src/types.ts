@@ -180,6 +180,48 @@ export interface SQLExportCSVResult {
   duration_ms: number;
 }
 
+export interface SQLSubTab {
+  id: string;
+  title: string;
+  kind: 'query' | 'preview';
+  sql: string;
+  savedQueryId?: string | null;
+  savedQueryTitle?: string;
+  tableName?: string;
+}
+
+export interface SQLHistoryEntry {
+  id: string;
+  sql: string;
+  database: string;
+  executedAt: number;
+  durationMs: number;
+  rowCount?: number;
+  affectedRows?: number;
+  isQuery: boolean;
+  ok: boolean;
+  error?: string;
+  starred?: boolean;
+}
+
+export interface SQLWorkspaceState {
+  connection_id: string;
+  exists: boolean;
+  active_db: string;
+  active_tab_id: string;
+  sub_tabs: SQLSubTab[];
+  history: SQLHistoryEntry[];
+  updated_at?: string;
+}
+
+export interface SQLWorkspaceStatePatch {
+  active_db?: string;
+  active_tab_id?: string;
+  sub_tabs?: SQLSubTab[];
+  history?: SQLHistoryEntry[];
+  merge_history?: SQLHistoryEntry[];
+}
+
 export interface RedisKeySummary {
   key: string;
   type: string;

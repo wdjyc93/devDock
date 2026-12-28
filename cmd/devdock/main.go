@@ -65,6 +65,14 @@ func main() {
 	}
 	defer store.Close()
 
+	if cfg.DataDir == config.DefaultDataDir() {
+		if migrated, mErr := store.MigrateLegacyWebKitSQLState(""); mErr != nil {
+			log.Printf("legacy WebKit SQL state migration warning: %v", mErr)
+		} else if migrated > 0 {
+			log.Printf("migrated legacy WebKit SQL workspace state for %d connections", migrated)
+		}
+	}
+
 	tunnelPool := tunnel.NewPool(store)
 	defer tunnelPool.CloseAll()
 
