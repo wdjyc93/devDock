@@ -135,6 +135,18 @@ const EDITOR_HEIGHT_STORAGE_KEY = 'devdock.sql.editorHeight';
 const TREE_WIDTH_STORAGE_KEY = 'devdock.sql.treeWidth';
 const DEFAULT_EDITOR_HEIGHT = 240;
 const DEFAULT_TREE_WIDTH = 240;
+const RESULT_ROW_HEIGHT = 29;
+const RESULT_OVERSCAN = 14;
+const RESULT_ROW_NUM_WIDTH = 44;
+
+function estimateCellTextPx(text: string, asciiPx = 7.4, widePx = 13): number {
+  let width = 0;
+  const len = Math.min(text.length, 96);
+  for (let i = 0; i < len; i++) {
+    width += text.charCodeAt(i) > 0x2e7f ? widePx : asciiPx;
+  }
+  return width;
+}
 
 interface SQLSubTab {
   id: string;
@@ -551,7 +563,17 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     dir: 'asc' | 'desc';
   } | null>(null);
   const [colWidths, setColWidths] = useState<Record<string, number>>({});
-  const resultTableRef = useRef<HTMLTableElement | null>(null);
+  const resultTableRef = useRef<HTMLDivElement | null>(null);
+  const resultHeaderRef = useRef<HTMLDivElement | null>(null);
+  const [resultHeaderHeight, setResultHeaderHeight] = useState(44);
+  const resultHeaderHeightRef = useRef(44);
+  resultHeaderHeightRef.current = resultHeaderHeight;
+  const [resultRowWindow, setResultRowWindow] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 50,
+  });
+  const resultRowWindowRef = useRef(resultRowWindow);
+  resultRowWindowRef.current = resultRowWindow;
   const resizingColJustEndedAtRef = useRef(0);
   const [countingTotalTabId, setCountingTotalTabId] = useState<string | null>(null);
   const [dbPickerOpen, setDbPickerOpen] = useState(false);
@@ -3104,11 +3126,101 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     });
   };
 
-  useEffect(() => {
-    if (resultTableRef.current) {
-      resultTableRef.current.removeAttribute('style');
+  const defaultColWidths = useMemo(() => {
+    if (!execResult?.is_query) return [] as number[];
+    const sampleCount = Math.min(execResult.rows.length, 60);
+    return execResult.columns.map((col, idx) => {
+      const colMeta = resultColumnMetas[idx];
+      const colTypeLabel = (
+        colMeta?.data_type ||
+        execResult.column_types[idx] ||
+        ''
+      ).toUpperCase();
+      const colComment = colMeta?.comment?.trim() || '';
+
+      let maxW = estimateCellTextPx(col, 7.6, 13.2) + (colMeta?.primary_key ? 46 : 34);
+      if (colTypeLabel) {
+        maxW = Math.max(maxW, estimateCellTextPx(colTypeLabel, 6.6, 11.5) + 22);
+      }
+      if (colComment) {
+        maxW = Math.max(maxW, estimateCellTextPx(colComment, 6.8, 12) + 22);
+      }
+      for (let r = 0; r < sampleCount; r++) {
+        const val = execResult.rows[r]?.[col];
+        if (val === null || val === undefined) continue;
+        const text = String(val);
+        const w = estimateCellTextPx(text) + 24;
+        if (w > maxW) maxW = w;
+        if (maxW >= 220) break;
+      }
+      return Math.min(220, Math.max(84, Math.ceil(maxW)));
+    });
+  }, [execResult, resultColumnMetas]);
+
+  const effectiveColWidths = useMemo(() => {
+    if (!execResult?.is_query) return [] as number[];
+    return execResult.columns.map((col, idx) => colWidths[col] ?? defaultColWidths[idx] ?? 120);
+  }, [execResult, colWidths, defaultColWidths]);
+
+  const totalTableWidth = useMemo(() => {
+    if (!execResult?.is_query) return 0;
+    return effectiveColWidths.reduce((sum, w) => sum + w, RESULT_ROW_NUM_WIDTH);
+  }, [execResult, effectiveColWidths]);
+
+  const syncResultRowWindow = useCallback(() => {
+    const total = processedRows.length;
+    if (total === 0) {
+      if (resultRowWindowRef.current.start !== 0 || resultRowWindowRef.current.end !== 0) {
+        setResultRowWindow({ start: 0, end: 0 });
+      }
+      return;
     }
-  }, [execResult]);
+    const el = resultGridRef.current;
+    const scrollTop = el?.scrollTop ?? 0;
+    const viewportH = el?.clientHeight || 420;
+    const bodyScrollTop = Math.max(0, scrollTop - resultHeaderHeightRef.current);
+    const nextStart = Math.max(0, Math.floor(bodyScrollTop / RESULT_ROW_HEIGHT) - RESULT_OVERSCAN);
+    const visibleCount = Math.ceil(viewportH / RESULT_ROW_HEIGHT) + RESULT_OVERSCAN * 2;
+    const nextEnd = Math.min(total, nextStart + Math.max(visibleCount, 30));
+    const cur = resultRowWindowRef.current;
+    if (cur.start !== nextStart || cur.end !== nextEnd) {
+      setResultRowWindow({ start: nextStart, end: nextEnd });
+    }
+  }, [processedRows.length]);
+
+  // Reset vertical scroll & sync virtual row window when query result, filter, or sort changes
+  useEffect(() => {
+    if (resultGridRef.current) {
+      resultGridRef.current.scrollTop = 0;
+    }
+    syncResultRowWindow();
+  }, [execResult, resultFilter, resultSort, activeViewId, syncResultRowWindow]);
+
+  // Observe viewport & sticky header heights so virtual row count stays exact across resizes
+  useEffect(() => {
+    if (resultCollapsed || resultTab !== 'data' || !execResult?.is_query) return;
+    const gridEl = resultGridRef.current;
+    const headerEl = resultHeaderRef.current;
+
+    const measureHeader = () => {
+      if (!headerEl) return;
+      const h = Math.round(headerEl.getBoundingClientRect().height);
+      if (h > 0 && h !== resultHeaderHeightRef.current) {
+        setResultHeaderHeight(h);
+      }
+    };
+    measureHeader();
+    syncResultRowWindow();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      measureHeader();
+      syncResultRowWindow();
+    });
+    if (gridEl) ro.observe(gridEl);
+    if (headerEl) ro.observe(headerEl);
+    return () => ro.disconnect();
+  }, [resultCollapsed, resultTab, execResult, resultColumnMetas, syncResultRowWindow]);
 
   const startResultColResize = (
     col: string,
@@ -3118,11 +3230,13 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     e.preventDefault();
     e.stopPropagation();
     const thEl = e.currentTarget.parentElement as HTMLElement | null;
-    const tableEl = resultTableRef.current;
-    if (!thEl || !tableEl) return;
+    const tableWrapEl = resultTableRef.current;
+    if (!thEl || !tableWrapEl) return;
 
     const startX = e.clientX;
     const startW = Math.round(thEl.getBoundingClientRect().width);
+    const startTableW =
+      parseFloat(getComputedStyle(tableWrapEl).getPropertyValue('--table-w')) || totalTableWidth;
     let latestW = startW;
     let moved = false;
 
@@ -3135,7 +3249,12 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       const dx = ev.clientX - startX;
       if (Math.abs(dx) >= 2) moved = true;
       latestW = Math.min(900, Math.max(60, Math.round(startW + dx)));
-      tableEl.style.setProperty(`--col-w-${idx}`, `${latestW}px`);
+      const nextTableW = Math.max(
+        RESULT_ROW_NUM_WIDTH + 60,
+        Math.round(startTableW + (latestW - startW))
+      );
+      tableWrapEl.style.setProperty(`--col-w-${idx}`, `${latestW}px`);
+      tableWrapEl.style.setProperty('--table-w', `${nextTableW}px`);
     };
 
     const onUp = () => {
@@ -3163,13 +3282,41 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   ) => {
     e.preventDefault();
     e.stopPropagation();
-    const thEl = e.currentTarget.parentElement as HTMLElement | null;
-    const tableEl = resultTableRef.current;
-    if (!thEl || !tableEl) return;
+    const tableWrapEl = resultTableRef.current;
+    if (!tableWrapEl || !execResult?.is_query) return;
 
-    tableEl.style.setProperty(`--col-w-${idx}`, 'max-content');
-    const measured = Math.min(560, Math.max(84, Math.ceil(thEl.getBoundingClientRect().width) + 6));
-    tableEl.style.setProperty(`--col-w-${idx}`, `${measured}px`);
+    const colMeta = resultColumnMetas[idx];
+    const colTypeLabel = (
+      colMeta?.data_type ||
+      execResult.column_types[idx] ||
+      ''
+    ).toUpperCase();
+    const colComment = colMeta?.comment?.trim() || '';
+
+    let maxW = estimateCellTextPx(col, 7.6, 13.2) + (colMeta?.primary_key ? 46 : 34);
+    if (colTypeLabel) {
+      maxW = Math.max(maxW, estimateCellTextPx(colTypeLabel, 6.6, 11.5) + 22);
+    }
+    if (colComment) {
+      maxW = Math.max(maxW, estimateCellTextPx(colComment, 6.8, 12) + 22);
+    }
+    const sampleLimit = Math.min(processedRows.length, 300);
+    for (let i = 0; i < sampleLimit; i++) {
+      const val = processedRows[i]?.row[col];
+      if (val === null || val === undefined) continue;
+      const w = estimateCellTextPx(String(val)) + 26;
+      if (w > maxW) maxW = w;
+      if (maxW >= 560) break;
+    }
+
+    const measured = Math.min(560, Math.max(84, Math.ceil(maxW)));
+    const prevW = effectiveColWidths[idx] ?? 120;
+    const nextTableW = Math.max(
+      RESULT_ROW_NUM_WIDTH + 60,
+      Math.round(totalTableWidth + (measured - prevW))
+    );
+    tableWrapEl.style.setProperty(`--col-w-${idx}`, `${measured}px`);
+    tableWrapEl.style.setProperty('--table-w', `${nextTableW}px`);
     resizingColJustEndedAtRef.current = Date.now();
     setColWidths((prev) => ({ ...prev, [col]: measured }));
   };
@@ -3191,242 +3338,297 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     autoFitResultColWidth,
   };
 
-  const getColWidthStyle = (col: string, idx: number): React.CSSProperties => {
-    const customW = colWidths[col];
-    const fallbackW = customW ? `${customW}px` : undefined;
-    return {
-      width: `var(--col-w-${idx}, ${fallbackW ?? 'auto'})`,
-      minWidth: `var(--col-w-${idx}, ${fallbackW ?? '84px'})`,
-      maxWidth: `var(--col-w-${idx}, ${fallbackW ?? '200px'})`,
-    };
-  };
-
   const resultTableNode = useMemo(() => {
     if (!execResult?.is_query) return null;
     const hasAnyColComment = resultColumnMetas.some((meta) =>
       Boolean(meta?.comment?.trim())
     );
+    const totalRows = processedRows.length;
+    const clampedStart = Math.min(resultRowWindow.start, totalRows);
+    const clampedEnd = Math.min(Math.max(resultRowWindow.end, clampedStart), totalRows);
+    const visibleRows = totalRows > 0 ? processedRows.slice(clampedStart, clampedEnd) : [];
+
+    const tableWidthVars: Record<string, string> = {
+      '--table-w': `${totalTableWidth}px`,
+    };
+    effectiveColWidths.forEach((w, idx) => {
+      tableWidthVars[`--col-w-${idx}`] = `${w}px`;
+    });
+
+    const renderColGroup = () => (
+      <colgroup>
+        <col style={{ width: `${RESULT_ROW_NUM_WIDTH}px` }} />
+        {execResult.columns.map((col, idx) => (
+          <col key={`cg-${col}-${idx}`} style={{ width: `var(--col-w-${idx})` }} />
+        ))}
+      </colgroup>
+    );
+
     return (
-      <table
+      <div
         ref={resultTableRef}
-        className={`${
-          processedRows.length === 0 ? 'w-full' : 'w-auto'
-        } border-separate border-spacing-0 text-left font-mono-code text-xs`}
+        style={{
+          position: 'relative',
+          width: totalRows === 0 ? '100%' : 'var(--table-w)',
+          minWidth: totalRows === 0 ? 'var(--table-w)' : '100%',
+          height:
+            totalRows === 0
+              ? 'auto'
+              : `${resultHeaderHeight + totalRows * RESULT_ROW_HEIGHT}px`,
+          ...tableWidthVars,
+        }}
       >
-        <thead className="sticky top-0 z-10 bg-[var(--bg-sidebar)]">
-          <tr className="text-[var(--text-muted)]">
-            <th
-              title="点击复制全部字段名（逗号分隔）"
-              onClick={() =>
-                resultTableActionsRef.current.copyText(
-                  execResult.columns.join(', '),
-                  `已复制全部字段名 (${execResult.columns.length}列)`
-                )
-              }
-              className="sticky top-0 z-10 w-11 border-r border-b border-r-[var(--border-subtle)] border-b-[var(--border-strong)] bg-[var(--bg-sidebar)] px-2 py-1.5 text-center align-middle font-normal cursor-pointer hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] select-none"
-            >
-              #
-            </th>
-            {execResult.columns.map((col, idx) => {
-              const sortDir = resultSort?.col === col ? resultSort.dir : null;
-              const colMeta = resultColumnMetas[idx];
-              const colTypeLabel = (
-                colMeta?.data_type ||
-                execResult.column_types[idx] ||
-                ''
-              ).toUpperCase();
-              const colComment = colMeta?.comment?.trim() || '';
-              return (
+        {/* Single sticky header layer (no nested sticky on thead/th to prevent macOS WKWebView tile glitches) */}
+        <div
+          ref={resultHeaderRef}
+          className="sticky top-0 z-20 bg-[var(--bg-sidebar)]"
+          style={{
+            width: totalRows === 0 ? '100%' : 'var(--table-w)',
+            minWidth: 'var(--table-w)',
+            contain: 'layout style paint',
+          }}
+        >
+          <table
+            className="table-fixed border-separate border-spacing-0 text-left font-mono-code text-xs"
+            style={{
+              width: totalRows === 0 ? '100%' : 'var(--table-w)',
+              minWidth: 'var(--table-w)',
+            }}
+          >
+            {renderColGroup()}
+            <thead className="bg-[var(--bg-sidebar)]">
+              <tr className="text-[var(--text-muted)]">
                 <th
-                  key={`h-${col}-${idx}`}
-                  style={getColWidthStyle(col, idx)}
-                  title={
-                    colComment
-                      ? `${col} (${colTypeLabel || '字段'})：${colComment}\n点击字段名复制 · 点击空白处排序 · 拖拽右边缘调整列宽`
-                      : `点击字段名复制 · 点击空白处按 ${col} 排序 · 拖拽右边缘调整列宽`
+                  title="点击复制全部字段名（逗号分隔）"
+                  onClick={() =>
+                    resultTableActionsRef.current.copyText(
+                      execResult.columns.join(', '),
+                      `已复制全部字段名 (${execResult.columns.length}列)`
+                    )
                   }
-                  onClick={() => resultTableActionsRef.current.toggleColumnSort(col)}
-                  className="sticky top-0 z-10 h-px group border-r border-b border-r-[var(--border-subtle)] border-b-[var(--border-strong)] bg-[var(--bg-sidebar)] p-0 text-left align-top font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer select-none"
+                  className="border-r border-b border-r-[var(--border-subtle)] border-b-[var(--border-strong)] bg-[var(--bg-sidebar)] px-2 py-1.5 text-center align-middle font-normal cursor-pointer hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] select-none"
                 >
-                  <div className="flex h-full flex-col">
-                    <div className="px-2.5 py-1 transition-colors group-hover:bg-[var(--bg-hover)]">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="inline-flex items-center gap-1 min-w-0">
-                          {colMeta?.primary_key && (
-                            <span title="主键列" className="inline-flex shrink-0">
-                              <KeyRound className="h-3 w-3 text-[var(--warning)]" />
+                  #
+                </th>
+                {execResult.columns.map((col, idx) => {
+                  const sortDir = resultSort?.col === col ? resultSort.dir : null;
+                  const colMeta = resultColumnMetas[idx];
+                  const colTypeLabel = (
+                    colMeta?.data_type ||
+                    execResult.column_types[idx] ||
+                    ''
+                  ).toUpperCase();
+                  const colComment = colMeta?.comment?.trim() || '';
+                  return (
+                    <th
+                      key={`h-${col}-${idx}`}
+                      title={
+                        colComment
+                          ? `${col} (${colTypeLabel || '字段'})：${colComment}\n点击字段名复制 · 点击空白处排序 · 拖拽右边缘调整列宽`
+                          : `点击字段名复制 · 点击空白处按 ${col} 排序 · 拖拽右边缘调整列宽`
+                      }
+                      onClick={() => resultTableActionsRef.current.toggleColumnSort(col)}
+                      className="relative h-px group border-r border-b border-r-[var(--border-subtle)] border-b-[var(--border-strong)] bg-[var(--bg-sidebar)] p-0 text-left align-top font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer select-none"
+                    >
+                      <div className="flex h-full flex-col overflow-hidden">
+                        <div className="px-2.5 py-1 transition-colors group-hover:bg-[var(--bg-hover)]">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="inline-flex items-center gap-1 min-w-0">
+                              {colMeta?.primary_key && (
+                                <span title="主键列" className="inline-flex shrink-0">
+                                  <KeyRound className="h-3 w-3 text-[var(--warning)]" />
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                title={`点击复制字段名：${col}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  resultTableActionsRef.current.copyText(col, `已复制字段名：${col}`);
+                                }}
+                                className="truncate font-semibold leading-tight text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                              >
+                                {col}
+                              </button>
                             </span>
+                            {sortDir === 'asc' ? (
+                              <ArrowUp className="h-3 w-3 text-[var(--accent)] shrink-0" />
+                            ) : sortDir === 'desc' ? (
+                              <ArrowDown className="h-3 w-3 text-[var(--accent)] shrink-0" />
+                            ) : (
+                              <ArrowUpDown className="h-2.5 w-2.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-60 shrink-0" />
+                            )}
+                          </div>
+                          {colTypeLabel && (
+                            <div
+                              className={`mt-0.5 truncate font-mono-code text-[10.5px] font-normal leading-tight ${getSQLTypeTextClass(
+                                colTypeLabel
+                              )}`}
+                            >
+                              {colTypeLabel}
+                            </div>
                           )}
-                          <button
-                            type="button"
-                            title={`点击复制字段名：${col}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              resultTableActionsRef.current.copyText(col, `已复制字段名：${col}`);
-                            }}
-                            className="truncate font-semibold leading-tight text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                        </div>
+                        {hasAnyColComment && (
+                          <div
+                            title={colComment || undefined}
+                            className="mt-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-0.5 font-sans text-[11px] font-normal leading-snug text-[var(--text-muted)] transition-colors group-hover:bg-[var(--bg-hover)]/60"
                           >
-                            {col}
-                          </button>
-                        </span>
-                        {sortDir === 'asc' ? (
-                          <ArrowUp className="h-3 w-3 text-[var(--accent)] shrink-0" />
-                        ) : sortDir === 'desc' ? (
-                          <ArrowDown className="h-3 w-3 text-[var(--accent)] shrink-0" />
-                        ) : (
-                          <ArrowUpDown className="h-2.5 w-2.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-60 shrink-0" />
+                            <div className="truncate">{colComment || '\u00A0'}</div>
+                          </div>
                         )}
                       </div>
-                      {colTypeLabel && (
-                        <div
-                          className={`mt-0.5 truncate font-mono-code text-[10.5px] font-normal leading-tight ${getSQLTypeTextClass(
-                            colTypeLabel
-                          )}`}
-                        >
-                          {colTypeLabel}
-                        </div>
-                      )}
-                    </div>
-                    {hasAnyColComment && (
                       <div
-                        title={colComment || undefined}
-                        className="mt-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-0.5 font-sans text-[11px] font-normal leading-snug text-[var(--text-muted)] transition-colors group-hover:bg-[var(--bg-hover)]/60"
-                      >
-                        <div className="truncate">{colComment || '\u00A0'}</div>
-                      </div>
-                    )}
-                  </div>
-                  <div
-                    role="separator"
-                    aria-orientation="vertical"
-                    title="左右拖拽调整列宽（双击自适应内容宽度）"
-                    onClick={(e) => e.stopPropagation()}
-                    onPointerDown={(e) =>
-                      resultTableActionsRef.current.startResultColResize(col, idx, e)
-                    }
-                    onDoubleClick={(e) =>
-                      resultTableActionsRef.current.autoFitResultColWidth(col, idx, e)
-                    }
-                    className="absolute top-0 right-0 bottom-0 z-20 w-1.5 cursor-col-resize touch-none transition-colors hover:bg-[var(--accent)]/60 data-[resizing=1]:bg-[var(--accent)]"
-                  />
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
-        <tbody>
-          {processedRows.length === 0 ? (
-            <tr className="bg-[var(--bg-panel)]/50">
-              <td
-                colSpan={execResult.columns.length + 1}
-                className="border-b border-[var(--border-subtle)] py-8 text-center font-sans text-xs text-[var(--text-muted)]"
-              >
-                {resultFilter.trim()
-                  ? '当前筛选条件下没有匹配的结果行'
-                  : '查询返回 0 行数据'}
-              </td>
-            </tr>
-          ) : (
-            processedRows.map(({ row, originalIdx }, displayIdx) => {
-              const isRowSelected =
-                selectedRowsSet.has(originalIdx) || selectedCell?.rowIdx === originalIdx;
-              const isLastRow = displayIdx === processedRows.length - 1;
-              const rowBottomBorder = isLastRow
-                ? 'border-b border-b-[var(--border-strong)]'
-                : 'border-b border-b-[var(--border-subtle)]';
-              return (
-                <tr
-                  key={originalIdx}
-                  className={
-                    isRowSelected
-                      ? 'bg-[var(--accent)]/22 hover:bg-[var(--accent)]/26'
-                      : displayIdx % 2 === 1
-                        ? 'bg-[var(--bg-hover)]/45 hover:bg-[var(--bg-hover)]/80'
-                        : 'bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)]/80'
-                  }
-                >
-                  <td
-                    title={`单击选中 · ${IS_MAC ? '⌘' : 'Ctrl'}+点击多选 · Shift+点击连选 · 右击复制 SQL`}
-                    onClick={(e) =>
-                      resultTableActionsRef.current.handleSelectResultRow(originalIdx, displayIdx, e)
-                    }
-                    onContextMenu={(e) =>
-                      resultTableActionsRef.current.handleResultRowContextMenu(
-                        originalIdx,
-                        displayIdx,
-                        e
-                      )
-                    }
-                    className={`border-r border-r-[var(--border-subtle)] ${rowBottomBorder} px-2 py-1.5 text-center text-[11px] tabular-nums cursor-pointer select-none ${
-                      isRowSelected
-                        ? 'bg-[var(--accent)]/30 font-semibold text-[var(--accent)]'
-                        : 'bg-[var(--bg-sidebar)]/55 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]'
-                    }`}
-                  >
-                    {displayIdx + 1}
-                  </td>
-                  {execResult.columns.map((col, idx) => {
-                    const val = row[col];
-                    const isNull = val === null || val === undefined;
-                    const display = isNull ? 'NULL' : String(val);
-                    const isSel =
-                      selectedCell?.rowIdx === originalIdx && selectedCell?.col === col;
-                    return (
+                        role="separator"
+                        aria-orientation="vertical"
+                        title="左右拖拽调整列宽（双击自适应内容宽度）"
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) =>
+                          resultTableActionsRef.current.startResultColResize(col, idx, e)
+                        }
+                        onDoubleClick={(e) =>
+                          resultTableActionsRef.current.autoFitResultColWidth(col, idx, e)
+                        }
+                        className="absolute top-0 right-0 bottom-0 z-20 w-1.5 cursor-col-resize touch-none transition-colors hover:bg-[var(--accent)]/60 data-[resizing=1]:bg-[var(--accent)]"
+                      />
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+          </table>
+        </div>
+
+        {/* Virtualized data rows — renders only visible viewport slice + overscan */}
+        {totalRows === 0 ? (
+          <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]/50 py-8 text-center font-sans text-xs text-[var(--text-muted)]">
+            {resultFilter.trim()
+              ? '当前筛选条件下没有匹配的结果行'
+              : '查询返回 0 行数据'}
+          </div>
+        ) : (
+          <div
+            style={{
+              position: 'absolute',
+              top: `${resultHeaderHeight + clampedStart * RESULT_ROW_HEIGHT}px`,
+              left: 0,
+              width: 'var(--table-w)',
+              contain: 'layout style paint',
+            }}
+          >
+            <table
+              className="table-fixed border-separate border-spacing-0 bg-[var(--bg-panel)] text-left font-mono-code text-xs"
+              style={{ width: 'var(--table-w)' }}
+            >
+              {renderColGroup()}
+              <tbody>
+                {visibleRows.map(({ row, originalIdx }, localIdx) => {
+                  const displayIdx = clampedStart + localIdx;
+                  const isRowSelected =
+                    selectedRowsSet.has(originalIdx) || selectedCell?.rowIdx === originalIdx;
+                  const isLastRow = displayIdx === totalRows - 1;
+                  const rowBottomBorder = isLastRow
+                    ? 'border-b border-b-[var(--border-strong)]'
+                    : 'border-b border-b-[var(--border-subtle)]';
+                  return (
+                    <tr
+                      key={originalIdx}
+                      style={{ height: `${RESULT_ROW_HEIGHT}px` }}
+                      className={
+                        isRowSelected
+                          ? 'bg-[var(--accent)]/22 hover:bg-[var(--accent)]/26'
+                          : displayIdx % 2 === 1
+                            ? 'bg-[var(--bg-hover)]/45 hover:bg-[var(--bg-hover)]/80'
+                            : 'bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)]/80'
+                      }
+                    >
                       <td
-                        key={col}
-                        style={getColWidthStyle(col, idx)}
+                        title={`单击选中 · ${IS_MAC ? '⌘' : 'Ctrl'}+点击多选 · Shift+点击连选 · 右击复制 SQL`}
                         onClick={(e) =>
-                          resultTableActionsRef.current.handleSelectResultRow(
-                            originalIdx,
-                            displayIdx,
-                            e,
-                            { col, value: display }
-                          )
+                          resultTableActionsRef.current.handleSelectResultRow(originalIdx, displayIdx, e)
                         }
                         onContextMenu={(e) =>
                           resultTableActionsRef.current.handleResultRowContextMenu(
                             originalIdx,
                             displayIdx,
-                            e,
-                            { col, value: display }
+                            e
                           )
                         }
-                        onDoubleClick={() => {
-                          const preview =
-                            display.length > 24 ? `${display.slice(0, 24)}…` : display;
-                          resultTableActionsRef.current.copyText(
-                            display,
-                            `已复制单元格值：${preview}`
-                          );
-                        }}
-                        className={`truncate border-r border-r-[var(--border-subtle)] ${rowBottomBorder} px-2.5 py-1.5 text-left cursor-pointer tabular-nums select-none ${
-                          isNull
-                            ? isSel
-                              ? 'italic bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
-                              : 'italic text-[var(--text-muted)]'
-                            : isSel
-                              ? 'bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
-                              : 'text-[var(--text-primary)]'
+                        className={`box-border h-[29px] overflow-hidden border-r border-r-[var(--border-subtle)] ${rowBottomBorder} px-2 py-0 text-center align-middle text-[11px] leading-[28px] tabular-nums cursor-pointer select-none ${
+                          isRowSelected
+                            ? 'bg-[var(--accent)]/30 font-semibold text-[var(--accent)]'
+                            : 'bg-[var(--bg-sidebar)]/55 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]'
                         }`}
-                        title={`单击选中 (${formatShortcut('C')} 复制值)，双击直接复制值，右击复制 SQL`}
                       >
-                        {renderHighlightedText(display, resultFilter)}
+                        {displayIdx + 1}
                       </td>
-                    );
-                  })}
-                </tr>
-              );
-            })
-          )}
-        </tbody>
-      </table>
+                      {execResult.columns.map((col, idx) => {
+                        const val = row[col];
+                        const isNull = val === null || val === undefined;
+                        const display = isNull ? 'NULL' : String(val);
+                        const isSel =
+                          selectedCell?.rowIdx === originalIdx && selectedCell?.col === col;
+                        return (
+                          <td
+                            key={`${col}-${idx}`}
+                            onClick={(e) =>
+                              resultTableActionsRef.current.handleSelectResultRow(
+                                originalIdx,
+                                displayIdx,
+                                e,
+                                { col, value: display }
+                              )
+                            }
+                            onContextMenu={(e) =>
+                              resultTableActionsRef.current.handleResultRowContextMenu(
+                                originalIdx,
+                                displayIdx,
+                                e,
+                                { col, value: display }
+                              )
+                            }
+                            onDoubleClick={() => {
+                              const preview =
+                                display.length > 24 ? `${display.slice(0, 24)}…` : display;
+                              resultTableActionsRef.current.copyText(
+                                display,
+                                `已复制单元格值：${preview}`
+                              );
+                            }}
+                            className={`box-border h-[29px] truncate border-r border-r-[var(--border-subtle)] ${rowBottomBorder} px-2.5 py-0 text-left align-middle leading-[28px] cursor-pointer tabular-nums select-none ${
+                              isNull
+                                ? isSel
+                                  ? 'italic bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
+                                  : 'italic text-[var(--text-muted)]'
+                                : isSel
+                                  ? 'bg-[var(--accent)]/32 ring-1 ring-inset ring-[var(--accent)] text-[var(--text-primary)]'
+                                  : 'text-[var(--text-primary)]'
+                            }`}
+                            title={`单击选中 (${formatShortcut('C')} 复制值)，双击直接复制值，右击复制 SQL`}
+                          >
+                            {renderHighlightedText(display, resultFilter)}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     );
   }, [
     execResult,
     processedRows,
     resultColumnMetas,
     resultSort,
-    colWidths,
+    effectiveColWidths,
+    totalTableWidth,
+    resultHeaderHeight,
+    resultRowWindow.start,
+    resultRowWindow.end,
     selectedRowsSet,
     selectedCell,
     resultFilter,
@@ -4903,6 +5105,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         <div
           ref={resultGridRef}
           tabIndex={-1}
+          onScroll={syncResultRowWindow}
           onKeyDown={(e) => {
             if (resultTab !== 'data' || !execResult?.is_query) return;
             const mod = e.metaKey || e.ctrlKey;
