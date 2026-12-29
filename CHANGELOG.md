@@ -2,6 +2,12 @@
 
 本文档记录 DevDock 各版本的更新内容。
 
+## v0.2.56 (2026-12-29)
+
+- **修复 Monaco 编辑器中文输入法（IME）组合态文字双层重影问题**：
+  - 将 5 套自定义 Monaco 主题（深空遥测 / 曜石暗黑 / 极简浅灰 / 石墨中灰 / 极光深蓝）的 `editor.lineHighlightBackground` 替换为视觉等效的 100% 不透明纯色，解决 Monaco 复用半透明行高亮作为 `.inputarea.ime-input` 遮罩背景导致底层文字透出重影与双层色差方框的问题（文本编辑器、SQL、ES、HTTP、SSH 文件编辑器同步修复）。
+  - 隔离全局 `textarea` 的 `caret-color` 并为 `.monaco-editor .inputarea` 重置 `-webkit-appearance: none` 与零边距，同时为无行高亮模式的日记本编辑器单独对齐组合态遮罩底色。
+
 ## v0.2.55 (2026-12-29)
 
 - **重设计 SQL 左侧数据库对象导航树并修复窄屏排版溢出**：

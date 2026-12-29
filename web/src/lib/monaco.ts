@@ -57,7 +57,9 @@ monaco.editor.defineTheme('devdock-telemetry', {
     'editor.background': '#101726',
     'editorGutter.background': '#101726',
     'editor.foreground': '#e6eefb',
-    'editor.lineHighlightBackground': '#18243b99',
+    // Must stay 100% opaque: Monaco reuses editor.lineHighlightBackground as the
+    // masking background of .inputarea.ime-input during CJK IME composition.
+    'editor.lineHighlightBackground': '#151f33',
     'editor.lineHighlightBorder': '#38bdf818',
     'editor.selectionBackground': '#38bdf833',
     'editor.inactiveSelectionBackground': '#38bdf81f',
@@ -88,7 +90,7 @@ monaco.editor.defineTheme('devdock-obsidian', {
   colors: {
     'editor.background': '#191e27',
     'editorGutter.background': '#191e27',
-    'editor.lineHighlightBackground': '#212733aa',
+    'editor.lineHighlightBackground': '#1e242f',
     'editor.lineHighlightBorder': '#00000000',
     'editor.selectionBackground': '#4c8dff33',
     'editorCursor.foreground': '#6aa0ff',
@@ -114,7 +116,7 @@ monaco.editor.defineTheme('devdock-daylight', {
   colors: {
     'editor.background': '#ffffff',
     'editorGutter.background': '#ffffff',
-    'editor.lineHighlightBackground': '#eff2f7aa',
+    'editor.lineHighlightBackground': '#f4f6fa',
     'editor.lineHighlightBorder': '#00000000',
     'scrollbarSlider.background': '#0f172a26',
     'scrollbarSlider.hoverBackground': '#0f172a3d',
@@ -138,7 +140,7 @@ monaco.editor.defineTheme('devdock-graphite', {
   colors: {
     'editor.background': '#2f343c',
     'editorGutter.background': '#2f343c',
-    'editor.lineHighlightBackground': '#383e48aa',
+    'editor.lineHighlightBackground': '#353b44',
     'editor.lineHighlightBorder': '#00000000',
     'scrollbarSlider.background': '#ffffff24',
     'scrollbarSlider.hoverBackground': '#ffffff3a',
@@ -162,7 +164,7 @@ monaco.editor.defineTheme('devdock-aurora', {
   colors: {
     'editor.background': '#142035',
     'editorGutter.background': '#142035',
-    'editor.lineHighlightBackground': '#1b2a44aa',
+    'editor.lineHighlightBackground': '#19273f',
     'editor.lineHighlightBorder': '#00000000',
     'editorCursor.foreground': '#38bdf8',
     'scrollbarSlider.background': '#94b8eb2b',

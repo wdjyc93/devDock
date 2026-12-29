@@ -677,8 +677,22 @@ body, #root {
   color: var(--text-primary);
 }
 
-input, textarea {
+input:not(.inputarea), textarea:not(.inputarea) {
   caret-color: var(--accent);
+}
+
+/* Keep Monaco's hidden/IME textarea free from native WKWebView appearance insets */
+.monaco-editor .inputarea {
+  -webkit-appearance: none;
+  appearance: none;
+  padding: 0 !important;
+  border: 0 !important;
+  margin: 0 !important;
+}
+
+/* When renderLineHighlight is 'none' (e.g. Diary), match IME mask to editor background */
+.devdock-monaco-no-line-highlight .monaco-editor .inputarea.ime-input {
+  background-color: var(--vscode-editor-background);
 }
 
 .no-scrollbar {

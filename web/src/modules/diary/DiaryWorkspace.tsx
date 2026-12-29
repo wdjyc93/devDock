@@ -2356,7 +2356,7 @@ export const DiaryWorkspace: React.FC<DiaryWorkspaceProps> = () => {
                               : 'flex-1'
                           }`}
                         >
-                          <div className="flex-1 min-h-0">
+                          <div className="devdock-monaco-no-line-highlight flex-1 min-h-0">
                             <Editor
                               language="markdown"
                               value={content}
