@@ -75,6 +75,14 @@ type ExportCSVResult struct {
 	DurationMs int64    `json:"duration_ms"`
 }
 
+type ExportCSVProgress struct {
+	Phase      string `json:"phase"` // connecting | querying | streaming | finalizing
+	RowCount   int64  `json:"row_count"`
+	Bytes      int64  `json:"bytes"`
+	MaxRows    int    `json:"max_rows"`
+	DurationMs int64  `json:"duration_ms"`
+}
+
 type TestResult struct {
 	OK         bool   `json:"ok"`
 	LatencyMs  int64  `json:"latency_ms"`
@@ -517,6 +525,21 @@ func (m *Manager) ExportQueryToCSV(
 	timeout time.Duration,
 	dst io.Writer,
 ) (ExportCSVResult, error) {
+	return m.ExportQueryToCSVWithProgress(ctx, conn, sec, database, query, maxRows, timeout, dst, nil)
+}
+
+// ExportQueryToCSVWithProgress streams a single read-only SQL query to dst as UTF-8 BOM CSV
+// and invokes onProgress (when non-nil) across connecting, querying, streaming, and finalizing phases.
+func (m *Manager) ExportQueryToCSVWithProgress(
+	ctx context.Context,
+	conn storage.Connection,
+	sec storage.ConnectionSecret,
+	database, query string,
+	maxRows int,
+	timeout time.Duration,
+	dst io.Writer,
+	onProgress func(ExportCSVProgress),
+) (ExportCSVResult, error) {
 	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
 		return ExportCSVResult{}, errors.New("SQL 语句为空")
@@ -543,6 +566,17 @@ func (m *Manager) ExportQueryToCSV(
 		timeout = 15 * time.Minute
 	}
 
+	start := time.Now()
+	emit := func(p ExportCSVProgress) {
+		if onProgress == nil {
+			return
+		}
+		p.MaxRows = maxRows
+		p.DurationMs = time.Since(start).Milliseconds()
+		onProgress(p)
+	}
+	emit(ExportCSVProgress{Phase: "connecting"})
+
 	db, err := m.openDBWithReadTimeout(conn, sec, database, timeout+10*time.Second)
 	if err != nil {
 		return ExportCSVResult{}, err
@@ -568,7 +602,7 @@ func (m *Manager) ExportQueryToCSV(
 		_ = sqlConn.QueryRowContext(execCtx, "SELECT CONNECTION_ID()").Scan(&mysqlConnID)
 	}
 
-	res, err := streamQueryToCSV(execCtx, sqlConn, stmts[0], maxRows, dst)
+	res, err := streamQueryToCSVWithProgress(execCtx, sqlConn, stmts[0], maxRows, dst, start, onProgress)
 	_ = sqlConn.Close()
 	_ = db.Close()
 
@@ -587,16 +621,56 @@ func (m *Manager) ExportQueryToCSV(
 	return res, err
 }
 
+type exportCountingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *exportCountingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
 func streamQueryToCSV(ctx context.Context, exec sqlExecutor, stmt string, maxRows int, dst io.Writer) (ExportCSVResult, error) {
+	return streamQueryToCSVWithProgress(ctx, exec, stmt, maxRows, dst, time.Now(), nil)
+}
+
+func streamQueryToCSVWithProgress(
+	ctx context.Context,
+	exec sqlExecutor,
+	stmt string,
+	maxRows int,
+	dst io.Writer,
+	start time.Time,
+	onProgress func(ExportCSVProgress),
+) (ExportCSVResult, error) {
 	if maxRows <= 0 {
 		maxRows = DefaultExportMaxRows
 	} else if maxRows > MaxExportMaxRows {
 		maxRows = MaxExportMaxRows
 	}
-	start := time.Now()
+	if start.IsZero() {
+		start = time.Now()
+	}
+
+	emit := func(phase string, rowCount, bytes int64) {
+		if onProgress == nil {
+			return
+		}
+		onProgress(ExportCSVProgress{
+			Phase:      phase,
+			RowCount:   rowCount,
+			Bytes:      bytes,
+			MaxRows:    maxRows,
+			DurationMs: time.Since(start).Milliseconds(),
+		})
+	}
 
 	queryCtx, cancelQuery := context.WithCancel(ctx)
 	defer cancelQuery()
+
+	emit("querying", 0, 0)
 
 	execSQL := applyQueryLimit(stmt, maxRows)
 	rows, err := exec.QueryContext(queryCtx, execSQL)
@@ -611,15 +685,23 @@ func streamQueryToCSV(ctx context.Context, exec sqlExecutor, stmt string, maxRow
 	}
 
 	bw := bufio.NewWriterSize(dst, 64*1024)
+	counter := &exportCountingWriter{w: bw}
 	// UTF-8 BOM so Microsoft Excel on macOS / Windows displays Chinese cleanly.
-	if _, err := bw.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
+	if _, err := counter.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
 		return ExportCSVResult{}, err
 	}
 
-	cw := csv.NewWriter(bw)
+	cw := csv.NewWriter(counter)
 	if err := cw.Write(cols); err != nil {
 		return ExportCSVResult{}, err
 	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		return ExportCSVResult{}, err
+	}
+
+	emit("streaming", 0, counter.n)
+	lastProgressAt := time.Now()
 
 	rawVals := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
@@ -661,6 +743,14 @@ func streamQueryToCSV(ctx context.Context, exec sqlExecutor, stmt string, maxRow
 			return ExportCSVResult{}, err
 		}
 		rowCount++
+		if onProgress != nil && (rowCount == 1 || time.Since(lastProgressAt) >= 150*time.Millisecond) {
+			cw.Flush()
+			if err := cw.Error(); err != nil {
+				return ExportCSVResult{}, err
+			}
+			emit("streaming", rowCount, counter.n)
+			lastProgressAt = time.Now()
+		}
 	}
 	if !truncated {
 		if err := rows.Err(); err != nil {
@@ -675,6 +765,7 @@ func streamQueryToCSV(ctx context.Context, exec sqlExecutor, stmt string, maxRow
 	if err := cw.Error(); err != nil {
 		return ExportCSVResult{}, err
 	}
+	emit("finalizing", rowCount, counter.n)
 	if err := bw.Flush(); err != nil {
 		return ExportCSVResult{}, err
 	}

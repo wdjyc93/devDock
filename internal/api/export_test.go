@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"devdock/internal/config"
+	sqldriver "devdock/internal/drivers/sql"
 	"devdock/internal/storage"
 	"devdock/internal/vault"
 )
@@ -169,5 +170,68 @@ func TestSQLExportCSVGuardAndValidation(t *testing.T) {
 	recEmpty := postExport(map[string]any{"database": "app", "sql": "   -- only comment"})
 	if recEmpty.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for empty sql export, got %d body=%s", recEmpty.Code, recEmpty.Body.String())
+	}
+
+	// 4. Streaming export endpoint enforces the exact same guard & validation before SSE begins
+	postExportStream := func(body any) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/sql/"+conn.ID+"/export/stream", bytes.NewReader(b))
+		req.Header.Set("X-DevDock-Token", "tok")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	recStreamWrite := postExportStream(map[string]any{"database": "app", "sql": "DELETE FROM users WHERE id = 1"})
+	if recStreamWrite.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on /export/stream for DELETE, got %d body=%s", recStreamWrite.Code, recStreamWrite.Body.String())
+	}
+
+	recStreamMulti := postExportStream(map[string]any{"database": "app", "sql": "SELECT 1; SELECT 2;"})
+	if recStreamMulti.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on /export/stream for multi-statement, got %d body=%s", recStreamMulti.Code, recStreamMulti.Body.String())
+	}
+
+	// When sqlMgr is nil, valid read-only SQL returns 503 cleanly instead of panicking
+	recStreamNilMgr := postExportStream(map[string]any{"database": "app", "sql": "SELECT 1"})
+	if recStreamNilMgr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when sqlMgr is nil, got %d body=%s", recStreamNilMgr.Code, recStreamNilMgr.Body.String())
+	}
+
+	// With sqlMgr initialized, /export/stream opens SSE stream, emits connecting progress, then error on closed port
+	srvWithMgr := NewServer(config.Config{DataDir: tmpDir, SessionToken: "tok"}, store, nil, sqldriver.NewManager(nil), nil, nil, nil, nil, nil, nil, nil)
+	badConn, err := store.CreateConnection(storage.ConnectionInput{
+		EnvID: env.ID,
+		Name:  "mysql-closed",
+		Type:  "mysql",
+		Config: storage.ConnectionConfig{
+			Host:     "127.0.0.1",
+			Port:     1,
+			Username: "root",
+		},
+		Password: "pass",
+	})
+	if err != nil {
+		t.Fatalf("create badConn: %v", err)
+	}
+	b, _ := json.Marshal(map[string]any{"database": "app", "sql": "SELECT 1"})
+	reqSSE := httptest.NewRequest(http.MethodPost, "/api/v1/sql/"+badConn.ID+"/export/stream", bytes.NewReader(b))
+	reqSSE.Header.Set("X-DevDock-Token", "tok")
+	reqSSE.Header.Set("Content-Type", "application/json")
+	recSSE := httptest.NewRecorder()
+	srvWithMgr.Handler().ServeHTTP(recSSE, reqSSE)
+	if recSSE.Code != http.StatusOK {
+		t.Fatalf("expected 200 SSE stream, got %d body=%s", recSSE.Code, recSSE.Body.String())
+	}
+	if !strings.Contains(recSSE.Header().Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("expected text/event-stream content-type, got %q", recSSE.Header().Get("Content-Type"))
+	}
+	sseBody := recSSE.Body.String()
+	if !strings.Contains(sseBody, "event: progress\n") || !strings.Contains(sseBody, `"phase":"connecting"`) {
+		t.Fatalf("expected connecting progress event in SSE body, got:\n%s", sseBody)
+	}
+	if !strings.Contains(sseBody, "event: error\n") {
+		t.Fatalf("expected error event in SSE body on failed dial, got:\n%s", sseBody)
 	}
 }

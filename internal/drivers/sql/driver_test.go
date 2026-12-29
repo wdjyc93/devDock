@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -193,5 +194,41 @@ func TestStreamQueryToCSVExceeds10kAndTruncatesCleanly(t *testing.T) {
 	}
 	if len(capRecords) != 121 {
 		t.Fatalf("expected 121 csv lines (header+120), got %d", len(capRecords))
+	}
+
+	// 3. Progress callback reports querying -> streaming -> finalizing with accurate final rows & bytes
+	buf.Reset()
+	var events []ExportCSVProgress
+	resProg, err := streamQueryToCSVWithProgress(
+		context.Background(),
+		db,
+		"SELECT id, company, note FROM orders ORDER BY id",
+		500000,
+		&buf,
+		time.Time{},
+		func(p ExportCSVProgress) {
+			events = append(events, p)
+		},
+	)
+	if err != nil {
+		t.Fatalf("streamQueryToCSVWithProgress failed: %v", err)
+	}
+	if len(events) < 3 {
+		t.Fatalf("expected at least 3 progress events (querying, streaming, finalizing), got %d: %#v", len(events), events)
+	}
+	if events[0].Phase != "querying" {
+		t.Fatalf("expected first phase querying, got %q", events[0].Phase)
+	}
+	last := events[len(events)-1]
+	if last.Phase != "finalizing" || last.RowCount != resProg.RowCount || last.Bytes != int64(buf.Len()) {
+		t.Fatalf("unexpected finalizing event: %#v (buf len=%d)", last, buf.Len())
+	}
+	var prevRows, prevBytes int64
+	for _, ev := range events {
+		if ev.RowCount < prevRows || ev.Bytes < prevBytes {
+			t.Fatalf("progress went backwards: prev=(%d,%d) curr=%#v", prevRows, prevBytes, ev)
+		}
+		prevRows = ev.RowCount
+		prevBytes = ev.Bytes
 	}
 }

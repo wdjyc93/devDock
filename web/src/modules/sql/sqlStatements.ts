@@ -720,3 +720,35 @@ export function buildCountQuerySQL(
     hasExplicitLimit,
   };
 }
+
+/**
+ * Extract the numeric row limit from a trailing top-level LIMIT clause of a single
+ * SELECT / WITH query (supporting `LIMIT n`, `LIMIT n OFFSET m`, and MySQL `LIMIT m, n`).
+ * Returns null when there is no top-level numeric LIMIT.
+ */
+export function extractTopLevelLimit(rawSQL: string): number | null {
+  const ranges = splitSQLStatementRanges(rawSQL);
+  if (ranges.length !== 1) return null;
+
+  const body = ranges[0].sql.trim();
+  const tokens = scanTopLevelWordTokens(body);
+  if (tokens.length === 0) return null;
+
+  const first = tokens[0].word;
+  if (first !== 'SELECT' && first !== 'WITH') return null;
+
+  for (let idx = tokens.length - 1; idx >= 0; idx--) {
+    if (tokens[idx].word === 'LIMIT') {
+      const rest = body
+        .slice(tokens[idx].end)
+        .replace(/\/\*[\s\S]*?\*\//g, ' ')
+        .replace(/--[^\n]*/g, ' ')
+        .replace(/#[^\n]*/g, ' ');
+      const match = rest.match(/^\s*(\d+)(?:\s*,\s*(\d+))?/);
+      if (!match) return null;
+      const num = Number(match[2] ?? match[1]);
+      return Number.isFinite(num) && num > 0 ? num : null;
+    }
+  }
+  return null;
+}

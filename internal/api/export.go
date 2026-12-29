@@ -19,6 +19,7 @@ import (
 	"devdock/internal/config"
 	sqldriver "devdock/internal/drivers/sql"
 	"devdock/internal/guard"
+	"devdock/internal/jumpserver"
 	"devdock/internal/storage"
 )
 
@@ -230,34 +231,36 @@ func (s *Server) handleDownloadExport(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(item.data)
 }
 
-func (s *Server) handleSQLExportCSV(w http.ResponseWriter, r *http.Request) {
+type sqlExportRequest struct {
+	Database string `json:"database"`
+	SQL      string `json:"sql"`
+	Filename string `json:"filename"`
+	MaxRows  int    `json:"max_rows"`
+}
+
+func (s *Server) validateSQLExportRequest(w http.ResponseWriter, r *http.Request) (storage.Connection, storage.ConnectionSecret, sqlExportRequest, string, int, bool) {
 	connID := r.PathValue("id")
 	conn, sec, err := s.store.GetConnectionWithSecret(connID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
-		return
+		return storage.Connection{}, storage.ConnectionSecret{}, sqlExportRequest{}, "", 0, false
 	}
 	env, _ := s.store.GetEnvironment(conn.EnvID)
 
-	var body struct {
-		Database string `json:"database"`
-		SQL      string `json:"sql"`
-		Filename string `json:"filename"`
-		MaxRows  int    `json:"max_rows"`
-	}
+	var body sqlExportRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid export payload")
-		return
+		return storage.Connection{}, storage.ConnectionSecret{}, sqlExportRequest{}, "", 0, false
 	}
 
 	stmts := sqldriver.SplitSQLStatements(strings.TrimSpace(body.SQL))
 	if len(stmts) == 0 {
 		writeError(w, http.StatusBadRequest, "SQL 语句为空，无法导出")
-		return
+		return storage.Connection{}, storage.ConnectionSecret{}, sqlExportRequest{}, "", 0, false
 	}
 	if len(stmts) > 1 {
 		writeError(w, http.StatusBadRequest, "全量导出仅支持单条只读查询语句，请选中单条 SELECT 语句后重试")
-		return
+		return storage.Connection{}, storage.ConnectionSecret{}, sqlExportRequest{}, "", 0, false
 	}
 
 	// Strictly enforce read-only guard regardless of environment lock state.
@@ -275,7 +278,7 @@ func (s *Server) handleSQLExportCSV(w http.ResponseWriter, r *http.Request) {
 			"error": "全量导出仅允许执行只读查询语句（SELECT / WITH / SHOW / EXPLAIN），已拦截变更语句",
 			"guard": decision,
 		})
-		return
+		return storage.Connection{}, storage.ConnectionSecret{}, sqlExportRequest{}, "", 0, false
 	}
 
 	maxRows := body.MaxRows
@@ -283,6 +286,15 @@ func (s *Server) handleSQLExportCSV(w http.ResponseWriter, r *http.Request) {
 		maxRows = sqldriver.DefaultExportMaxRows
 	} else if maxRows > sqldriver.MaxExportMaxRows {
 		maxRows = sqldriver.MaxExportMaxRows
+	}
+
+	return conn, sec, body, stmts[0], maxRows, true
+}
+
+func (s *Server) handleSQLExportCSV(w http.ResponseWriter, r *http.Request) {
+	conn, sec, body, stmt, maxRows, ok := s.validateSQLExportRequest(w, r)
+	if !ok {
+		return
 	}
 
 	type exportAttempt struct {
@@ -297,7 +309,7 @@ func (s *Server) handleSQLExportCSV(w http.ResponseWriter, r *http.Request) {
 			return exportAttempt{}, createErr
 		}
 		tmpPath := tmpFile.Name()
-		expRes, expErr := s.sqlMgr.ExportQueryToCSV(r.Context(), c, sc, body.Database, stmts[0], maxRows, 5*time.Minute, tmpFile)
+		expRes, expErr := s.sqlMgr.ExportQueryToCSV(r.Context(), c, sc, body.Database, stmt, maxRows, 5*time.Minute, tmpFile)
 		closeErr := tmpFile.Close()
 		if expErr != nil {
 			_ = os.Remove(tmpPath)
@@ -330,7 +342,7 @@ func (s *Server) handleSQLExportCSV(w http.ResponseWriter, r *http.Request) {
 				ConnectionID: conn.ID,
 				Module:       "sql",
 				Action:       "export",
-				Summary:      truncate("[已取消] "+stmts[0], 160),
+				Summary:      truncate("[已取消] "+stmt, 160),
 				Status:       "error",
 			})
 			writeError(w, 499, "已取消全量导出")
@@ -341,7 +353,7 @@ func (s *Server) handleSQLExportCSV(w http.ResponseWriter, r *http.Request) {
 			ConnectionID: conn.ID,
 			Module:       "sql",
 			Action:       "export",
-			Summary:      truncate(stmts[0], 160),
+			Summary:      truncate(stmt, 160),
 			Status:       "error",
 		})
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -359,7 +371,7 @@ func (s *Server) handleSQLExportCSV(w http.ResponseWriter, r *http.Request) {
 		ConnectionID: conn.ID,
 		Module:       "sql",
 		Action:       "export",
-		Summary:      truncate(fmt.Sprintf("全量导出 %d 行: %s", attempt.res.RowCount, stmts[0]), 160),
+		Summary:      truncate(fmt.Sprintf("全量导出 %d 行: %s", attempt.res.RowCount, stmt), 160),
 		Status:       "ok",
 		DurationMs:   attempt.res.DurationMs,
 	})
@@ -372,5 +384,234 @@ func (s *Server) handleSQLExportCSV(w http.ResponseWriter, r *http.Request) {
 		"max_rows":     attempt.res.MaxRows,
 		"size_bytes":   attempt.size,
 		"duration_ms":  attempt.res.DurationMs,
+	})
+}
+
+func (s *Server) handleSQLExportCSVStream(w http.ResponseWriter, r *http.Request) {
+	conn, sec, body, stmt, maxRows, ok := s.validateSQLExportRequest(w, r)
+	if !ok {
+		return
+	}
+	if s.sqlMgr == nil {
+		writeError(w, http.StatusServiceUnavailable, "SQL 驱动服务未初始化")
+		return
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	startedAt := time.Now()
+	var (
+		sseMu      sync.Mutex
+		lastProg   = sqldriver.ExportCSVProgress{Phase: "connecting", MaxRows: maxRows}
+		lastEmitAt = time.Now()
+	)
+
+	sendEventLocked := func(event string, payload any) {
+		b, _ := json.Marshal(payload)
+		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+		flusher.Flush()
+	}
+
+	sendProgress := func(p sqldriver.ExportCSVProgress, jmsRefreshed bool) {
+		sseMu.Lock()
+		defer sseMu.Unlock()
+		p.MaxRows = maxRows
+		elapsedMs := time.Since(startedAt).Milliseconds()
+		p.DurationMs = elapsedMs
+		lastProg = p
+		lastEmitAt = time.Now()
+		payload := map[string]any{
+			"phase":      p.Phase,
+			"row_count":  p.RowCount,
+			"bytes":      p.Bytes,
+			"max_rows":   maxRows,
+			"elapsed_ms": elapsedMs,
+		}
+		if jmsRefreshed {
+			payload["jumpserver_refreshed"] = true
+		}
+		sendEventLocked("progress", payload)
+	}
+
+	sendFinalEvent := func(event string, payload any) {
+		sseMu.Lock()
+		defer sseMu.Unlock()
+		sendEventLocked(event, payload)
+	}
+
+	// Emit immediate connecting event so frontend displays progress bar right away.
+	sendProgress(sqldriver.ExportCSVProgress{Phase: "connecting", MaxRows: maxRows}, false)
+
+	// Keep SSE alive with 1s heartbeats during slow DB queries before rows begin arriving.
+	stopHB := make(chan struct{})
+	hbDone := make(chan struct{})
+	var stopOnce sync.Once
+	stopHeartbeat := func() {
+		stopOnce.Do(func() {
+			close(stopHB)
+			<-hbDone
+		})
+	}
+	go func() {
+		defer close(hbDone)
+		ticker := time.NewTicker(1 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopHB:
+				return
+			case <-r.Context().Done():
+				return
+			case <-ticker.C:
+				sseMu.Lock()
+				if time.Since(lastEmitAt) >= 900*time.Millisecond {
+					p := lastProg
+					elapsedMs := time.Since(startedAt).Milliseconds()
+					lastEmitAt = time.Now()
+					sendEventLocked("progress", map[string]any{
+						"phase":      p.Phase,
+						"row_count":  p.RowCount,
+						"bytes":      p.Bytes,
+						"max_rows":   maxRows,
+						"elapsed_ms": elapsedMs,
+					})
+				}
+				sseMu.Unlock()
+			}
+		}
+	}()
+	defer stopHeartbeat()
+
+	type exportAttempt struct {
+		res     sqldriver.ExportCSVResult
+		tmpPath string
+		size    int64
+	}
+
+	runAttempt := func(c storage.Connection, sc storage.ConnectionSecret) (exportAttempt, error) {
+		tmpFile, createErr := os.CreateTemp("", "devdock-sql-export-*.csv")
+		if createErr != nil {
+			return exportAttempt{}, createErr
+		}
+		tmpPath := tmpFile.Name()
+		expRes, expErr := s.sqlMgr.ExportQueryToCSVWithProgress(
+			r.Context(),
+			c,
+			sc,
+			body.Database,
+			stmt,
+			maxRows,
+			5*time.Minute,
+			tmpFile,
+			func(p sqldriver.ExportCSVProgress) {
+				sendProgress(p, false)
+			},
+		)
+		closeErr := tmpFile.Close()
+		if expErr != nil {
+			_ = os.Remove(tmpPath)
+			return exportAttempt{}, expErr
+		}
+		if closeErr != nil {
+			_ = os.Remove(tmpPath)
+			return exportAttempt{}, closeErr
+		}
+		st, statErr := os.Stat(tmpPath)
+		if statErr != nil {
+			_ = os.Remove(tmpPath)
+			return exportAttempt{}, statErr
+		}
+		return exportAttempt{res: expRes, tmpPath: tmpPath, size: st.Size()}, nil
+	}
+
+	attempt, err := runAttempt(conn, sec)
+	if err != nil && conn.Config.JumpServerAssetID != "" && isJumpServerAuthOrTokenError(err) {
+		sendProgress(sqldriver.ExportCSVProgress{Phase: "renewing", MaxRows: maxRows}, false)
+		rcCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		upConn, upSec, rerr := s.refreshJumpServerConnection(rcCtx, conn.ID, "")
+		cancel()
+		if rerr != nil {
+			var mfaErr *jumpserver.MFARequiredError
+			if errors.As(rerr, &mfaErr) {
+				stopHeartbeat()
+				sendFinalEvent("mfa_required", map[string]any{
+					"error":                    "JumpServer 连接令牌已过期，请输入 MFA 动态码自动续期",
+					"mfa_required":             true,
+					"jumpserver_connection_id": conn.ID,
+					"jumpserver_connection_name": conn.Name,
+				})
+				return
+			}
+		} else {
+			sendProgress(sqldriver.ExportCSVProgress{Phase: "connecting", MaxRows: maxRows}, true)
+			attempt, err = runAttempt(upConn, upSec)
+		}
+	}
+
+	stopHeartbeat()
+
+	if err != nil {
+		if attempt.tmpPath != "" {
+			_ = os.Remove(attempt.tmpPath)
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(r.Context().Err(), context.Canceled) {
+			s.store.AppendAudit(storage.AuditLog{
+				EnvID:        conn.EnvID,
+				ConnectionID: conn.ID,
+				Module:       "sql",
+				Action:       "export",
+				Summary:      truncate("[已取消] "+stmt, 160),
+				Status:       "error",
+			})
+			return
+		}
+		s.store.AppendAudit(storage.AuditLog{
+			EnvID:        conn.EnvID,
+			ConnectionID: conn.ID,
+			Module:       "sql",
+			Action:       "export",
+			Summary:      truncate(stmt, 160),
+			Status:       "error",
+		})
+		sendFinalEvent("error", map[string]any{"message": err.Error()})
+		return
+	}
+
+	filename := sanitizeFilename(body.Filename, "query_export.csv")
+	if !strings.HasSuffix(strings.ToLower(filename), ".csv") {
+		filename += ".csv"
+	}
+	name, dlURL := storeExportFile(filename, "text/csv; charset=utf-8", attempt.tmpPath, attempt.size)
+	totalDurationMs := time.Since(startedAt).Milliseconds()
+
+	s.store.AppendAudit(storage.AuditLog{
+		EnvID:        conn.EnvID,
+		ConnectionID: conn.ID,
+		Module:       "sql",
+		Action:       "export",
+		Summary:      truncate(fmt.Sprintf("全量导出 %d 行: %s", attempt.res.RowCount, stmt), 160),
+		Status:       "ok",
+		DurationMs:   totalDurationMs,
+	})
+
+	sendFinalEvent("done", map[string]any{
+		"filename":     name,
+		"download_url": dlURL,
+		"row_count":    attempt.res.RowCount,
+		"truncated":    attempt.res.Truncated,
+		"max_rows":     attempt.res.MaxRows,
+		"size_bytes":   attempt.size,
+		"duration_ms":  totalDurationMs,
 	})
 }

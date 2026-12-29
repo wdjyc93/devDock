@@ -180,6 +180,22 @@ export interface SQLExportCSVResult {
   duration_ms: number;
 }
 
+export type SQLExportPhase =
+  | 'connecting'
+  | 'renewing'
+  | 'querying'
+  | 'streaming'
+  | 'finalizing';
+
+export interface SQLExportProgressEvent {
+  phase: SQLExportPhase;
+  row_count: number;
+  bytes: number;
+  max_rows: number;
+  elapsed_ms: number;
+  jumpserver_refreshed?: boolean;
+}
+
 export interface SQLSubTab {
   id: string;
   title: string;

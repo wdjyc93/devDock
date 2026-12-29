@@ -15,6 +15,7 @@ import {
   ArrowUpDown,
   Braces,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -47,6 +48,7 @@ import type {
   GuardDecision,
   SQLColumnInfo,
   SQLExecResult,
+  SQLExportPhase,
   SQLRoutineInfo,
   SQLSubTab,
   SQLTableInfo,
@@ -80,6 +82,7 @@ import { buildEditableViewSQL, buildFallbackDDL, sanitizeHoverDDL } from './sqlH
 import {
   buildCountQuerySQL,
   extractSQLIdentifierAtOffset,
+  extractTopLevelLimit,
   resolveStatementForRunCurrent,
   splitSQLStatementRanges,
   type SQLStatementRange,
@@ -431,9 +434,25 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   const subTabCtxRef = useRef<HTMLDivElement | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
-  const [exportingFull, setExportingFull] = useState(false);
-  const [exportElapsedSec, setExportElapsedSec] = useState(0);
+  const [exportingCurrent, setExportingCurrent] = useState(false);
+  const [fullExportProgress, setFullExportProgress] = useState<{
+    status: 'active' | 'done';
+    phase: SQLExportPhase | 'done';
+    filename: string;
+    rowCount: number;
+    bytes: number;
+    maxRows: number;
+    expectedRows: number | null;
+    targetKind: 'exact' | 'estimated' | 'limit' | 'unknown';
+    startedAt: number;
+    elapsedMs: number;
+    rowsPerSec: number;
+    truncated: boolean;
+  } | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
+  const exportStreamStartedAtRef = useRef<number | null>(null);
+  const exportDoneTimerRef = useRef<number | null>(null);
+  const exportingFull = fullExportProgress?.status === 'active';
 
   const activeSubTab = useMemo(
     () => subTabs.find((t) => t.id === activeSubTabId) || subTabs[0] || null,
@@ -699,19 +718,27 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
     };
   }, [tableCtxMenu, subTabCtxMenu, resultCtxMenu, exportMenuOpen]);
 
-  // Live elapsed timer during backend streaming full CSV export
+  // Smooth elapsed timer during backend streaming full CSV export
   useEffect(() => {
     if (!exportingFull) return;
     const timer = window.setInterval(() => {
-      setExportElapsedSec((sec) => sec + 1);
-    }, 1000);
+      setFullExportProgress((prev) => {
+        if (!prev || prev.status !== 'active') return prev;
+        const elapsedMs = Math.max(prev.elapsedMs, Date.now() - prev.startedAt);
+        return { ...prev, elapsedMs };
+      });
+    }, 250);
     return () => window.clearInterval(timer);
   }, [exportingFull]);
 
-  // Abort any in-flight full export when switching/unmounting workspace
+  // Abort any in-flight full export and clear timers when switching/unmounting workspace
   useEffect(() => {
     return () => {
       exportAbortRef.current?.abort();
+      if (exportDoneTimerRef.current !== null) {
+        window.clearTimeout(exportDoneTimerRef.current);
+        exportDoneTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -3123,8 +3150,9 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
   }, [execResult, isTableMode, activeTableName, activeTableDB, activeDB, currentExec?.executedSQL, currentExec?.executedDB]);
 
   const handleExportCSV = async () => {
-    if (!execResult || !execResult.is_query) return;
+    if (!execResult || !execResult.is_query || exportingCurrent) return;
     setExportMenuOpen(false);
+    setExportingCurrent(true);
     const rowsToExport = processedRows.map((item) => item.row);
     const baseName =
       (isTableMode ? previewTarget?.tableName : undefined) || selectedTable || 'query_result';
@@ -3144,23 +3172,86 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       });
     } catch (e) {
       pushToast({ kind: 'error', title: '导出 CSV 失败', detail: (e as Error).message });
+    } finally {
+      setExportingCurrent(false);
     }
+  };
+
+  const handleDismissExportBanner = () => {
+    if (exportDoneTimerRef.current !== null) {
+      window.clearTimeout(exportDoneTimerRef.current);
+      exportDoneTimerRef.current = null;
+    }
+    setFullExportProgress((prev) => (prev?.status === 'done' ? null : prev));
   };
 
   const handleExportFullCSV = async (maxRowsLimit = 500000) => {
     if (exportingFull || !fullExportTarget) return;
     setExportMenuOpen(false);
+    if (exportDoneTimerRef.current !== null) {
+      window.clearTimeout(exportDoneTimerRef.current);
+      exportDoneTimerRef.current = null;
+    }
+
     const baseName =
       (isTableMode ? previewTarget?.tableName : undefined) || selectedTable || 'query_result';
     const filename = `${baseName}_full_${buildExportTimestamp()}.csv`;
 
+    // Determine best progress denominator: exact count > table estimate > explicit SQL LIMIT > unknown
+    const explicitLimit = fullExportTarget.isWholeTable
+      ? null
+      : extractTopLevelLimit(fullExportTarget.sql);
+    const tablePool =
+      activeTableDB && activeTableDB !== activeDB
+        ? crossDbTablesCacheRef.current.get(activeTableDB) || tables
+        : tables;
+    const matchedTable =
+      fullExportTarget.isWholeTable && activeTableName
+        ? tablePool.find((t) => t.name === activeTableName)
+        : undefined;
+
+    let expectedRows: number | null = null;
+    let targetKind: 'exact' | 'estimated' | 'limit' | 'unknown' = 'unknown';
+    if (typeof currentExec?.totalRows === 'number' && currentExec.totalRows > 0) {
+      expectedRows = Math.min(
+        currentExec.totalRows,
+        explicitLimit ?? Number.POSITIVE_INFINITY,
+        maxRowsLimit
+      );
+      targetKind = 'exact';
+    } else if (
+      fullExportTarget.isWholeTable &&
+      typeof matchedTable?.rows === 'number' &&
+      matchedTable.rows > 0
+    ) {
+      expectedRows = Math.min(matchedTable.rows, maxRowsLimit);
+      targetKind = 'estimated';
+    } else if (explicitLimit && explicitLimit > 0) {
+      expectedRows = Math.min(explicitLimit, maxRowsLimit);
+      targetKind = 'limit';
+    }
+
+    const startedAt = Date.now();
     const controller = new AbortController();
     exportAbortRef.current = controller;
-    setExportingFull(true);
-    setExportElapsedSec(0);
+    exportStreamStartedAtRef.current = null;
+    setFullExportProgress({
+      status: 'active',
+      phase: 'connecting',
+      filename,
+      rowCount: 0,
+      bytes: 0,
+      maxRows: maxRowsLimit,
+      expectedRows,
+      targetKind,
+      startedAt,
+      elapsedMs: 0,
+      rowsPerSec: 0,
+      truncated: false,
+    });
 
     try {
-      const res = await api.sqlExportCSV(
+      const res = await api.sqlExportCSVStream(
         connection.id,
         {
           database: fullExportTarget.database,
@@ -3168,9 +3259,70 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
           filename,
           max_rows: maxRowsLimit,
         },
+        {
+          onProgress: (ev) => {
+            if (ev.phase === 'streaming' && exportStreamStartedAtRef.current === null) {
+              exportStreamStartedAtRef.current = Date.now();
+            }
+            setFullExportProgress((prev) => {
+              if (!prev || prev.status !== 'active') return prev;
+              const now = Date.now();
+              const elapsedMs = Math.max(prev.elapsedMs, ev.elapsed_ms || now - prev.startedAt);
+              const streamSec =
+                exportStreamStartedAtRef.current !== null
+                  ? (now - exportStreamStartedAtRef.current) / 1000
+                  : elapsedMs / 1000;
+              const rowsPerSec =
+                ev.row_count > 0 && streamSec >= 0.15
+                  ? Math.round(ev.row_count / streamSec)
+                  : prev.rowsPerSec;
+
+              let nextExpected = prev.expectedRows;
+              let nextKind = prev.targetKind;
+              // If InnoDB estimated table_rows was lower than actual streamed rows, degrade cleanly
+              if (nextKind === 'estimated' && nextExpected && ev.row_count > nextExpected) {
+                nextExpected = null;
+                nextKind = 'unknown';
+              }
+
+              return {
+                ...prev,
+                phase: ev.phase,
+                rowCount: ev.row_count,
+                bytes: ev.bytes,
+                maxRows: ev.max_rows || prev.maxRows,
+                expectedRows: nextExpected,
+                targetKind: nextKind,
+                elapsedMs,
+                rowsPerSec,
+              };
+            });
+          },
+        },
         controller.signal
       );
+
       triggerFileDownload(res.download_url, res.filename);
+      setFullExportProgress({
+        status: 'done',
+        phase: 'done',
+        filename: res.filename,
+        rowCount: res.row_count,
+        bytes: res.size_bytes,
+        maxRows: res.max_rows,
+        expectedRows: res.row_count,
+        targetKind: 'exact',
+        startedAt,
+        elapsedMs: res.duration_ms,
+        rowsPerSec:
+          res.duration_ms > 0 ? Math.round((res.row_count * 1000) / res.duration_ms) : 0,
+        truncated: res.truncated,
+      });
+      exportDoneTimerRef.current = window.setTimeout(() => {
+        setFullExportProgress((prev) => (prev?.status === 'done' ? null : prev));
+        exportDoneTimerRef.current = null;
+      }, 8000);
+
       const secText = res.duration_ms >= 1000
         ? `${(res.duration_ms / 1000).toFixed(1)}s`
         : `${res.duration_ms}ms`;
@@ -3188,6 +3340,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
         });
       }
     } catch (e) {
+      setFullExportProgress(null);
       const err = e as Error;
       if (err.name === 'AbortError') {
         pushToast({
@@ -3202,7 +3355,7 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
       if (exportAbortRef.current === controller) {
         exportAbortRef.current = null;
       }
-      setExportingFull(false);
+      exportStreamStartedAtRef.current = null;
     }
   };
 
@@ -5082,10 +5235,18 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             )}
 
             {!resultCollapsed && resultTab === 'data' && execResult?.is_query && (
-              exportingFull ? (
+              exportingFull && fullExportProgress ? (
                 <div className="inline-flex h-6 items-center gap-1.5 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 text-[11px] text-[var(--accent)]">
                   <Loader2 className="h-3 w-3 animate-spin shrink-0" />
-                  <span className="tabular-nums font-medium">流式导出中 {exportElapsedSec}s</span>
+                  <span className="tabular-nums font-medium">
+                    {fullExportProgress.phase === 'streaming' &&
+                    fullExportProgress.expectedRows &&
+                    fullExportProgress.expectedRows > 0
+                      ? `导出中 ${Math.min(99, Math.max(1, Math.round((fullExportProgress.rowCount / fullExportProgress.expectedRows) * 100)))}%`
+                      : fullExportProgress.rowCount > 0
+                        ? `已写 ${fullExportProgress.rowCount.toLocaleString()} 行`
+                        : `导出中 ${(fullExportProgress.elapsedMs / 1000).toFixed(0)}s`}
+                  </span>
                   <button
                     type="button"
                     onClick={handleCancelFullExport}
@@ -5100,13 +5261,14 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                 <div ref={exportMenuRef} className="relative">
                   <button
                     type="button"
+                    disabled={exportingCurrent}
                     onClick={() => setExportMenuOpen((v) => !v)}
                     title={
                       execResult.truncated
                         ? '结果已被展示上限截断，点击可选择「导出全部结果（后端流式 CSV）」'
                         : '导出 CSV（支持当前结果或后端流式全量导出）'
                     }
-                    className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] cursor-pointer transition-colors ${
+                    className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] cursor-pointer disabled:opacity-60 transition-colors ${
                       exportMenuOpen
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                         : execResult.truncated
@@ -5114,8 +5276,12 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
                           : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <Download className="h-3 w-3" />
-                    <span>导出 CSV</span>
+                    {exportingCurrent ? (
+                      <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
+                    ) : (
+                      <Download className="h-3 w-3" />
+                    )}
+                    <span>{exportingCurrent ? '导出中...' : '导出 CSV'}</span>
                     <ChevronDown className={`h-3 w-3 opacity-70 transition-transform ${exportMenuOpen ? 'rotate-180' : ''}`} />
                   </button>
 
@@ -5252,6 +5418,187 @@ export const SQLWorkspace: React.FC<SQLWorkspaceProps> = ({ connection, env }) =
             )}
           </div>
         </div>
+
+        {/* Live streaming full CSV export progress bar banner */}
+        {fullExportProgress && (() => {
+          const isDone = fullExportProgress.status === 'done';
+          const isTruncatedDone = isDone && fullExportProgress.truncated;
+          const phase = fullExportProgress.phase;
+          const hasTarget =
+            !isDone &&
+            phase === 'streaming' &&
+            fullExportProgress.expectedRows !== null &&
+            fullExportProgress.expectedRows > 0;
+          const percent = isDone
+            ? 100
+            : phase === 'finalizing'
+              ? 99
+              : hasTarget
+                ? Math.min(
+                    99,
+                    Math.max(
+                      2,
+                      Math.round(
+                        (fullExportProgress.rowCount / (fullExportProgress.expectedRows || 1)) * 100
+                      )
+                    )
+                  )
+                : null;
+
+          const stageLabel = isDone
+            ? isTruncatedDone
+              ? `已导出前 ${fullExportProgress.rowCount.toLocaleString()} 行（达单次上限）`
+              : '全量导出完成，已触发下载'
+            : phase === 'connecting'
+              ? '正在建立独立导出连接...'
+              : phase === 'renewing'
+                ? '正在自动续期 JumpServer 连接令牌...'
+                : phase === 'querying'
+                  ? '正在执行查询，等待数据库返回结果流...'
+                  : phase === 'finalizing'
+                    ? '正在刷新缓冲并准备下载文件...'
+                    : '正在流式写入 CSV';
+
+          const elapsedText =
+            fullExportProgress.elapsedMs >= 1000
+              ? `${(fullExportProgress.elapsedMs / 1000).toFixed(1)}s`
+              : `${Math.max(0, Math.round(fullExportProgress.elapsedMs))}ms`;
+
+          const targetPrefix =
+            fullExportProgress.targetKind === 'limit'
+              ? '≤'
+              : fullExportProgress.targetKind === 'estimated'
+                ? '约 '
+                : '';
+
+          return (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`shrink-0 border-b px-3.5 py-2 transition-colors ${
+                isDone
+                  ? isTruncatedDone
+                    ? 'border-[var(--warning)]/30 bg-[var(--warning-soft)]/55'
+                    : 'border-[var(--success)]/30 bg-[var(--success-soft)]/55'
+                  : 'border-[var(--accent)]/25 bg-[var(--bg-panel)]'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11.5px]">
+                <div className="flex min-w-0 items-center gap-2">
+                  {isDone ? (
+                    isTruncatedDone ? (
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--warning)]" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
+                    )
+                  ) : (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
+                  )}
+                  <span
+                    className={`font-medium shrink-0 ${
+                      isDone
+                        ? isTruncatedDone
+                          ? 'text-[var(--warning)]'
+                          : 'text-[var(--success)]'
+                        : 'text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {stageLabel}
+                  </span>
+                  <span
+                    title={fullExportProgress.filename}
+                    className="hidden sm:inline-block max-w-[240px] truncate rounded bg-[var(--bg-canvas)] px-1.5 py-px font-mono-code text-[10.5px] text-[var(--text-muted)]"
+                  >
+                    {fullExportProgress.filename}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2.5 font-mono-code text-[11px] tabular-nums">
+                  {isDone ? (
+                    <span className="text-[var(--text-secondary)]">
+                      共 {fullExportProgress.rowCount.toLocaleString()} 行
+                    </span>
+                  ) : hasTarget && fullExportProgress.expectedRows ? (
+                    <span className="font-medium text-[var(--accent)]">
+                      {fullExportProgress.rowCount.toLocaleString()} / {targetPrefix}
+                      {fullExportProgress.expectedRows.toLocaleString()} 行
+                      {percent !== null ? ` (${percent}%)` : ''}
+                    </span>
+                  ) : fullExportProgress.rowCount > 0 || phase === 'streaming' || phase === 'finalizing' ? (
+                    <span className="font-medium text-[var(--accent)]">
+                      已写入 {fullExportProgress.rowCount.toLocaleString()} 行
+                      <span className="ml-1 font-normal text-[var(--text-muted)]">
+                        (上限 {fullExportProgress.maxRows.toLocaleString()})
+                      </span>
+                    </span>
+                  ) : null}
+
+                  {fullExportProgress.bytes > 0 && (
+                    <span className="text-[var(--text-secondary)]">
+                      {formatExportBytes(fullExportProgress.bytes)}
+                    </span>
+                  )}
+
+                  {!isDone && phase === 'streaming' && fullExportProgress.rowsPerSec > 0 && (
+                    <span className="hidden md:inline text-[var(--text-muted)]">
+                      {fullExportProgress.rowsPerSec.toLocaleString()} 行/秒
+                    </span>
+                  )}
+
+                  <span className="text-[var(--text-muted)]">{elapsedText}</span>
+
+                  {isDone ? (
+                    <button
+                      type="button"
+                      onClick={handleDismissExportBanner}
+                      title="关闭提示"
+                      aria-label="关闭导出完成提示"
+                      className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleCancelFullExport}
+                      title="取消本次全量导出并立即释放后台数据库连接"
+                      className="inline-flex h-5 items-center gap-0.5 rounded border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-1.5 font-sans text-[10.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger)] hover:text-white cursor-pointer transition-colors"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                      <span>取消导出</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percent ?? undefined}
+                aria-label="CSV 全量导出进度"
+                className="relative mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-canvas)] ring-1 ring-inset ring-[var(--border-subtle)]"
+              >
+                {percent !== null ? (
+                  <div
+                    className={`relative h-full overflow-hidden rounded-full transition-[width] duration-150 ease-out ${
+                      isDone
+                        ? isTruncatedDone
+                          ? 'bg-[var(--warning)]'
+                          : 'bg-[var(--success)]'
+                        : 'bg-[var(--accent)]'
+                    }`}
+                    style={{ width: `${percent}%` }}
+                  >
+                    {!isDone && <div className="devdock-progress-shimmer" />}
+                  </div>
+                ) : (
+                  <div className="devdock-progress-indeterminate" />
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Error banner */}
         {!resultCollapsed && execError && (

@@ -54,6 +54,7 @@ import type {
   SQLColumnInfo,
   SQLExecResult,
   SQLExportCSVResult,
+  SQLExportProgressEvent,
   SQLRoutineInfo,
   SQLTableInfo,
   SQLTableSchema,
@@ -328,6 +329,133 @@ export const api = {
       body: JSON.stringify(payload),
       signal,
     }),
+
+  sqlExportCSVStream: async (
+    connId: string,
+    payload: { database?: string; sql: string; filename?: string; max_rows?: number },
+    handlers: {
+      onProgress?: (ev: SQLExportProgressEvent) => void;
+    },
+    signal?: AbortSignal,
+    skipMfaIntercept = false
+  ): Promise<SQLExportCSVResult> => {
+    const res = await fetch(`/api/v1/sql/${encodeURIComponent(connId)}/export/stream`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new ApiError(
+        data.error || `全量导出失败 (${res.status})`,
+        res.status,
+        data.guard,
+        Boolean(data.mfa_required)
+      );
+    }
+    if (!res.body) {
+      throw new Error('导出响应流不可用');
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let currentEvent = '';
+    let dataLines: string[] = [];
+    let doneResult: SQLExportCSVResult | null = null;
+    let streamError = '';
+    let mfaPayload: {
+      error?: string;
+      jumpserver_connection_id?: string;
+      jumpserver_connection_name?: string;
+    } | null = null;
+
+    const dispatch = () => {
+      if (!currentEvent && dataLines.length === 0) return;
+      const rawData = dataLines.join('\n');
+      const evt = currentEvent || 'message';
+      currentEvent = '';
+      dataLines = [];
+      if (!rawData) return;
+      try {
+        const parsed = JSON.parse(rawData);
+        if (evt === 'progress') {
+          if (parsed.jumpserver_refreshed) {
+            globalJumpServerRefreshedListener?.();
+          }
+          handlers.onProgress?.(parsed as SQLExportProgressEvent);
+        } else if (evt === 'done') {
+          doneResult = parsed as SQLExportCSVResult;
+        } else if (evt === 'error') {
+          streamError = parsed.message || parsed.error || '全量导出失败';
+        } else if (evt === 'mfa_required') {
+          mfaPayload = parsed;
+        }
+      } catch {
+        // ignore malformed SSE frame
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          if (line === '') {
+            dispatch();
+          } else if (line.startsWith('event:')) {
+            currentEvent = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trimStart());
+          }
+        }
+      }
+      dispatch();
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (mfaPayload) {
+      const mfa = mfaPayload as {
+        error?: string;
+        jumpserver_connection_id?: string;
+        jumpserver_connection_name?: string;
+      };
+      if (!skipMfaIntercept && mfa.jumpserver_connection_id && globalMFAHandler) {
+        const targetId = String(mfa.jumpserver_connection_id);
+        const targetName = String(mfa.jumpserver_connection_name || 'JumpServer 连接');
+        let inflight = inflightMFARefreshes.get(targetId);
+        if (!inflight) {
+          inflight = globalMFAHandler(targetId, targetName).finally(() => {
+            inflightMFARefreshes.delete(targetId);
+          });
+          inflightMFARefreshes.set(targetId, inflight);
+        }
+        await inflight;
+        return api.sqlExportCSVStream(connId, payload, handlers, signal, true);
+      }
+      throw new ApiError(mfa.error || '需要 JumpServer MFA 验证', 428, undefined, true);
+    }
+
+    if (streamError) {
+      throw new Error(streamError);
+    }
+    if (doneResult) {
+      return doneResult;
+    }
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    throw new Error('全量导出连接提前中断，请重试');
+  },
 
   sqlGetWorkspace: (connId: string) =>
     request<SQLWorkspaceState>(`/api/v1/sql/${encodeURIComponent(connId)}/workspace`),

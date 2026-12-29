@@ -527,6 +527,61 @@
   animation: devdockLaserSweep 2.8s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
 
+/* Streaming export progress bar animations (indeterminate sweep + determinate shimmer) */
+@keyframes devdockProgressIndeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+@keyframes devdockProgressShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.devdock-progress-indeterminate {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 36%;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 35%, transparent) 0%,
+    var(--accent) 45%,
+    color-mix(in srgb, var(--accent) 75%, white) 65%,
+    color-mix(in srgb, var(--accent) 35%, transparent) 100%
+  );
+  animation: devdockProgressIndeterminate 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.devdock-progress-shimmer {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 48%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 100%
+  );
+  animation: devdockProgressShimmer 1.6s ease-in-out infinite;
+}
+
+[data-visual-fx="minimal"] .devdock-progress-shimmer {
+  animation: none;
+  opacity: 0;
+}
+
 /* AI Assistant streaming subtle luminous pulse */
 @keyframes devdockAiPulse {
   0%, 100% {
